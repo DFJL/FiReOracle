@@ -401,7 +401,7 @@ export function ProgresoView({
           avgMonthlyIncome={avgMonthlyIncome}
           avgMonthlySurvivalExpenses={avgMonthlySurvivalExpenses}
           hasConsumerDebt={hasConsumerDebt}
-          runway={runway}
+          runwaySurvival={runwaySurvival}
           runwayYellow={runwayYellow}
           effectiveFireProgress={effectiveFireProgress}
         />
@@ -710,7 +710,11 @@ function LiquidityScenarioPanel({
 // ── Etapas de riqueza ────────────────────────────────────────────────────────
 // Las 7 etapas de libertad financiera (Grant Sabatier), ancladas a los mismos
 // números que el resto de /progreso ya calcula (effectiveFireProgress,
-// runway, avgMonthlyIncome/Survival) en vez de un criterio nuevo. Secuencial
+// runwaySurvival, avgMonthlyIncome/Survival) en vez de un criterio nuevo.
+// Estabilidad usa runwaySurvival (gasto NECESARIO, no el estilo de vida
+// completo) — es la definición estándar de "fondo de emergencia" en el
+// marco de Sabatier: cuántos meses de lo básico aguantás, no cuántos meses
+// de tu estilo de vida actual. Secuencial
 // a propósito: un patrimonio grande con deuda de consumo activa no "salta"
 // Respiro — igual que en el marco original, cada etapa exige que las
 // anteriores también se sostengan.
@@ -720,16 +724,16 @@ function buildWealthStages(opts: {
   avgMonthlyIncome: number
   avgMonthlySurvivalExpenses: number
   hasConsumerDebt: boolean
-  runway: number
+  runwaySurvival: number
   runwayYellow: number
   effectiveFireProgress: number
 }): WealthStage[] {
-  const { avgMonthlyIncome, avgMonthlySurvivalExpenses, hasConsumerDebt, runway, runwayYellow, effectiveFireProgress } = opts
+  const { avgMonthlyIncome, avgMonthlySurvivalExpenses, hasConsumerDebt, runwaySurvival, runwayYellow, effectiveFireProgress } = opts
   const stages: Omit<WealthStage, 'met'>[] = [
     { key: 'claridad',      label: 'Claridad',       desc: 'Tu situación financiera está mapeada' },
     { key: 'autosuficiencia', label: 'Autosuficiencia', desc: 'Tu ingreso activo cubre lo básico, sin depender de nadie' },
     { key: 'respiro',       label: 'Respiro',        desc: 'Libre de deuda de consumo (la hipoteca no cuenta)' },
-    { key: 'estabilidad',   label: 'Estabilidad',     desc: `Colchón líquido de ${runwayYellow}+ meses` },
+    { key: 'estabilidad',   label: 'Estabilidad',     desc: `Colchón líquido de ${runwayYellow}+ meses de gasto básico` },
     { key: 'flexibilidad',  label: 'Flexibilidad',    desc: 'A mitad de camino de tu número FIRE' },
     { key: 'independencia', label: 'Independencia',   desc: 'Tus activos invertibles cubren tu número FIRE' },
     { key: 'abundancia',    label: 'Riqueza abundante', desc: 'Muy por encima de tu número FIRE — margen de sobra' },
@@ -738,7 +742,7 @@ function buildWealthStages(opts: {
     true, // Claridad: ya configuraste FIRE, por eso esta barra se muestra
     avgMonthlyIncome >= avgMonthlySurvivalExpenses,
     !hasConsumerDebt,
-    runway >= runwayYellow,
+    runwaySurvival >= runwayYellow,
     effectiveFireProgress >= 0.5,
     effectiveFireProgress >= 1,
     effectiveFireProgress >= 1.5,
@@ -755,17 +759,17 @@ function buildWealthStages(opts: {
 }
 
 function WealthStagesBar({
-  avgMonthlyIncome, avgMonthlySurvivalExpenses, hasConsumerDebt, runway, runwayYellow, effectiveFireProgress,
+  avgMonthlyIncome, avgMonthlySurvivalExpenses, hasConsumerDebt, runwaySurvival, runwayYellow, effectiveFireProgress,
 }: {
   avgMonthlyIncome: number
   avgMonthlySurvivalExpenses: number
   hasConsumerDebt: boolean
-  runway: number
+  runwaySurvival: number
   runwayYellow: number
   effectiveFireProgress: number
 }) {
   const stages = buildWealthStages({
-    avgMonthlyIncome, avgMonthlySurvivalExpenses, hasConsumerDebt, runway, runwayYellow, effectiveFireProgress,
+    avgMonthlyIncome, avgMonthlySurvivalExpenses, hasConsumerDebt, runwaySurvival, runwayYellow, effectiveFireProgress,
   })
   const currentIdx = stages.reduce((last, s, i) => (s.met ? i : last), -1)
   const current = stages[currentIdx] ?? null
