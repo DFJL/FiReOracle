@@ -72,7 +72,7 @@ export default async function ProgresoPage() {
         .eq('is_active', true)
         .order('sort_order'),
       admin.from('loans')
-        .select('id, current_balance, currency_code')
+        .select('id, current_balance, currency_code, loan_type')
         .eq('user_id', user.id),
       admin.from('life_events')
         .select('id, date, label')
@@ -152,6 +152,9 @@ export default async function ProgresoPage() {
       l.currency_code === 'USD' ? Number(l.current_balance) * exchangeRate.sell : Number(l.current_balance),
     ])
   )
+  // "Respiro"/"Estabilidad" (etapas de riqueza) exigen estar libre de deuda
+  // de consumo — la hipoteca no cuenta, construye equity en un activo.
+  const hasConsumerDebt = (loanRows ?? []).some(l => l.loan_type && l.loan_type !== 'mortgage' && Number(l.current_balance) > 0)
   const realEstateAssets = (assetRows ?? [])
     .filter(a => a.is_investable)
     .map(a => {
@@ -1045,6 +1048,7 @@ export default async function ProgresoPage() {
         avgMonthlySurvivalExpenses={avgMonthlySurvivalExpenses}
         avgMonthlyIncome={avgMonthlyIncome}
         avgMonthlyDeposits={avgMonthlyDeposits}
+        hasConsumerDebt={hasConsumerDebt}
         passiveIncome12m={passiveIncome12m}
         fiHistory={fiHistory}
         fsHistory={fsHistory}

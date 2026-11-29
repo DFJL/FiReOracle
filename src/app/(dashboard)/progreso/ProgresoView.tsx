@@ -95,6 +95,7 @@ type Props = {
   avgMonthlySurvivalExpenses: number
   avgMonthlyIncome: number
   avgMonthlyDeposits: number
+  hasConsumerDebt: boolean
   passiveIncome12m: number
   passiveToIncomeRatio: number
   passiveIncomeData: PassiveIncomeData
@@ -134,7 +135,7 @@ export function ProgresoView({
   liquidityBreakdown,
   wealthMap,
   fireNumber: fireNumberProp, leanFireNumber, runway, runwaySurvival,
-  avgMonthlyExpenses, avgMonthlyObligations, avgMonthlySurvivalExpenses, avgMonthlyIncome, avgMonthlyDeposits,
+  avgMonthlyExpenses, avgMonthlyObligations, avgMonthlySurvivalExpenses, avgMonthlyIncome, avgMonthlyDeposits, hasConsumerDebt,
   passiveIncome12m, passiveToIncomeRatio, passiveIncomeData, realizedReturnRate, fiHistory, fsHistory,
   runwayHistory, runwaySurvivalHistory, yieldHistory, savingsRateHistory, passiveIncomeHistory,
   forecastYears, snapshots, lockedInvestedByMonth, exchangeRate,
@@ -393,6 +394,18 @@ export function ProgresoView({
           fmt={fmt}
         />
       </div>}
+
+      {/* Etapas de riqueza */}
+      {fireNumber > 0 && (
+        <WealthStagesBar
+          avgMonthlyIncome={avgMonthlyIncome}
+          avgMonthlySurvivalExpenses={avgMonthlySurvivalExpenses}
+          hasConsumerDebt={hasConsumerDebt}
+          runway={runway}
+          runwayYellow={runwayYellow}
+          effectiveFireProgress={effectiveFireProgress}
+        />
+      )}
 
       {/* FIRE milestones */}
       {fireNumber > 0 && (
@@ -688,6 +701,131 @@ function LiquidityScenarioPanel({
               </div>
             </label>
           ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ── Etapas de riqueza ────────────────────────────────────────────────────────
+// Las 7 etapas de libertad financiera (Grant Sabatier), ancladas a los mismos
+// números que el resto de /progreso ya calcula (effectiveFireProgress,
+// runway, avgMonthlyIncome/Survival) en vez de un criterio nuevo. Secuencial
+// a propósito: un patrimonio grande con deuda de consumo activa no "salta"
+// Respiro — igual que en el marco original, cada etapa exige que las
+// anteriores también se sostengan.
+type WealthStage = { key: string; label: string; desc: string; met: boolean }
+
+function buildWealthStages(opts: {
+  avgMonthlyIncome: number
+  avgMonthlySurvivalExpenses: number
+  hasConsumerDebt: boolean
+  runway: number
+  runwayYellow: number
+  effectiveFireProgress: number
+}): WealthStage[] {
+  const { avgMonthlyIncome, avgMonthlySurvivalExpenses, hasConsumerDebt, runway, runwayYellow, effectiveFireProgress } = opts
+  const stages: Omit<WealthStage, 'met'>[] = [
+    { key: 'claridad',      label: 'Claridad',       desc: 'Tu situación financiera está mapeada' },
+    { key: 'autosuficiencia', label: 'Autosuficiencia', desc: 'Tu ingreso activo cubre lo básico, sin depender de nadie' },
+    { key: 'respiro',       label: 'Respiro',        desc: 'Libre de deuda de consumo (la hipoteca no cuenta)' },
+    { key: 'estabilidad',   label: 'Estabilidad',     desc: `Colchón líquido de ${runwayYellow}+ meses` },
+    { key: 'flexibilidad',  label: 'Flexibilidad',    desc: 'A mitad de camino de tu número FIRE' },
+    { key: 'independencia', label: 'Independencia',   desc: 'Tus activos invertibles cubren tu número FIRE' },
+    { key: 'abundancia',    label: 'Riqueza abundante', desc: 'Muy por encima de tu número FIRE — margen de sobra' },
+  ]
+  const checks = [
+    true, // Claridad: ya configuraste FIRE, por eso esta barra se muestra
+    avgMonthlyIncome >= avgMonthlySurvivalExpenses,
+    !hasConsumerDebt,
+    runway >= runwayYellow,
+    effectiveFireProgress >= 0.5,
+    effectiveFireProgress >= 1,
+    effectiveFireProgress >= 1.5,
+  ]
+  // Secuencial: una vez que un check falla, todo lo siguiente queda "no
+  // alcanzado" aunque su propio número ya se cumpla — así una etapa no se
+  // "salta" por delante de una anterior sin resolver.
+  let broken = false
+  return stages.map((s, i) => {
+    if (broken) return { ...s, met: false }
+    if (!checks[i]) { broken = true; return { ...s, met: false } }
+    return { ...s, met: true }
+  })
+}
+
+function WealthStagesBar({
+  avgMonthlyIncome, avgMonthlySurvivalExpenses, hasConsumerDebt, runway, runwayYellow, effectiveFireProgress,
+}: {
+  avgMonthlyIncome: number
+  avgMonthlySurvivalExpenses: number
+  hasConsumerDebt: boolean
+  runway: number
+  runwayYellow: number
+  effectiveFireProgress: number
+}) {
+  const stages = buildWealthStages({
+    avgMonthlyIncome, avgMonthlySurvivalExpenses, hasConsumerDebt, runway, runwayYellow, effectiveFireProgress,
+  })
+  const currentIdx = stages.reduce((last, s, i) => (s.met ? i : last), -1)
+  const current = stages[currentIdx] ?? null
+  const next = stages[currentIdx + 1] ?? null
+
+  return (
+    <div className="bg-white/[0.03] rounded-2xl border border-white/[0.06] p-5 sm:p-7">
+      <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em] mb-4">Etapas de riqueza</p>
+
+      {/* Track */}
+      <div className="flex items-center mb-3">
+        {stages.map((s, i) => (
+          <div key={s.key} className="flex items-center flex-1 last:flex-none">
+            <div
+              className={`w-6 h-6 sm:w-7 sm:h-7 rounded-full shrink-0 flex items-center justify-center text-[10px] font-black ${
+                s.met
+                  ? 'bg-[#a3e635] text-black'
+                  : i === currentIdx + 1
+                  ? 'bg-white/[0.08] text-[#a3e635] border border-[#a3e635]/40'
+                  : 'bg-white/[0.04] text-zinc-600'
+              }`}
+              title={s.label}
+            >
+              {s.met ? '✓' : i + 1}
+            </div>
+            {i < stages.length - 1 && (
+              <div className={`h-[2px] flex-1 ${s.met ? 'bg-[#a3e635]' : 'bg-white/[0.08]'}`} />
+            )}
+          </div>
+        ))}
+      </div>
+
+      {/* Labels — hidden on very small screens beyond current ± 1 to avoid wrapping chaos */}
+      <div className="hidden sm:flex justify-between mb-5">
+        {stages.map((s, i) => (
+          <p
+            key={s.key}
+            className={`text-[8px] font-bold uppercase tracking-wide text-center flex-1 ${
+              s.met ? 'text-[#a3e635]' : i === currentIdx + 1 ? 'text-zinc-300' : 'text-zinc-600'
+            }`}
+          >
+            {s.label}
+          </p>
+        ))}
+      </div>
+
+      {current && (
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-6 pt-1 border-t border-white/[0.06]">
+          <div className="flex-1">
+            <p className="text-[9px] font-black text-[#a3e635]/70 uppercase tracking-[0.1em]">Estás en</p>
+            <p className="text-lg font-black text-white">{current.label}</p>
+            <p className="text-[11px] text-zinc-500">{current.desc}</p>
+          </div>
+          {next && (
+            <div className="flex-1 sm:text-right">
+              <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.1em]">Siguiente</p>
+              <p className="text-sm font-bold text-zinc-300">{next.label}</p>
+              <p className="text-[11px] text-zinc-600">{next.desc}</p>
+            </div>
+          )}
         </div>
       )}
     </div>
