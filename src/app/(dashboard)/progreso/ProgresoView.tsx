@@ -772,29 +772,40 @@ function WealthStagesBar({
     avgMonthlyIncome, avgMonthlySurvivalExpenses, hasConsumerDebt, runwaySurvival, runwayYellow, effectiveFireProgress,
   })
   const currentIdx = stages.reduce((last, s, i) => (s.met ? i : last), -1)
-  const current = stages[currentIdx] ?? null
-  const next = stages[currentIdx + 1] ?? null
+  // Tap/click a node (works identically on phone and laptop — a hover-only
+  // tooltip never shows on touch) to see ITS OWN description, not just the
+  // current/next pair. Defaults to the current stage so there's always
+  // something sensible shown before the user taps anything.
+  const [openIdx, setOpenIdx] = useState(currentIdx)
+  const open = stages[openIdx] ?? stages[currentIdx] ?? null
+  const openStatus: 'done' | 'current' | 'locked' =
+    openIdx < 0 ? 'locked' : stages[openIdx]?.met ? (openIdx === currentIdx ? 'current' : 'done') : 'locked'
 
   return (
     <div className="bg-white/[0.03] rounded-2xl border border-white/[0.06] p-5 sm:p-7">
-      <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em] mb-4">Etapas de riqueza</p>
+      <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em] mb-4">Etapas de riqueza — tocá una para ver el detalle</p>
 
-      {/* Track */}
-      <div className="flex items-center mb-3">
+      {/* Track — every node is a button, so tapping on mobile works the same as clicking on desktop */}
+      <div className="flex items-center mb-2">
         {stages.map((s, i) => (
           <div key={s.key} className="flex items-center flex-1 last:flex-none">
-            <div
-              className={`w-6 h-6 sm:w-7 sm:h-7 rounded-full shrink-0 flex items-center justify-center text-[10px] font-black ${
+            <button
+              type="button"
+              onClick={() => setOpenIdx(i)}
+              aria-label={s.label}
+              aria-pressed={openIdx === i}
+              className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full shrink-0 flex items-center justify-center text-[10px] font-black transition-transform ${
+                openIdx === i ? 'ring-2 ring-offset-2 ring-offset-[#0d120d] ring-white/40 scale-110' : ''
+              } ${
                 s.met
                   ? 'bg-[#a3e635] text-black'
                   : i === currentIdx + 1
                   ? 'bg-white/[0.08] text-[#a3e635] border border-[#a3e635]/40'
                   : 'bg-white/[0.04] text-zinc-600'
               }`}
-              title={s.label}
             >
               {s.met ? '✓' : i + 1}
-            </div>
+            </button>
             {i < stages.length - 1 && (
               <div className={`h-[2px] flex-1 ${s.met ? 'bg-[#a3e635]' : 'bg-white/[0.08]'}`} />
             )}
@@ -802,34 +813,38 @@ function WealthStagesBar({
         ))}
       </div>
 
-      {/* Labels — hidden on very small screens beyond current ± 1 to avoid wrapping chaos */}
-      <div className="hidden sm:flex justify-between mb-5">
+      {/* Short labels under each node — visible on every screen size, tappable too */}
+      <div className="flex justify-between mb-5 gap-0.5">
         {stages.map((s, i) => (
-          <p
+          <button
+            type="button"
             key={s.key}
-            className={`text-[8px] font-bold uppercase tracking-wide text-center flex-1 ${
-              s.met ? 'text-[#a3e635]' : i === currentIdx + 1 ? 'text-zinc-300' : 'text-zinc-600'
+            onClick={() => setOpenIdx(i)}
+            className={`text-[7px] sm:text-[8px] font-bold uppercase tracking-tight text-center flex-1 leading-tight ${
+              openIdx === i ? 'text-white' : s.met ? 'text-[#a3e635]' : i === currentIdx + 1 ? 'text-zinc-300' : 'text-zinc-600'
             }`}
           >
             {s.label}
-          </p>
+          </button>
         ))}
       </div>
 
-      {current && (
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-6 pt-1 border-t border-white/[0.06]">
-          <div className="flex-1">
-            <p className="text-[9px] font-black text-[#a3e635]/70 uppercase tracking-[0.1em]">Estás en</p>
-            <p className="text-lg font-black text-white">{current.label}</p>
-            <p className="text-[11px] text-zinc-500">{current.desc}</p>
+      {/* Detail panel for whichever stage is tapped */}
+      {open && (
+        <div className="pt-3 border-t border-white/[0.06]">
+          <div className="flex items-center gap-2 mb-1">
+            <p className="text-lg font-black text-white">{open.label}</p>
+            <span
+              className={`text-[8px] font-black px-1.5 py-0.5 rounded-full uppercase tracking-wide ${
+                openStatus === 'done' ? 'bg-[#a3e635]/15 text-[#a3e635]' :
+                openStatus === 'current' ? 'bg-amber-400/15 text-amber-300' :
+                'bg-white/[0.06] text-zinc-500'
+              }`}
+            >
+              {openStatus === 'done' ? 'Alcanzada' : openStatus === 'current' ? 'Estás acá' : 'Pendiente'}
+            </span>
           </div>
-          {next && (
-            <div className="flex-1 sm:text-right">
-              <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.1em]">Siguiente</p>
-              <p className="text-sm font-bold text-zinc-300">{next.label}</p>
-              <p className="text-[11px] text-zinc-600">{next.desc}</p>
-            </div>
-          )}
+          <p className="text-[12px] text-zinc-400">{open.desc}</p>
         </div>
       )}
     </div>
