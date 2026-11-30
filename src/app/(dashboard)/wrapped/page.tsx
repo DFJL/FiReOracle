@@ -123,7 +123,7 @@ export default async function WrappedPage({
     admin.from('transaction_categories').select('code, parent_code'),
     // Same ahorro-envelope rule /resumen, /progreso and /liquidez use.
     admin.from('savings_envelopes').select('id, counts_as_ahorro').eq('user_id', user.id).eq('is_active', true),
-    admin.from('envelope_movements').select('amount, movement_type, envelope_id, date, notes').eq('user_id', user.id),
+    admin.from('envelope_movements').select('amount, movement_type, envelope_id, date, notes, source_tx_id, self_loan_id').eq('user_id', user.id),
   ])
   const getRootCode = buildRootCodeMap((categoriesRaw ?? []) as { code: string; parent_code?: string | null }[])
 

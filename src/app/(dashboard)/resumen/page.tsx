@@ -36,7 +36,7 @@ export default async function ResumenPage() {
     // rule /progreso and /liquidez use (counts_as_ahorro deposits only).
     admin
       .from('envelope_movements')
-      .select('amount, movement_type, envelope_id, date, notes')
+      .select('amount, movement_type, envelope_id, date, notes, source_tx_id, self_loan_id')
       .eq('user_id', user.id),
     admin
       .from('savings_envelopes')

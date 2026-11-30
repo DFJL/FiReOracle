@@ -1179,7 +1179,7 @@ export function InteractiveSection({ transactions, categories, buckets, accounts
   buckets?: InvestmentBucket[]
   accounts?: AccountSummary
   exchangeRate?: ExchangeRate
-  envelopeMovements?: { amount: number | string; movement_type: string | null; envelope_id: string; date: string | null; notes: string | null }[]
+  envelopeMovements?: { amount: number | string; movement_type: string | null; envelope_id: string; date: string | null; notes: string | null; source_tx_id?: string | null; self_loan_id?: string | null }[]
   envelopes?: { id: string; name: string | null; counts_as_ahorro: boolean | null }[]
 }) {
   // Local copy so edits/deletes are reflected instantly without a page re-render

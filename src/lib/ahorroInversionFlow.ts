@@ -36,6 +36,16 @@ export type FlowMovement = {
   movement_type: string | null
   envelope_id: string
   notes?: string | null
+  /** Set when this movement is the ledger side of a transactions row — a
+   * retiro with this set already shows up in `gasto` via that tx, so it
+   * must not ALSO reduce `ahorro` (that would count the same spending
+   * against net worth twice: once as an expense, once as "un-saving"). */
+  source_tx_id?: string | null
+  /** Set when this movement is a draw against (or repayment of) an
+   * autopréstamo — a genuine internal bridge between the user's own
+   * envelopes, not new spending, so it's the one kind of retiro that
+   * should still net against ahorro. */
+  self_loan_id?: string | null
 }
 
 export type SourceAmount = { name: string; amount: number }
@@ -176,14 +186,21 @@ export function computeFlowWindow(
     }
   }
 
-  // Envelope CONTRIBUTIONS count as ahorro, net of withdrawals from those
-  // same sobres within the window — a deposit that gets pulled back out
-  // again before the window closes (e.g. staged for a loan paydown that
-  // then shows up separately as `deuda`) isn't net new savings, even
-  // though the deposit itself was a real event. Both sides exclude plain
-  // balance-correction noise; traslado_in/out between sobres is left out
-  // on purpose (money moving between two ahorro sobres is still ahorro,
-  // nothing left the system).
+  // Envelope CONTRIBUTIONS count as ahorro. Deposits always do. A
+  // WITHDRAWAL only nets against ahorro when it's a genuine internal bridge
+  // (self_loan_id set — an autopréstamo draw, staged for something like a
+  // loan paydown that shows up separately as `deuda`): that kind of deposit
+  // getting pulled back out before the window closes really isn't net new
+  // savings. A withdrawal that pays for ordinary spending is different on
+  // both ends: one with source_tx_id is already sitting in `gasto` above
+  // (the linked transactions row), so netting it against ahorro too would
+  // count that spending against net worth twice; one with neither signal
+  // (e.g. a trip tracked only via sobre retiros, no transactions row) is
+  // real consumption that just has no other home in this breakdown, so it
+  // goes to `gasto` directly instead of dragging ahorro negative — either
+  // way, only a genuine bridge draw still reduces ahorro. traslado_in/out
+  // between sobres is left out on purpose (money moving between two ahorro
+  // sobres is still ahorro, nothing left the system).
   const isRealEnvelopeMove = (m: FlowMovement) =>
     savingsEnvelopeIds.has(m.envelope_id) &&
     !/restauraci[oó]n\s*(de\s*)?saldo|ajuste\s*de\s*saldo/i.test(m.notes ?? '')
@@ -196,8 +213,15 @@ export function computeFlowWindow(
       addSource(ahorroSourceMap, name, null, amt)
     } else if (m.movement_type === 'retiro') {
       const amt = Number(m.amount) // already negative in the ledger
-      ahorro += amt
-      addSource(ahorroSourceMap, name, null, amt)
+      if (m.source_tx_id) continue
+      if (m.self_loan_id) {
+        ahorro += amt
+        addSource(ahorroSourceMap, name, null, amt)
+      } else {
+        const spent = Math.abs(amt)
+        gasto += spent
+        addSource(gastoSourceMap, name, null, spent)
+      }
     }
   }
 

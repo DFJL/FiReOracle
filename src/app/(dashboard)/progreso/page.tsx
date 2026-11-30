@@ -55,7 +55,7 @@ export default async function ProgresoPage() {
         .not('amount', 'is', null)
         .range(0, 49999),
       admin.from('envelope_movements')
-        .select('amount, movement_type, envelope_id, date, notes')
+        .select('amount, movement_type, envelope_id, date, notes, self_loan_id')
         .eq('user_id', user.id),
       admin.from('savings_envelopes')
         .select('id, name, parent_envelope_id, envelope_type, counts_as_ahorro')
@@ -285,10 +285,15 @@ export default async function ProgresoPage() {
   // money) or a self-loan traslado (money moving between envelopes the
   // user already had) — neither of which represent new money being set
   // aside this period.
+  // A retiro only subtracts back out when it's the autopréstamo DRAW itself
+  // (self_loan_id set) — that's the deposit above getting staged out again
+  // within the window, not new savings. A retiro that just pays for
+  // ordinary spending (no self_loan_id) was never added here in the first
+  // place (deposito-only above), so it's already correctly left alone.
   const avgMonthlyEnvelopeContribs = (movements ?? [])
     .filter(m =>
       savingsEnvelopeIds.has(m.envelope_id) &&
-      m.movement_type === 'deposito' &&
+      (m.movement_type === 'deposito' || (m.movement_type === 'retiro' && !!(m as { self_loan_id?: string | null }).self_loan_id)) &&
       !/restauraci[oó]n\s*(de\s*)?saldo|ajuste\s*de\s*saldo/i.test((m as { notes?: string | null }).notes ?? '') &&
       (m as { date?: string | null }).date &&
       (m as { date: string }).date >= rolling12StartStr &&
@@ -960,14 +965,15 @@ export default async function ProgresoPage() {
     // "Plan transferencias: <sobre>" quincenal deposits that move money
     // from Líquido BAC (salary) into a savings envelope. That's the actual
     // ahorro event from the user's own mental model: money moving from
-    // spendable liquidity into something set aside. Deliberately NOT
-    // counting retiro/traslado_in/traslado_out here — a withdrawal is
-    // spending from money already counted as ahorro when it went in, and
-    // an autopréstamo repayment is money moving between envelopes the user
-    // already had, not new liquidity being set aside.
+    // spendable liquidity into something set aside. An ordinary retiro
+    // (groceries, a trip, a car — anything with no self_loan_id) is left
+    // out here just like before: it was never added as ahorro, so it
+    // doesn't need subtracting either. Only the autopréstamo DRAW itself
+    // (self_loan_id set) subtracts — that's the deposit above getting
+    // staged back out before the window closes, not new liquidity kept.
     const envelopeContribs = (movements ?? []).filter(m =>
       savingsEnvelopeIds.has(m.envelope_id) &&
-      m.movement_type === 'deposito' &&
+      (m.movement_type === 'deposito' || (m.movement_type === 'retiro' && !!(m as { self_loan_id?: string | null }).self_loan_id)) &&
       !/restauraci[oó]n\s*(de\s*)?saldo|ajuste\s*de\s*saldo/i.test((m as { notes?: string | null }).notes ?? '') &&
       (m as { date?: string | null }).date?.slice(0, 7) === ym
     )
