@@ -160,19 +160,29 @@ export async function getDailyFact(userId: string): Promise<DailyFact | null> {
   }
 
   // 3b. Vendor frequency — different axis than "spent the most": who you see
-  // most *often*, even if each visit is modest.
-  const vendorStats: Record<string, { total: number; count: number }> = {}
+  // most *often*, even if each visit is modest. Both this and 3c below are
+  // framed as CURRENT habits ("es donde más repetís", "a tu ritmo actual"),
+  // so a vendor you've quietly stopped using shouldn't qualify just because
+  // it has a big lifetime total/count — only vendors with activity in the
+  // last RECENT_VENDOR_DAYS are eligible, and the per-vendor rate is based
+  // on that vendor's own active span, not the account's lifetime.
+  const RECENT_VENDOR_DAYS = 90
+  const vendorStats: Record<string, { total: number; count: number; firstDate: string; lastDate: string }> = {}
   for (const t of expenseTxs) {
     const v = (t.vendor ?? '').trim()
-    if (!v || v.toLowerCase() === 'na') continue
-    const s = (vendorStats[v] ??= { total: 0, count: 0 })
+    if (!v || v.toLowerCase() === 'na' || !t.date) continue
+    const s = (vendorStats[v] ??= { total: 0, count: 0, firstDate: t.date, lastDate: t.date })
     s.total += t.amount
     s.count += 1
+    if (t.date < s.firstDate) s.firstDate = t.date
+    if (t.date > s.lastDate) s.lastDate = t.date
   }
-  const mostFrequent = Object.entries(vendorStats).filter(([, s]) => s.count >= 5).sort((a, b) => b[1].count - a[1].count)[0]
+  const activeVendorStats = Object.entries(vendorStats).filter(([, s]) => daysSince(s.lastDate) <= RECENT_VENDOR_DAYS)
+
+  const mostFrequent = activeVendorStats.filter(([, s]) => s.count >= 5).sort((a, b) => b[1].count - a[1].count)[0]
   if (mostFrequent) {
     const [name, s] = mostFrequent
-    const everyDays = Math.round(daysSince(firstDate) / s.count)
+    const everyDays = Math.round(Math.max(daysSince(s.firstDate), 1) / s.count)
     facts.push({
       emoji: '🔁',
       text: pickPhrasing([
@@ -182,17 +192,18 @@ export async function getDailyFact(userId: string): Promise<DailyFact | null> {
     })
   }
 
-  // 3c. "Gasto hormiga" — frequent small-ticket vendor whose lifetime total
-  // becomes surprising once annualized. The aha is the contrast between
-  // "feels small each time" and "adds up to real money per year."
-  const hormiga = Object.entries(vendorStats)
+  // 3c. "Gasto hormiga" — frequent small-ticket vendor whose total becomes
+  // surprising once annualized. The aha is the contrast between "feels
+  // small each time" and "adds up to real money per year" — only makes
+  // sense for a vendor you're still actually using.
+  const hormiga = activeVendorStats
     .filter(([, s]) => s.count >= 8 && s.total / s.count < 15_000)
     .sort((a, b) => b[1].total - a[1].total)[0]
   if (hormiga) {
     const [name, s] = hormiga
     const perVisit = s.total / s.count
-    const monthsOfHistory = Math.max(1, daysSince(firstDate) / 30)
-    const perYear = (s.total / monthsOfHistory) * 12
+    const monthsActive = Math.max(1, daysSince(s.firstDate) / 30)
+    const perYear = (s.total / monthsActive) * 12
     facts.push({
       emoji: '🐜',
       text: pickPhrasing([
