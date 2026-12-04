@@ -207,8 +207,13 @@ export default async function PresupuestoPage({
       .eq('user_id', user.id),
   ])
 
-  // Dedup: keep only the most recent effective row per category
-  // (rows are already sorted effective_from DESC, so first occurrence wins)
+  // Dedup: keep only the most recent effective row per category + budget_type
+  // (rows are already sorted effective_from DESC, so first occurrence wins).
+  // Keyed by category ALONE used to silently drop a whole line whenever the
+  // same category name is reused across types (e.g. "Pago extra préstamo
+  // casa" tracked as both an expense line and a savings line) — the loser
+  // just vanished from the table and from every total, no matter what got
+  // edited on it.
   // Done-state priority: monthly_done record > budget-row value (current month only) > false
   // This prevents marks from one month bleeding into other months while keeping the budget-row
   // as a safe fallback for the current month (avoids optimistic-rollback flicker).
@@ -216,8 +221,9 @@ export default async function PresupuestoPage({
   const seen = new Set<string>()
   const monthlyDoneMap = new Map((monthlyDoneRows ?? []).map(d => [d.category, d]))
   const budgetRows = (allBudgetRows ?? []).filter(b => {
-    if (seen.has(b.category)) return false
-    seen.add(b.category)
+    const key = `${b.category}|${b.budget_type}`
+    if (seen.has(key)) return false
+    seen.add(key)
     return true
   }).map(b => {
     const md = monthlyDoneMap.get(b.category)
