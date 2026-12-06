@@ -256,19 +256,31 @@ export default async function WrappedPage({
   const gastosPrev = (txPrevYear ?? []).filter(t => classifyFlowTx(t) === 'gasto')
   const DELTA_FLOOR_CRC = 100_000 // anual — piso para evitar ruido de categorías chicas
 
-  // Mismo cercado de outliers por raíz de categoría que cleanLifestyleOutliers
-  // (IQR con piso 4×Q3, categorías dispersas caen al P95 global) — sin esto,
-  // una compra única grande (ej. una remodelación) se lee como "patrón" de
+  // Cercado de outliers por raíz de categoría — sin esto, una compra única
+  // grande dentro de una categoría normalmente chica (ej. una remodelación
+  // dentro de HOME, el carro dentro de TRANSPORT) se lee como "patrón" de
   // consumo en vez de lo que es: un evento aislado.
+  //
+  // A diferencia de cleanLifestyleOutliers (pensado para una tasa de quema
+  // promedio), una raíz CON POCAS transacciones acá NO cae al P95 global —
+  // se deja sin cercar. Con <4 transacciones no hay base para decir qué es
+  // "normal" para esa raíz, y ahí es justo donde viven las categorías
+  // naturalmente dispersas (Viajes, Seguros): el P95 global está dominado
+  // por mercado/restaurantes/gasolina, un piso demasiado bajo para un
+  // tiquete aéreo. Verificado con datos reales: los 2 tiquetes de 2025
+  // (₡601k, ₡316k) superaban ese P95 (~₡139k) y los dos quedaban excluidos
+  // — "Viajes" se leía en cero ese año, un año que sí tuvo viajes.
   function fenceOutliers<T extends { amount: number | null; category_code: string | null }>(rows: T[]): T[] {
-    const amounts = rows.map(r => Number(r.amount ?? 0)).filter(a => a > 0).sort((a, b) => a - b)
-    const globalP95 = amounts.length > 0 ? amounts[Math.floor(amounts.length * 0.95)] : Infinity
     const byRoot: Record<string, number[]> = {}
     for (const r of rows) {
       const root = getRootCode(r.category_code ?? '__na__')
       ;(byRoot[root] ??= []).push(Number(r.amount ?? 0))
     }
-    const fences = Object.fromEntries(Object.entries(byRoot).map(([root, amts]) => [root, outlierFence(amts, globalP95)]))
+    const fences: Record<string, number> = {}
+    for (const [root, amts] of Object.entries(byRoot)) {
+      const nonZero = amts.filter(a => a > 0)
+      fences[root] = nonZero.length >= 4 ? outlierFence(amts, Infinity) : Infinity
+    }
     return rows.filter(r => Number(r.amount ?? 0) <= (fences[getRootCode(r.category_code ?? '__na__')] ?? Infinity))
   }
   const gastosClean     = fenceOutliers(gastos)
