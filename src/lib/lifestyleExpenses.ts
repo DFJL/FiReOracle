@@ -46,6 +46,23 @@ export function buildRootCodeMap(categories: CategoryRow[]): (code: string) => s
   return (code: string) => catChildMap.get(code) ?? code
 }
 
+// FOOD_SUPER (supermercado) and FOOD_OUT (comida fuera) share a DB parent
+// ('FOOD') purely for the category picker's UI grouping — they're a
+// necesario/personal split in disguise, not two flavors of the same
+// spending. Pooling them for OUTLIER FENCING specifically is wrong: FOOD_OUT
+// is many small restaurant receipts, FOOD_SUPER is fewer larger grocery
+// runs, so mixing them drags the IQR fence down and flags a completely
+// normal supermarket trip as an outlier. Any caller fencing outliers by
+// category root should use this instead of the plain buildRootCodeMap —
+// first fixed for /progreso's Lifestyle Inflation section, re-derive this
+// again at your peril (Wrapped's "dónde cambió tu consumo" hit the exact
+// same bug by not reusing it).
+const OUTLIER_FENCE_LEAF_CODES = new Set(['FOOD_SUPER', 'FOOD_OUT'])
+export function buildOutlierRootCodeMap(categories: CategoryRow[]): (code: string) => string {
+  const rootOf = buildRootCodeMap(categories)
+  return (code: string) => OUTLIER_FENCE_LEAF_CODES.has(code) ? code : rootOf(code)
+}
+
 export function isLifestyleTx(tx: LifestyleTx, getRootCode: (code: string) => string): boolean {
   if (tx.movement_type !== 'expense' && tx.movement_type !== 'cash_withdrawal') return false
   if (tx.expense_group === 'objetivos_financieros') return false

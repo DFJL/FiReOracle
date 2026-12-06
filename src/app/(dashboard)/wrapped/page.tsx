@@ -5,7 +5,7 @@ import { WrappedView } from './WrappedView'
 import { isRealizedPassiveIncome } from '@/lib/incomeAllocation'
 import { interpolatePropertyValue } from '@/lib/rentalPerformance'
 import { classifyFlowTx, computeFlowWindow } from '@/lib/ahorroInversionFlow'
-import { buildRootCodeMap, outlierFence } from '@/lib/lifestyleExpenses'
+import { buildOutlierRootCodeMap, outlierFence } from '@/lib/lifestyleExpenses'
 import { inferCategory, getGroupLabel } from '@/app/(dashboard)/resumen/categoryUtils'
 
 // Bucket codes that only describe where the money sits (the account/sobre),
@@ -125,7 +125,7 @@ export default async function WrappedPage({
     admin.from('savings_envelopes').select('id, counts_as_ahorro').eq('user_id', user.id).eq('is_active', true),
     admin.from('envelope_movements').select('amount, movement_type, envelope_id, date, notes, source_tx_id, self_loan_id').eq('user_id', user.id),
   ])
-  const getRootCode = buildRootCodeMap((categoriesRaw ?? []) as { code: string; parent_code?: string | null }[])
+  const getRootCode = buildOutlierRootCodeMap((categoriesRaw ?? []) as { code: string; parent_code?: string | null }[])
 
   // ── Passive income: current year vs previous year, in USD ──────────────────
   type PassiveTx = {
