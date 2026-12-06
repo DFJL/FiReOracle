@@ -279,7 +279,7 @@ export default async function WrappedPage({
     const fences: Record<string, number> = {}
     for (const [root, amts] of Object.entries(byRoot)) {
       const nonZero = amts.filter(a => a > 0)
-      fences[root] = nonZero.length >= 4 ? outlierFence(amts, Infinity) : Infinity
+      fences[root] = nonZero.length >= 4 ? outlierFence(amts) : Infinity
     }
     return rows.filter(r => Number(r.amount ?? 0) <= (fences[getRootCode(r.category_code ?? '__na__')] ?? Infinity))
   }

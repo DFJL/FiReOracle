@@ -90,21 +90,32 @@ export function isSurvivalTx(tx: LifestyleTx): boolean {
   return true
 }
 
-export function computeGlobalP95(txs: LifestyleTx[]): number {
-  const amounts = txs
-    .map(tx => Number(tx.amount ?? 0))
-    .filter(a => a > 0)
-    .sort((a, b) => a - b)
-  return amounts.length > 0 ? amounts[Math.floor(amounts.length * 0.95)] : Infinity
-}
-
 // Exported for callers that need to fence a *different* series (e.g. monthly
-// category totals rather than individual transactions) against the same
-// global P95 reference point used for the tx-level pass above.
-export function outlierFence(values: number[], globalP95: number): number {
+// category totals rather than individual transactions) with the same rule
+// used by the tx-level pass below.
+//
+// A root/category with fewer than 4 non-zero values doesn't have enough of
+// its own history to fit a reliable IQR. This used to fall back to a GLOBAL
+// reference (the P95 across everyday spending — groceries, fuel, dining),
+// which is far below what a normal transaction in a naturally sparse/lumpy
+// category costs (a flight, an insurance premium, a one-off repair) — so
+// EVERY value in that category got flagged and the whole category read as
+// zero. Verified against real data: 2025 had exactly 2 flight purchases
+// (₡601k, ₡316k) under Viajes, both above the ~₡139k global P95, both
+// excluded, "Viajes" zeroed for a year that had real travel spending.
+//
+// Instead, a sparse series only has its single largest value excluded —
+// enough to keep one freak expense from skewing an average burn rate
+// (the reason this function exists), without erasing a real sparse
+// category's entire signal. With 0 or 1 values there's nothing to compare
+// against, so nothing is excluded.
+export function outlierFence(values: number[]): number {
   const nonZero = values.filter(v => v > 0)
-  // Sparse category (e.g. one-off purchase) → use global P95 as reference
-  if (nonZero.length < 4) return globalP95
+  if (nonZero.length < 4) {
+    if (nonZero.length <= 1) return Infinity
+    const sorted = [...nonZero].sort((a, b) => a - b)
+    return sorted[sorted.length - 2]
+  }
   const s  = [...nonZero].sort((a, b) => a - b)
   const q1 = s[Math.floor(s.length * 0.25)]
   const q3 = s[Math.floor(s.length * 0.75)]
@@ -113,13 +124,13 @@ export function outlierFence(values: number[], globalP95: number): number {
 }
 
 // Removes single-transaction outliers per root category (IQR fence with a
-// 4×Q3 floor; sparse categories fall back to the global P95) so one big
-// purchase can't skew a monthly average. Pass in as much history as you
-// reasonably can — the fence is more reliable with more data per category.
-// Shared by cleanLifestyleOutliers and cleanSurvivalOutliers below so both
-// "which spending counts" definitions get identical outlier treatment —
-// otherwise one series could be skewed by a one-off purchase the other
-// already excludes.
+// 4×Q3 floor; a sparse root only loses its single largest value — see
+// outlierFence) so one big purchase can't skew a monthly average. Pass in
+// as much history as you reasonably can — the fence is more reliable with
+// more data per category. Shared by cleanLifestyleOutliers and
+// cleanSurvivalOutliers below so both "which spending counts" definitions
+// get identical outlier treatment — otherwise one series could be skewed
+// by a one-off purchase the other already excludes.
 function cleanOutliers<T extends LifestyleTx>(
   txs: T[],
   getRootCode: (code: string) => string,
@@ -127,19 +138,13 @@ function cleanOutliers<T extends LifestyleTx>(
 ): { cleaned: T[]; excludedByRoot: Record<string, number> } {
   const matchingTxs = txs.filter(matches)
 
-  const allAmounts = matchingTxs
-    .map(tx => Number(tx.amount ?? 0))
-    .filter(a => a > 0)
-    .sort((a, b) => a - b)
-  const globalP95 = allAmounts.length > 0 ? allAmounts[Math.floor(allAmounts.length * 0.95)] : Infinity
-
   const rootAmounts: Record<string, number[]> = {}
   for (const tx of matchingTxs) {
     const root = getRootCode(tx.category_code ?? '__na__')
     ;(rootAmounts[root] ??= []).push(Number(tx.amount ?? 0))
   }
   const rootFences = Object.fromEntries(
-    Object.entries(rootAmounts).map(([root, amounts]) => [root, outlierFence(amounts, globalP95)])
+    Object.entries(rootAmounts).map(([root, amounts]) => [root, outlierFence(amounts)])
   )
 
   const excludedByRoot: Record<string, number> = {}

@@ -5,7 +5,7 @@ import { fetchExchangeRate } from '@/lib/exchange-rate'
 import { computeNetWorthTotals } from '@/lib/netWorthTotals'
 import { ProgresoView } from './ProgresoView'
 import { isLoanPayment } from '../resumen/categoryUtils'
-import { buildRootCodeMap, cleanLifestyleOutliers, cleanSurvivalOutliers, avgMonthlyInWindow, outlierFence, computeGlobalP95, isExtraLoanPrincipalPayment } from '@/lib/lifestyleExpenses'
+import { buildRootCodeMap, cleanLifestyleOutliers, cleanSurvivalOutliers, avgMonthlyInWindow, outlierFence, isExtraLoanPrincipalPayment } from '@/lib/lifestyleExpenses'
 import { GENERIC_PASSIVE_CATEGORIES, normalizeVendorKey } from '@/lib/passiveIncomeCategory'
 import { computeBucketTotals, type ConceptMap } from '@/lib/bucketBalance'
 import { computeAutoMilestones, computeFireMilestones, manualMilestones, mergeMilestones } from '@/lib/milestones'
@@ -819,11 +819,10 @@ export default async function ProgresoPage() {
   }
 
   // Pass 3: monthly IQR on cleaned totals
-  const liGlobalP95 = computeGlobalP95(cleanedLifestyleTxs)
   const liTopCats = Object.entries(rootMonthly)
     .filter(([, monthly]) => curYMs.some(m => (monthly[m] ?? 0) > 0))
     .map(([code, monthly]) => {
-      const fence         = outlierFence(allYMs.map(m => monthly[m] ?? 0), liGlobalP95)
+      const fence         = outlierFence(allYMs.map(m => monthly[m] ?? 0))
       const monthOutliers = new Set(allYMs.filter(m => (monthly[m] ?? 0) > fence))
       const curSum        = curYMs.filter(m => !monthOutliers.has(m)).reduce((s, m) => s + (monthly[m] ?? 0), 0)
       const prvSum        = prvYMs.filter(m => !monthOutliers.has(m)).reduce((s, m) => s + (monthly[m] ?? 0), 0)

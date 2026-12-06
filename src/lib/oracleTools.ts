@@ -113,9 +113,7 @@ async function getMonthlyCategoryTotals(admin: AdminClient, userId: string, inpu
 
   const rows = (data ?? []).map(r => ({ ...r, amount: Number(r.amount ?? 0) }))
   const amounts = rows.map(r => r.amount).filter(a => a > 0)
-  const sortedAmounts = [...amounts].sort((a, b) => a - b)
-  const globalP95 = sortedAmounts.length > 0 ? sortedAmounts[Math.floor(sortedAmounts.length * 0.95)] : Infinity
-  const fence = outlierFence(amounts, globalP95)
+  const fence = outlierFence(amounts)
 
   const byMonth: Record<string, {
     total_crc: number

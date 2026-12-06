@@ -5,7 +5,7 @@
 
 import { isLoanPayment } from '@/app/(dashboard)/resumen/categoryUtils'
 import {
-  isExtraLoanPrincipalPayment, buildRootCodeMap, computeGlobalP95, outlierFence,
+  isExtraLoanPrincipalPayment, buildRootCodeMap, outlierFence,
   type CategoryRow, type LifestyleTx,
 } from '@/lib/lifestyleExpenses'
 
@@ -39,14 +39,13 @@ export function computeAutoMilestones(
     tx.expense_group !== 'objetivos_financieros' &&
     !(isLoanPayment(tx.vendor ?? null, tx.concept, tx.category_code) && !isExtraLoanPrincipalPayment(tx.concept, tx.category_code))
   )
-  const globalP95 = computeGlobalP95(candidates)
   const rootAmounts: Record<string, number[]> = {}
   for (const tx of candidates) {
     const root = getRootCode(tx.category_code ?? '__na__')
     ;(rootAmounts[root] ??= []).push(Number(tx.amount ?? 0))
   }
   const rootFences = Object.fromEntries(
-    Object.entries(rootAmounts).map(([root, amounts]) => [root, outlierFence(amounts, globalP95)])
+    Object.entries(rootAmounts).map(([root, amounts]) => [root, outlierFence(amounts)])
   )
 
   const monthlyBiggest = new Map<string, { amount: number; date: string; vendor: string | null; concept: string | null }>()
