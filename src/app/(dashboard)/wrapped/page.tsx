@@ -251,9 +251,13 @@ export default async function WrappedPage({
   // ── Patrones de consumo: mismo filtro que /resumen y /progreso — gasto real
   // (classifyFlowTx === 'gasto'), lo que ya excluye settlements, valorización,
   // cuotas de préstamo, abonos extra y ahorro/inversión (esos dominaban las
-  // categorías antes y no reflejan un cambio de comportamiento real) ────────
-  const gastos     = (txYear ?? []).filter(t => classifyFlowTx(t) === 'gasto')
-  const gastosPrev = (txPrevYear ?? []).filter(t => classifyFlowTx(t) === 'gasto')
+  // categorías antes y no reflejan un cambio de comportamiento real) — más
+  // los "Ajuste de cuadre" de /auditoria (addAdjustmentTransaction): no es un
+  // gasto real, es un parche de reconciliación contable, y antes de este
+  // filtro dominaba el "Otros" de esta misma sección sin decir nada útil ──
+  const isReconciliationAdjustment = (t: { concept: string | null }) => (t.concept ?? '').startsWith('Ajuste de cuadre')
+  const gastos     = (txYear ?? []).filter(t => classifyFlowTx(t) === 'gasto' && !isReconciliationAdjustment(t))
+  const gastosPrev = (txPrevYear ?? []).filter(t => classifyFlowTx(t) === 'gasto' && !isReconciliationAdjustment(t))
   const DELTA_FLOOR_CRC = 100_000 // anual — piso para evitar ruido de categorías chicas
 
   // Cercado de outliers por raíz de categoría — sin esto, una compra única
@@ -339,11 +343,15 @@ export default async function WrappedPage({
     set.add(month)
     monthsByGroup.set(label, set)
   }
+  // Piso de 3 meses (no 2): con solo 2, dos compras sueltas sin relación
+  // entre sí (ej. una asesoría de guardarropa en agosto + una crema en
+  // julio, ambas cayendo bajo la misma categoría "Familia" por pura
+  // coincidencia) se leían como un "hábito nuevo" cuando no lo eran.
   let newHabit: { label: string; monthlyAvg: number; months: number } | null = null
   for (const [label, months] of monthsByGroup) {
     const h1Months = [...months].filter(m => m <= 6).length
     const h2Months = [...months].filter(m => m > 6).length
-    if (h1Months === 0 && h2Months >= 2) {
+    if (h1Months === 0 && h2Months >= 3) {
       const total = gastosClean.filter(t => resolveGroupLabel(t) === label).reduce((s, t) => s + Number(t.amount), 0)
       const monthlyAvg = total / h2Months
       if (total >= DELTA_FLOOR_CRC && (!newHabit || total > newHabit.monthlyAvg * newHabit.months)) {
