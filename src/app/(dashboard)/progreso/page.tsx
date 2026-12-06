@@ -253,7 +253,7 @@ export default async function ProgresoPage() {
   // extraordinary/discretionary paydown is exactly the kind of thing you'd
   // stop making in a real emergency, so it's excluded the same way it's
   // excluded from the main Runway.
-  const { cleaned: cleanedSurvivalTxs } = cleanSurvivalOutliers(txs ?? [], getRootCode)
+  const { cleaned: cleanedSurvivalTxs } = cleanSurvivalOutliers(txs ?? [], liGroupCode)
   const avgMonthlySurvivalExpenses = avgMonthlyInWindow(cleanedSurvivalTxs, rolling12StartStr, rolling12EndStr)
 
   // Include settlement income — salary may be tagged as settlement in some setups
