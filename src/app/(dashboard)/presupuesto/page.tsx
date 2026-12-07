@@ -452,7 +452,7 @@ export default async function PresupuestoPage({
   const aguinaldoAllocIds = (aguinaldoAllocRows ?? []).map(a => a.id)
   const { data: aguinaldoItemRows } = aguinaldoAllocIds.length > 0
     ? await admin.from('aguinaldo_allocation_items')
-        .select('id, allocation_id, item_date, description, amount')
+        .select('id, allocation_id, item_date, description, amount, executed')
         .in('allocation_id', aguinaldoAllocIds)
         .order('item_date', { ascending: false })
     : { data: [] }

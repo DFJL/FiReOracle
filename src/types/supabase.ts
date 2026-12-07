@@ -207,6 +207,7 @@ export type Database = {
           amount: number
           created_at: string
           description: string
+          executed: boolean
           id: string
           item_date: string
           user_id: string
@@ -217,6 +218,7 @@ export type Database = {
           amount: number
           created_at?: string
           description: string
+          executed?: boolean
           id?: string
           item_date?: string
           user_id: string
@@ -226,6 +228,7 @@ export type Database = {
           amount?: number
           created_at?: string
           description?: string
+          executed?: boolean
           id?: string
           item_date?: string
           user_id?: string

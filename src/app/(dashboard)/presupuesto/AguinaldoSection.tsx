@@ -6,7 +6,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react'
 import {
   addAguinaldoAllocation, updateAguinaldoAllocation, deleteAguinaldoAllocation, moveAguinaldoAllocation,
   addGrossSalaryEntry, updateGrossSalaryEntry, deleteGrossSalaryEntry,
-  addAguinaldoAllocationItem, deleteAguinaldoAllocationItem,
+  addAguinaldoAllocationItem, deleteAguinaldoAllocationItem, toggleAguinaldoAllocationItemExecuted,
 } from '@/app/actions/aguinaldo'
 import type { AguinaldoAllocation, AguinaldoGrossSalaryEntry, AguinaldoAllocationItem } from '@/app/actions/aguinaldo'
 import type { Envelope, TxCategory } from './PresupuestoClient'
@@ -65,11 +65,24 @@ function BitacoraItemRow({ item, allocationId }: { item: AguinaldoAllocationItem
   function remove() {
     start(async () => { await deleteAguinaldoAllocationItem(item.id, allocationId) })
   }
+  function toggle() {
+    start(async () => { await toggleAguinaldoAllocationItemExecuted(item.id, allocationId, !item.executed) })
+  }
   return (
     <div className="flex items-center gap-2 py-1 border-b border-white/[0.03] last:border-0">
+      <button
+        onClick={toggle}
+        disabled={isPending}
+        title={item.executed ? 'Desmarcar como pagado (volverlo a plan)' : 'Marcar como pagado'}
+        className={`shrink-0 w-3.5 h-3.5 rounded border flex items-center justify-center text-[8px] leading-none transition-colors ${
+          item.executed ? 'bg-emerald-400 border-emerald-400 text-black' : 'border-zinc-600 text-transparent hover:border-amber-400/60'
+        }`}
+      >
+        ✓
+      </button>
       <span className="text-[9px] text-zinc-600 w-16 shrink-0 tabular-nums">{fmtDate(item.item_date)}</span>
-      <p className="text-[10px] text-zinc-400 truncate flex-1 min-w-0">{item.description}</p>
-      <span className="text-[10px] tabular-nums text-zinc-300 shrink-0">{fmtCRC(item.amount)}</span>
+      <p className={`text-[10px] truncate flex-1 min-w-0 ${item.executed ? 'text-zinc-400' : 'text-zinc-600 italic'}`}>{item.description}</p>
+      <span className={`text-[10px] tabular-nums shrink-0 ${item.executed ? 'text-zinc-300' : 'text-zinc-600'}`}>{fmtCRC(item.amount)}</span>
       <button onClick={remove} disabled={isPending}
         className="text-[9px] font-black text-zinc-700 uppercase hover:text-rose-400 transition-colors disabled:opacity-40 shrink-0">
         ✕
@@ -83,10 +96,12 @@ function Bitacora({ allocationId, items }: { allocationId: string; items: Aguina
   const [desc, setDesc] = useState('')
   const [amount, setAmount] = useState('')
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [paid, setPaid] = useState(true)
   const [error, setError] = useState('')
   const [isPending, start] = useTransition()
 
-  const total = items.reduce((s, i) => s + Number(i.amount), 0)
+  const totalExecuted = items.filter(i => i.executed).reduce((s, i) => s + Number(i.amount), 0)
+  const totalAll = items.reduce((s, i) => s + Number(i.amount), 0)
 
   function submit() {
     const amt = parseFloat(amount.replace(/,/g, ''))
@@ -94,7 +109,7 @@ function Bitacora({ allocationId, items }: { allocationId: string; items: Aguina
     if (!amt || amt <= 0)  { setError('Monto inválido'); return }
     setError('')
     start(async () => {
-      const res = await addAguinaldoAllocationItem(allocationId, date, desc.trim(), amt)
+      const res = await addAguinaldoAllocationItem(allocationId, date, desc.trim(), amt, paid)
       if (res?.error) { setError(res.error); return }
       setDesc(''); setAmount('')
     })
@@ -105,7 +120,11 @@ function Bitacora({ allocationId, items }: { allocationId: string; items: Aguina
   return (
     <div className="pl-1">
       <button onClick={() => setOpen(v => !v)} className="text-[9px] text-zinc-600 hover:text-amber-400/70 transition-colors">
-        {open ? '▾' : '▸'} bitácora {items.length > 0 && <span className="tabular-nums">({items.length} · {fmtCRC(total)})</span>}
+        {open ? '▾' : '▸'} bitácora {items.length > 0 && (
+          <span className="tabular-nums">
+            ({items.length} · {fmtCRC(totalExecuted)}{totalAll !== totalExecuted ? ` pagado / ${fmtCRC(totalAll)} total` : ''})
+          </span>
+        )}
       </button>
       {open && (
         <div className="mt-1 pl-2 border-l border-white/[0.06] space-y-1">
@@ -114,11 +133,15 @@ function Bitacora({ allocationId, items }: { allocationId: string; items: Aguina
           ) : (
             items.map(i => <BitacoraItemRow key={i.id} item={i} allocationId={allocationId} />)
           )}
-          <div className="flex gap-1 pt-1">
+          <div className="flex gap-1 pt-1 items-center">
             <input type="date" value={date} onChange={e => setDate(e.target.value)} className={`w-24 ${inp}`} />
             <input type="text" value={desc} onChange={e => setDesc(e.target.value)} placeholder="ej. Árbol de navidad"
               className={`flex-1 ${inp}`} />
             <input type="number" value={amount} onChange={e => setAmount(e.target.value)} placeholder="0" className={`w-20 ${inp}`} />
+            <label className="flex items-center gap-1 text-[8px] text-zinc-600 shrink-0 cursor-pointer" title="Si no lo marcás, queda como plan sin contar como gastado">
+              <input type="checkbox" checked={paid} onChange={e => setPaid(e.target.checked)} className="accent-amber-400" />
+              pagado
+            </label>
             <button onClick={submit} disabled={isPending}
               className="px-2 py-1 rounded-md bg-amber-400/15 text-amber-400 text-[9px] font-black hover:bg-amber-400/25 transition-colors disabled:opacity-50 shrink-0">
               {isPending ? '...' : '+'}

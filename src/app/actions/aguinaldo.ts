@@ -29,6 +29,7 @@ export type AguinaldoAllocationItem = {
   item_date: string
   description: string
   amount: number
+  executed: boolean
 }
 
 // ── Allocations (plan: where the aguinaldo goes) ───────────────────────────────
@@ -142,8 +143,10 @@ export async function moveAguinaldoAllocation(
 
 // ── Allocation items (bitácora: what's already been bought/committed
 // against a rubro, before the aguinaldo itself lands) ──────────────────────
-// `real_amount` on the parent allocation is kept as the sum of its items —
-// log a purchase here instead of retyping a running total by hand.
+// `real_amount` on the parent allocation is kept as the sum of its EXECUTED
+// items only — an item logged as still-planned (executed=false) stays
+// visible in the bitácora without yet counting as "gastado", so the
+// bitácora can double as a wishlist/commitment log, not just a receipt log.
 
 async function syncAllocationRealAmount(
   admin: ReturnType<typeof createAdminClient>,
@@ -155,6 +158,7 @@ async function syncAllocationRealAmount(
     .select('amount')
     .eq('allocation_id', allocationId)
     .eq('user_id', userId)
+    .eq('executed', true)
   const total = (items ?? []).reduce((s, i) => s + Number(i.amount), 0)
   await admin.from('aguinaldo_allocations')
     .update({ real_amount: total, updated_at: new Date().toISOString() })
@@ -167,6 +171,7 @@ export async function addAguinaldoAllocationItem(
   itemDate: string,
   description: string,
   amount: number,
+  executed: boolean = true,
 ): Promise<{ error: string | null }> {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
@@ -179,7 +184,28 @@ export async function addAguinaldoAllocationItem(
     item_date: itemDate,
     description,
     amount,
+    executed,
   })
+  if (error) return { error: error.message }
+  await syncAllocationRealAmount(admin, user.id, allocationId)
+  revalidatePath('/presupuesto')
+  return { error: null }
+}
+
+export async function toggleAguinaldoAllocationItemExecuted(
+  id: string,
+  allocationId: string,
+  executed: boolean,
+): Promise<{ error: string | null }> {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'No autorizado' }
+
+  const admin = createAdminClient()
+  const { error } = await admin.from('aguinaldo_allocation_items')
+    .update({ executed })
+    .eq('id', id)
+    .eq('user_id', user.id)
   if (error) return { error: error.message }
   await syncAllocationRealAmount(admin, user.id, allocationId)
   revalidatePath('/presupuesto')
