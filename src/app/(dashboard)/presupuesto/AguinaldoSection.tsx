@@ -7,6 +7,7 @@ import {
   addAguinaldoAllocation, updateAguinaldoAllocation, deleteAguinaldoAllocation, moveAguinaldoAllocation,
   addGrossSalaryEntry, updateGrossSalaryEntry, deleteGrossSalaryEntry,
   addAguinaldoAllocationItem, deleteAguinaldoAllocationItem, toggleAguinaldoAllocationItemExecuted,
+  setAllAguinaldoAllocationItemsExecuted,
 } from '@/app/actions/aguinaldo'
 import type { AguinaldoAllocation, AguinaldoGrossSalaryEntry, AguinaldoAllocationItem } from '@/app/actions/aguinaldo'
 import type { Envelope, TxCategory } from './PresupuestoClient'
@@ -186,11 +187,14 @@ function AllocationRow({
   const pct  = alloc.amount > 0 ? (real / alloc.amount) * 100 : 0
   const faltante = Math.max(0, alloc.amount - coverage)
   // "Ejecutado" here means the whole line is done/rebajado del aguinaldo —
-  // a quick on/off separate from the bitácora, for lines paid in one shot
-  // (no itemized log needed). Once a bitácora item exists, real_amount is
-  // derived from it (see syncAllocationRealAmount) so the toggle is disabled
-  // there to avoid a manual value getting silently overwritten later.
-  const fullyExecuted = alloc.amount > 0 && real >= alloc.amount - 0.5
+  // a quick on/off separate from editing the bitácora item-by-item. For a
+  // line with no bitácora items it just writes real_amount directly; for one
+  // tracked item-by-item it marks/unmarks every item at once instead (since
+  // syncAllocationRealAmount derives real_amount from them and would
+  // overwrite a direct write on the next item change anyway).
+  const allItemsExecuted  = items.length > 0 && items.every(i => i.executed)
+  const someItemsExecuted = items.some(i => i.executed)
+  const fullyExecuted = items.length > 0 ? allItemsExecuted : (alloc.amount > 0 && real >= alloc.amount - 0.5)
 
   function move(direction: 'up' | 'down') {
     startMove(async () => { await moveAguinaldoAllocation(alloc.id, year, direction) })
@@ -198,7 +202,9 @@ function AllocationRow({
 
   function toggleExecuted() {
     start(async () => {
-      const res = await updateAguinaldoAllocation(alloc.id, { real_amount: fullyExecuted ? null : alloc.amount })
+      const res = items.length > 0
+        ? await setAllAguinaldoAllocationItemsExecuted(alloc.id, !allItemsExecuted)
+        : await updateAguinaldoAllocation(alloc.id, { real_amount: fullyExecuted ? null : alloc.amount })
       if (res?.error) setError(res.error)
     })
   }
@@ -297,15 +303,19 @@ function AllocationRow({
         </div>
         <button
           onClick={toggleExecuted}
-          disabled={items.length > 0 || isPending}
+          disabled={isPending}
           title={items.length > 0
-            ? 'Esta línea tiene bitácora — agregá/borrá ítems ahí en vez de esto'
-            : fullyExecuted ? 'Desmarcar como ejecutado' : 'Marcar como ejecutado (ya se pagó/rebajó del aguinaldo)'}
+            ? (allItemsExecuted ? 'Desmarcar todos los ítems de la bitácora' : 'Marcar todos los ítems de la bitácora como pagados')
+            : (fullyExecuted ? 'Desmarcar como ejecutado' : 'Marcar como ejecutado (ya se pagó/rebajó del aguinaldo)')}
           className={`shrink-0 w-4 h-4 rounded border flex items-center justify-center text-[9px] leading-none transition-colors ${
-            fullyExecuted ? 'bg-emerald-400 border-emerald-400 text-black' : 'border-zinc-600 text-transparent hover:border-amber-400/60'
-          } ${items.length > 0 ? 'opacity-30 cursor-not-allowed' : ''}`}
+            fullyExecuted
+              ? 'bg-emerald-400 border-emerald-400 text-black'
+              : items.length > 0 && someItemsExecuted
+                ? 'bg-amber-400/50 border-amber-400/60 text-black'
+                : 'border-zinc-600 text-transparent hover:border-amber-400/60'
+          }`}
         >
-          ✓
+          {fullyExecuted ? '✓' : items.length > 0 && someItemsExecuted ? '–' : '✓'}
         </button>
         <div className="min-w-0 flex-1">
           <p className={`text-xs truncate ${fullyExecuted ? 'line-through text-zinc-500' : 'text-zinc-200'}`}>{alloc.label}</p>

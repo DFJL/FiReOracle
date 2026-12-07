@@ -212,6 +212,29 @@ export async function toggleAguinaldoAllocationItemExecuted(
   return { error: null }
 }
 
+// Bulk version of the above, for the allocation-level ✓ toggle: a line that
+// has bitácora items marks/unmarks all of them at once instead of writing
+// real_amount directly (which syncAllocationRealAmount would just overwrite
+// on the next item change anyway).
+export async function setAllAguinaldoAllocationItemsExecuted(
+  allocationId: string,
+  executed: boolean,
+): Promise<{ error: string | null }> {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'No autorizado' }
+
+  const admin = createAdminClient()
+  const { error } = await admin.from('aguinaldo_allocation_items')
+    .update({ executed })
+    .eq('allocation_id', allocationId)
+    .eq('user_id', user.id)
+  if (error) return { error: error.message }
+  await syncAllocationRealAmount(admin, user.id, allocationId)
+  revalidatePath('/presupuesto')
+  return { error: null }
+}
+
 export async function deleteAguinaldoAllocationItem(
   id: string,
   allocationId: string,
