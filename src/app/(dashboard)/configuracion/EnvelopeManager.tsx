@@ -55,7 +55,18 @@ function EnvelopeForm({
   onCancel: () => void
 }) {
   const [name, setName]         = useState(initial?.name ?? '')
-  const [custodio, setCust]     = useState(initial?.custodio ?? '')
+  // '' forces a pick; 'new' reveals the free-text input below — this is the
+  // only way to type a custodio string, so a typo (e.g. "BNCR" vs an
+  // existing "Banco Nacional") can't silently create a whole new "cuenta"
+  // group instead of filing the sobre under the real one.
+  const [custodioMode, setCustMode] = useState<'' | 'new' | string>(
+    initial?.custodio && existingCustodios.includes(initial.custodio)
+      ? initial.custodio
+      : (existingCustodios[0] ?? 'new')
+  )
+  const [newCustodio, setNewCust] = useState(
+    initial?.custodio && !existingCustodios.includes(initial.custodio) ? initial.custodio : ''
+  )
   const [color, setColor]       = useState(initial?.color ?? PRESET_COLORS[0])
   const [rate, setRate]         = useState(initial?.annual_rate?.toString() ?? '')
   const [balance, setBalance]   = useState('')
@@ -63,9 +74,11 @@ function EnvelopeForm({
   const [error, setError]       = useState('')
   const [isPending, start]      = useTransition()
 
+  const custodio = custodioMode === 'new' ? newCustodio.trim() : custodioMode
+
   function submit() {
-    if (!name.trim())    { setError('Nombre requerido'); return }
-    if (!custodio.trim()) { setError('Custodio requerido'); return }
+    if (!name.trim()) { setError('Nombre requerido'); return }
+    if (!custodio)    { setError('Custodio requerido'); return }
     setError('')
     start(async () => {
       await onSave({
@@ -90,15 +103,20 @@ function EnvelopeForm({
         </div>
         <div>
           <p className="text-[9px] text-zinc-500 uppercase tracking-wider mb-1">Custodio / Banco</p>
-          <input
-            value={custodio} onChange={e => setCust(e.target.value)}
-            placeholder="BCR"
-            list="custodio-list"
-            className="w-full bg-white/[0.06] border border-white/[0.08] rounded-lg px-3 py-2 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-[#a3e635]/40"
-          />
-          <datalist id="custodio-list">
-            {existingCustodios.map(c => <option key={c} value={c} />)}
-          </datalist>
+          <select
+            value={custodioMode} onChange={e => setCustMode(e.target.value)}
+            className="w-full bg-white/[0.06] border border-white/[0.08] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-[#a3e635]/40"
+          >
+            {existingCustodios.map(c => <option key={c} value={c}>{c}</option>)}
+            <option value="new">+ Nueva cuenta</option>
+          </select>
+          {custodioMode === 'new' && (
+            <input
+              value={newCustodio} onChange={e => setNewCust(e.target.value)}
+              placeholder="Nombre exacto del banco/custodio"
+              className="w-full mt-1.5 bg-white/[0.06] border border-white/[0.08] rounded-lg px-3 py-2 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-[#a3e635]/40"
+            />
+          )}
         </div>
       </div>
 
