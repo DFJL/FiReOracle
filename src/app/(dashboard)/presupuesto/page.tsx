@@ -140,9 +140,11 @@ export default async function PresupuestoPage({
       .eq('month', month),
 
     // Salary + bono earned during the legal aguinaldo period — the base for
-    // the estimate, independent of the browsed month/year above.
+    // the estimate, independent of the browsed month/year above. `date` is
+    // needed (not just the sum) so the net path can project missing
+    // quincenas the same way the gross ledger does below.
     admin.from('transactions')
-      .select('amount, currency_code, amount_usd')
+      .select('amount, currency_code, amount_usd, date')
       .eq('user_id', user.id)
       .eq('movement_type', 'income')
       .in('category_code', ['SALARY', 'BONO'])
@@ -384,35 +386,43 @@ export default async function PresupuestoPage({
   //    reported months-covered lets the UI flag a partial/understated figure.
   // 3. Net salary deposits (SALARY + BONO transactions) ÷ 12 — a fallback
   //    approximation that understates the true (gross-based) amount, since
-  //    it's net of CCSS/renta withholdings.
+  //    it's net of CCSS/renta withholdings. Projects missing quincenas the
+  //    same way the gross ledger does, so a future year that never gets a
+  //    manual payslip entry still gets a live-updating projection instead of
+  //    sitting on a stale strict-sum estimate all year.
   const grossEntriesInPeriod = (aguinaldoGrossRows ?? []).filter(
     e => e.pay_date >= aguinaldoPeriodStart && e.pay_date <= aguinaldoPeriodEnd
   )
   const aguinaldoGrossSum = grossEntriesInPeriod.reduce((s, e) => s + Number(e.gross_amount), 0)
   const grossMonthsCovered = new Set(grossEntriesInPeriod.map(e => e.pay_date.slice(0, 7))).size
 
-  const aguinaldoNetBase  = (aguinaldoBaseTxRows ?? []).reduce((s, tx) => s + toCRC(tx), 0)
+  const netEntriesInPeriod = (aguinaldoBaseTxRows ?? [])
+    .filter((tx): tx is typeof tx & { date: string } => !!tx.date)
+    .map(tx => ({ pay_date: tx.date, amount: toCRC(tx) }))
+  const aguinaldoNetBase  = netEntriesInPeriod.reduce((s, e) => s + e.amount, 0)
+  const netMonthsCovered  = new Set(netEntriesInPeriod.map(e => e.pay_date.slice(0, 7))).size
   const aguinaldoReceived = (aguinaldoPaidTxRows ?? []).reduce((s, tx) => s + toCRC(tx), 0)
 
   const aguinaldoEstimated = aguinaldoGrossSum > 0 ? aguinaldoGrossSum / 12 : aguinaldoNetBase / 12
   const aguinaldoSource: 'gross' | 'net' = aguinaldoGrossSum > 0 ? 'gross' : 'net'
+  const monthsCovered = aguinaldoSource === 'gross' ? grossMonthsCovered : netMonthsCovered
 
-  // Projected estimate: fills any quincena missing from the period (out of
-  // the expected 2 per month) — more accurate than the strict sum ÷ 12 above
-  // when the gap is unpaid-yet months (e.g. Oct/Nov) rather than genuinely
-  // unknown ones, since those months really will be paid, not zero.
-  // A month with one known quincena (e.g. Dec — II recorded, I missing)
-  // fills the gap with THAT month's own rate, not the latest one — a month
-  // with zero entries (e.g. unpaid Oct/Nov) forward-fills from the latest
-  // known rate instead, since a flat "use the latest rate everywhere" would
-  // wrongly apply the current post-raise rate to a pre-raise historical gap.
-  let aguinaldoProjected: number | null = null
-  if (grossEntriesInPeriod.length > 0) {
-    const latestRate = [...grossEntriesInPeriod].sort((a, b) => b.pay_date.localeCompare(a.pay_date))[0].gross_amount
+  // Fills any quincena missing from the period (out of the expected 2 per
+  // month) — more accurate than the strict sum ÷ 12 above when the gap is
+  // unpaid-yet months (e.g. Oct/Nov) rather than genuinely unknown ones,
+  // since those months really will be paid, not zero. A month with one
+  // known quincena (e.g. Dec — II recorded, I missing) fills the gap with
+  // THAT month's own rate, not the latest one — a month with zero entries
+  // (e.g. unpaid Oct/Nov) forward-fills from the latest known rate instead,
+  // since a flat "use the latest rate everywhere" would wrongly apply the
+  // current post-raise rate to a pre-raise historical gap.
+  function projectWithGapFill(entries: { pay_date: string; amount: number }[], sum: number): number | null {
+    if (entries.length === 0) return null
+    const latestRate = [...entries].sort((a, b) => b.pay_date.localeCompare(a.pay_date))[0].amount
     const entriesByMonth: Record<string, number[]> = {}
-    for (const e of grossEntriesInPeriod) {
+    for (const e of entries) {
       const ym = e.pay_date.slice(0, 7)
-      ;(entriesByMonth[ym] ??= []).push(Number(e.gross_amount))
+      ;(entriesByMonth[ym] ??= []).push(e.amount)
     }
     let missingAmount = 0
     const cursor = new Date(aguinaldoPeriodStart + 'T00:00:00')
@@ -426,8 +436,15 @@ export default async function PresupuestoPage({
       }
       cursor.setMonth(cursor.getMonth() + 1)
     }
-    aguinaldoProjected = (aguinaldoGrossSum + missingAmount) / 12
+    return (sum + missingAmount) / 12
   }
+
+  const aguinaldoProjected = aguinaldoSource === 'gross'
+    ? projectWithGapFill(
+        grossEntriesInPeriod.map(e => ({ pay_date: e.pay_date, amount: Number(e.gross_amount) })),
+        aguinaldoGrossSum,
+      )
+    : projectWithGapFill(netEntriesInPeriod, aguinaldoNetBase)
 
   // Bitácora items (purchases/commitments already logged against a rubro,
   // ahead of the aguinaldo itself landing) — fetched after allocations are
@@ -489,7 +506,7 @@ export default async function PresupuestoPage({
         periodEnd={aguinaldoPeriodEnd}
         estimatedAmount={aguinaldoEstimated}
         estimateSource={aguinaldoSource}
-        monthsCovered={grossMonthsCovered}
+        monthsCovered={monthsCovered}
         projectedAmount={aguinaldoProjected}
         receivedAmount={aguinaldoReceived}
         allocations={aguinaldoAllocRows ?? []}

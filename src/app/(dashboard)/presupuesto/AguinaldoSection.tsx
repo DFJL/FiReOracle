@@ -498,7 +498,7 @@ export function AguinaldoSection({
   // for planning than the strict sum ÷ 12 (which treats unpaid months as
   // zero) — use it for the headline/allocation total when available, but
   // still show the strict figure alongside for transparency.
-  const usingProjection = !isActual && projectedAmount != null && estimateSource === 'gross'
+  const usingProjection = !isActual && projectedAmount != null
   const totalAmount = isActual ? receivedAmount : usingProjection ? projectedAmount! : estimatedAmount
 
   const totalBudget = allocations.reduce((s, a) => s + a.amount, 0)
@@ -601,7 +601,9 @@ export function AguinaldoSection({
             {isActual
               ? `Ya depositado en diciembre ${year}.`
               : usingProjection
-                ? `Bruto registrado ÷ 12, completando las quincenas que faltan del periodo (${fmtDate(periodStart)} a ${fmtDate(periodEnd)}) con la tarifa más reciente conocida — cubre ${monthsCovered} de 12 meses con datos reales, el resto es proyección.`
+                ? estimateSource === 'gross'
+                  ? `Bruto registrado ÷ 12, completando las quincenas que faltan del periodo (${fmtDate(periodStart)} a ${fmtDate(periodEnd)}) con la tarifa más reciente conocida — cubre ${monthsCovered} de 12 meses con datos reales, el resto es proyección.`
+                  : `Depósitos netos de SALARY + BONO ÷ 12, completando las quincenas que faltan del periodo (${fmtDate(periodStart)} a ${fmtDate(periodEnd)}) conforme van llegando — cubre ${monthsCovered} de 12 meses con datos reales. Aproximado porque es neto (no descuenta CCSS/renta); registrá tu salario bruto por quincena abajo para un cálculo exacto.`
                 : estimateSource === 'gross'
                   ? `Calculado por ley: bruto registrado ÷ 12${monthsCovered < 12 ? ` — cubre ${monthsCovered} de 12 meses del periodo (${fmtDate(periodStart)} a ${fmtDate(periodEnd)}), así que por ahora queda por debajo del real` : ''}.`
                   : `Aproximado desde depósitos netos de SALARY + BONO (${fmtDate(periodStart)} a ${fmtDate(periodEnd)}) ÷ 12 — queda por debajo del real porque no descuenta CCSS/renta. Registrá tu salario bruto por quincena abajo para un cálculo exacto.`}
