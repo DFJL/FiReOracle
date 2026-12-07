@@ -14,10 +14,11 @@ export default async function MetasPage() {
     { data: goals },
     { data: envelopes },
     { data: buckets },
+    { data: config },
   ] = await Promise.all([
     admin
       .from('goals')
-      .select('id, name, goal_type, target_amount_crc, target_date, manual_current_amount_crc, linked_envelope_id, linked_bucket_id, is_active, sort_order, vision, anti_vision')
+      .select('id, name, goal_type, target_amount_crc, target_date, manual_current_amount_crc, linked_envelope_id, linked_bucket_id, is_active, sort_order, serves')
       .eq('user_id', user.id)
       .eq('is_active', true)
       .order('sort_order'),
@@ -31,6 +32,11 @@ export default async function MetasPage() {
       .select('id, name, current_amount, currency_code')
       .eq('user_id', user.id)
       .eq('is_active', true),
+    admin
+      .from('user_financial_config')
+      .select('life_vision, life_anti_vision')
+      .eq('user_id', user.id)
+      .maybeSingle(),
   ])
 
   // Fetch envelope movements for all linked envelopes in one query
@@ -150,8 +156,7 @@ export default async function MetasPage() {
       monthly_rhythm: monthlyRhythm,
       last_checkin_date: lastCheckinDate,
       days_since_checkin: daysSinceCheckin,
-      vision: g.vision as string | null,
-      anti_vision: g.anti_vision as string | null,
+      serves: g.serves as 'vision' | 'anti_vision' | null,
     }
   })
 
@@ -170,6 +175,8 @@ export default async function MetasPage() {
           current_amount: Number(b.current_amount ?? 0),
           currency_code: b.currency_code,
         }))}
+        lifeVision={config?.life_vision ?? null}
+        lifeAntiVision={config?.life_anti_vision ?? null}
       />
     </div>
   )

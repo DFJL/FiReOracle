@@ -1102,7 +1102,6 @@ export type Database = {
       }
       goals: {
         Row: {
-          anti_vision: string | null
           created_at: string
           expected_return: number | null
           goal_type: string
@@ -1112,16 +1111,15 @@ export type Database = {
           linked_envelope_id: string | null
           manual_current_amount_crc: number | null
           name: string
+          serves: string | null
           sort_order: number
           target_amount_crc: number
           target_date: string | null
           updated_at: string
           user_id: string
-          vision: string | null
         }
         ComputedFields: never
         Insert: {
-          anti_vision?: string | null
           created_at?: string
           expected_return?: number | null
           goal_type: string
@@ -1131,15 +1129,14 @@ export type Database = {
           linked_envelope_id?: string | null
           manual_current_amount_crc?: number | null
           name: string
+          serves?: string | null
           sort_order?: number
           target_amount_crc: number
           target_date?: string | null
           updated_at?: string
           user_id: string
-          vision?: string | null
         }
         Update: {
-          anti_vision?: string | null
           created_at?: string
           expected_return?: number | null
           goal_type?: string
@@ -1149,12 +1146,12 @@ export type Database = {
           linked_envelope_id?: string | null
           manual_current_amount_crc?: number | null
           name?: string
+          serves?: string | null
           sort_order?: number
           target_amount_crc?: number
           target_date?: string | null
           updated_at?: string
           user_id?: string
-          vision?: string | null
         }
         Relationships: [
           {
@@ -1432,6 +1429,49 @@ export type Database = {
           id?: string
           label?: string
           user_id?: string
+        }
+        Relationships: []
+      }
+      life_reviews: {
+        Row: {
+          anti_vision_life: string | null
+          constraints: string | null
+          created_at: string
+          daily_levers: string | null
+          id: string
+          one_month_project: string | null
+          one_year_lens: string | null
+          review_year: number
+          updated_at: string
+          user_id: string
+          vision_life: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          anti_vision_life?: string | null
+          constraints?: string | null
+          created_at?: string
+          daily_levers?: string | null
+          id?: string
+          one_month_project?: string | null
+          one_year_lens?: string | null
+          review_year: number
+          updated_at?: string
+          user_id: string
+          vision_life?: string | null
+        }
+        Update: {
+          anti_vision_life?: string | null
+          constraints?: string | null
+          created_at?: string
+          daily_levers?: string | null
+          id?: string
+          one_month_project?: string | null
+          one_year_lens?: string | null
+          review_year?: number
+          updated_at?: string
+          user_id?: string
+          vision_life?: string | null
         }
         Relationships: []
       }
@@ -2659,6 +2699,8 @@ export type Database = {
           gmail_email: string | null
           gmail_refresh_token: string | null
           goal_funding_alert_ratio: number
+          life_anti_vision: string | null
+          life_vision: string | null
           lifestyle_exclude_categories: string[] | null
           preferred_currency: string | null
           runway_green_months: number
@@ -2683,6 +2725,8 @@ export type Database = {
           gmail_email?: string | null
           gmail_refresh_token?: string | null
           goal_funding_alert_ratio?: number
+          life_anti_vision?: string | null
+          life_vision?: string | null
           lifestyle_exclude_categories?: string[] | null
           preferred_currency?: string | null
           runway_green_months?: number
@@ -2706,6 +2750,8 @@ export type Database = {
           gmail_email?: string | null
           gmail_refresh_token?: string | null
           goal_funding_alert_ratio?: number
+          life_anti_vision?: string | null
+          life_vision?: string | null
           lifestyle_exclude_categories?: string[] | null
           preferred_currency?: string | null
           runway_green_months?: number

@@ -5,6 +5,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { revalidatePath } from 'next/cache'
 
 export type GoalType = 'retirement' | 'purchase' | 'education' | 'emergency' | 'travel' | 'other'
+export type GoalServes = 'vision' | 'anti_vision'
 
 export type GoalInput = {
   name: string
@@ -14,8 +15,7 @@ export type GoalInput = {
   manual_current_amount_crc?: number | null
   linked_envelope_id?: string | null
   linked_bucket_id?: string | null
-  vision?: string | null
-  anti_vision?: string | null
+  serves?: GoalServes | null
 }
 
 export async function createGoal(input: GoalInput) {
@@ -45,8 +45,7 @@ export async function createGoal(input: GoalInput) {
     manual_current_amount_crc: input.manual_current_amount_crc ?? null,
     linked_envelope_id: input.linked_envelope_id ?? null,
     linked_bucket_id: input.linked_bucket_id ?? null,
-    vision: input.vision?.trim() || null,
-    anti_vision: input.anti_vision?.trim() || null,
+    serves: input.serves ?? null,
     is_active: true,
     sort_order,
   }).select('id').single()
@@ -138,12 +137,31 @@ export async function updateGoal(id: string, input: GoalInput & { is_active?: bo
       manual_current_amount_crc: input.manual_current_amount_crc ?? null,
       linked_envelope_id: input.linked_envelope_id ?? null,
       linked_bucket_id: input.linked_bucket_id ?? null,
-      vision: input.vision?.trim() || null,
-      anti_vision: input.anti_vision?.trim() || null,
+      serves: input.serves ?? null,
       is_active: input.is_active ?? true,
       updated_at: new Date().toISOString(),
     })
     .eq('id', id)
+    .eq('user_id', user.id)
+
+  if (error) return { error: error.message }
+  revalidatePath('/metas')
+  return { error: null }
+}
+
+export async function updateLifeVision(vision: string, antiVision: string) {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'No autenticado' }
+
+  const admin = createAdminClient()
+  const { error } = await admin
+    .from('user_financial_config')
+    .update({
+      life_vision: vision.trim() || null,
+      life_anti_vision: antiVision.trim() || null,
+      updated_at: new Date().toISOString(),
+    })
     .eq('user_id', user.id)
 
   if (error) return { error: error.message }

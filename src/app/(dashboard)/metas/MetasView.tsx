@@ -1,7 +1,8 @@
 'use client'
 
 import { useState, useTransition } from 'react'
-import { createGoal, updateGoal, deleteGoal, logGoalCheckin, type GoalType } from '@/app/actions/goals'
+import Link from 'next/link'
+import { createGoal, updateGoal, deleteGoal, logGoalCheckin, updateLifeVision, type GoalType, type GoalServes } from '@/app/actions/goals'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -20,8 +21,7 @@ type Goal = {
   monthly_rhythm: number
   last_checkin_date: string | null
   days_since_checkin: number | null
-  vision: string | null
-  anti_vision: string | null
+  serves: GoalServes | null
 }
 
 type Envelope = {
@@ -41,7 +41,15 @@ type Props = {
   goals: Goal[]
   envelopes: Envelope[]
   buckets: Bucket[]
+  lifeVision: string | null
+  lifeAntiVision: string | null
 }
+
+const SERVES_OPTIONS: { value: '' | GoalServes; label: string }[] = [
+  { value: '',             label: 'Ninguna' },
+  { value: 'vision',       label: 'Sirve a la Visión' },
+  { value: 'anti_vision',  label: 'Sirve a la Anti-visión' },
+]
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 
@@ -91,8 +99,7 @@ type FormState = {
   linked_envelope_id: string
   linked_bucket_id: string
   manual_current_amount_crc: string
-  vision: string
-  anti_vision: string
+  serves: '' | GoalServes
 }
 
 function emptyForm(): FormState {
@@ -105,8 +112,7 @@ function emptyForm(): FormState {
     linked_envelope_id: '',
     linked_bucket_id: '',
     manual_current_amount_crc: '',
-    vision: '',
-    anti_vision: '',
+    serves: '',
   }
 }
 
@@ -124,8 +130,7 @@ function goalToForm(g: Goal): FormState {
     linked_envelope_id: g.linked_envelope_id ?? '',
     linked_bucket_id: g.linked_bucket_id ?? '',
     manual_current_amount_crc: g.manual_current_amount_crc != null ? String(g.manual_current_amount_crc) : '',
-    vision: g.vision ?? '',
-    anti_vision: g.anti_vision ?? '',
+    serves: g.serves ?? '',
   }
 }
 
@@ -197,9 +202,18 @@ function GoalCard({
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <h2 className="text-base font-black text-white leading-tight truncate">{goal.name}</h2>
-          <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-[0.12em] bg-white/[0.06] text-zinc-400">
-            {GOAL_TYPE_MAP[goal.goal_type] ?? goal.goal_type}
-          </span>
+          <div className="flex items-center gap-1.5 mt-1">
+            <span className="inline-block px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-[0.12em] bg-white/[0.06] text-zinc-400">
+              {GOAL_TYPE_MAP[goal.goal_type] ?? goal.goal_type}
+            </span>
+            {goal.serves && (
+              <span className={`inline-block px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-[0.12em] ${
+                goal.serves === 'vision' ? 'bg-[#a3e635]/10 text-[#a3e635]' : 'bg-rose-500/10 text-rose-400'
+              }`}>
+                {goal.serves === 'vision' ? '↗ Visión' : '↘ Anti-visión'}
+              </span>
+            )}
+          </div>
         </div>
         <div className="flex items-center gap-1 shrink-0">
           {isManual && (
@@ -227,22 +241,6 @@ function GoalCard({
           </button>
         </div>
       </div>
-
-      {/* Vision / anti-vision */}
-      {(goal.vision || goal.anti_vision) && (
-        <div className="space-y-1.5">
-          {goal.vision && (
-            <p className="text-[11px] text-zinc-300 italic leading-snug">
-              <span className="text-[#a3e635] not-italic font-black">↗ </span>{goal.vision}
-            </p>
-          )}
-          {goal.anti_vision && (
-            <p className="text-[11px] text-zinc-500 italic leading-snug">
-              <span className="text-rose-400 not-italic font-black">↘ </span>{goal.anti_vision}
-            </p>
-          )}
-        </div>
-      )}
 
       {/* Quick checkin form */}
       {showCheckin && (
@@ -407,32 +405,20 @@ function GoalForm({
         />
       </div>
 
-      {/* Vision */}
+      {/* Serves */}
       <div>
         <label className="block text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em] mb-1.5">
-          Visión <span className="text-zinc-600 normal-case font-normal">— ¿por qué importa esto?</span>
+          A cuál sirve <span className="text-zinc-600 normal-case font-normal">— tu visión o tu anti-visión de vida</span>
         </label>
-        <input
-          type="text"
-          value={form.vision}
-          onChange={e => set('vision', e.target.value)}
-          placeholder="Ej: Poder decir que no a un trabajo que no quiero"
-          className="w-full bg-white/[0.04] border border-white/[0.08] rounded-xl px-3 py-2.5 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-[#a3e635]/40 transition-colors"
-        />
-      </div>
-
-      {/* Anti-vision */}
-      <div>
-        <label className="block text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em] mb-1.5">
-          Anti-visión <span className="text-zinc-600 normal-case font-normal">— ¿qué pasa si no lo logro?</span>
-        </label>
-        <input
-          type="text"
-          value={form.anti_vision}
-          onChange={e => set('anti_vision', e.target.value)}
-          placeholder="Ej: Seguir dependiendo del sueldo sin margen de maniobra"
-          className="w-full bg-white/[0.04] border border-white/[0.08] rounded-xl px-3 py-2.5 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-[#a3e635]/40 transition-colors"
-        />
+        <select
+          value={form.serves}
+          onChange={e => set('serves', e.target.value as '' | GoalServes)}
+          className="w-full bg-white/[0.04] border border-white/[0.08] rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-[#a3e635]/40 transition-colors appearance-none"
+        >
+          {SERVES_OPTIONS.map(o => (
+            <option key={o.value} value={o.value} className="bg-zinc-900">{o.label}</option>
+          ))}
+        </select>
       </div>
 
       {/* Tipo */}
@@ -599,9 +585,96 @@ function GoalForm({
   )
 }
 
+// ── LifeVisionBanner ────────────────────────────────────────────────────────────
+
+function LifeVisionBanner({ vision, antiVision }: { vision: string | null; antiVision: string | null }) {
+  const [editing, setEditing] = useState(false)
+  const [visionDraft, setVisionDraft] = useState(vision ?? '')
+  const [antiDraft, setAntiDraft] = useState(antiVision ?? '')
+  const [isPending, startTransition] = useTransition()
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+
+  function save() {
+    setErrorMsg(null)
+    startTransition(async () => {
+      const result = await updateLifeVision(visionDraft, antiDraft)
+      if (result.error) setErrorMsg(result.error)
+      else setEditing(false)
+    })
+  }
+
+  if (!editing && !vision && !antiVision) {
+    return (
+      <button
+        onClick={() => setEditing(true)}
+        className="w-full text-left px-4 py-3 rounded-xl border border-dashed border-white/[0.1] text-xs text-zinc-500 hover:text-zinc-300 hover:border-white/[0.2] transition-colors"
+      >
+        + Escribí tu visión y anti-visión de vida (o hacelas en la{' '}
+        <span className="text-[#a3e635]">Revisión anual</span>)
+      </button>
+    )
+  }
+
+  if (editing) {
+    return (
+      <div className="bg-white/[0.03] border border-white/[0.08] rounded-xl p-4 space-y-2">
+        <input
+          type="text"
+          value={visionDraft}
+          onChange={e => setVisionDraft(e.target.value)}
+          placeholder="Visión — lo que estás construyendo"
+          className="w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-3 py-2 text-xs text-white placeholder-zinc-600 focus:outline-none focus:border-[#a3e635]/40"
+        />
+        <input
+          type="text"
+          value={antiDraft}
+          onChange={e => setAntiDraft(e.target.value)}
+          placeholder="Anti-visión — lo que te niegas a que tu vida sea"
+          className="w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-3 py-2 text-xs text-white placeholder-zinc-600 focus:outline-none focus:border-[#a3e635]/40"
+        />
+        {errorMsg && <p className="text-[10px] text-rose-400">{errorMsg}</p>}
+        <div className="flex gap-2">
+          <button
+            onClick={save}
+            disabled={isPending}
+            className="px-3 py-1.5 bg-[#a3e635] text-black text-[10px] font-black rounded-lg hover:bg-[#b4f040] transition-colors disabled:opacity-50"
+          >
+            Guardar
+          </button>
+          <button
+            onClick={() => { setEditing(false); setVisionDraft(vision ?? ''); setAntiDraft(antiVision ?? '') }}
+            disabled={isPending}
+            className="px-3 py-1.5 text-[10px] font-bold text-zinc-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.08] rounded-lg transition-colors disabled:opacity-50"
+          >
+            Cancelar
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <button
+      onClick={() => setEditing(true)}
+      className="w-full text-left bg-white/[0.03] border border-white/[0.06] rounded-xl p-4 space-y-1 hover:border-white/[0.12] transition-colors"
+    >
+      {vision && (
+        <p className="text-xs text-zinc-300 italic leading-snug">
+          <span className="text-[#a3e635] not-italic font-black">↗ </span>{vision}
+        </p>
+      )}
+      {antiVision && (
+        <p className="text-xs text-zinc-500 italic leading-snug">
+          <span className="text-rose-400 not-italic font-black">↘ </span>{antiVision}
+        </p>
+      )}
+    </button>
+  )
+}
+
 // ── Main View ─────────────────────────────────────────────────────────────────
 
-export function MetasView({ goals, envelopes, buckets }: Props) {
+export function MetasView({ goals, envelopes, buckets, lifeVision, lifeAntiVision }: Props) {
   const [isPending, startTransition] = useTransition()
   const [showCreate, setShowCreate] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -619,8 +692,7 @@ export function MetasView({ goals, envelopes, buckets }: Props) {
         form.funding_mode === 'manual'
           ? parseFloat(form.manual_current_amount_crc) || 0
           : null,
-      vision: form.vision || null,
-      anti_vision: form.anti_vision || null,
+      serves: form.serves || null,
     }
   }
 
@@ -673,15 +745,26 @@ export function MetasView({ goals, envelopes, buckets }: Props) {
           <p className="text-[9px] font-black text-[#a3e635]/50 uppercase tracking-[0.18em]">Planificación</p>
           <h1 className="text-xl font-black text-white">Metas Financieras</h1>
         </div>
-        {!showCreate && (
-          <button
-            onClick={() => { setShowCreate(true); setEditingId(null) }}
-            className="px-3 py-1.5 bg-[#a3e635] text-black text-xs font-black rounded-xl hover:bg-[#b4f040] transition-colors"
+        <div className="flex items-center gap-2">
+          <Link
+            href="/metas/revision"
+            className="px-3 py-1.5 bg-white/[0.04] text-zinc-300 text-xs font-black rounded-xl hover:bg-white/[0.08] transition-colors"
           >
-            + Nueva meta
-          </button>
-        )}
+            Revisión anual
+          </Link>
+          {!showCreate && (
+            <button
+              onClick={() => { setShowCreate(true); setEditingId(null) }}
+              className="px-3 py-1.5 bg-[#a3e635] text-black text-xs font-black rounded-xl hover:bg-[#b4f040] transition-colors"
+            >
+              + Nueva meta
+            </button>
+          )}
+        </div>
       </div>
+
+      {/* Life vision / anti-vision */}
+      <LifeVisionBanner vision={lifeVision} antiVision={lifeAntiVision} />
 
       {/* Error banner */}
       {errorMsg && (
