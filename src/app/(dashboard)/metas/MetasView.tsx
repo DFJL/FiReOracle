@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useTransition } from 'react'
-import { createGoal, updateGoal, deleteGoal, type GoalType } from '@/app/actions/goals'
+import { createGoal, updateGoal, deleteGoal, logGoalCheckin, type GoalType } from '@/app/actions/goals'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -18,6 +18,8 @@ type Goal = {
   sort_order: number | null
   current_amount: number
   monthly_rhythm: number
+  last_checkin_date: string | null
+  days_since_checkin: number | null
 }
 
 type Envelope = {
@@ -42,12 +44,12 @@ type Props = {
 // ── Constants ──────────────────────────────────────────────────────────────────
 
 const GOAL_TYPES: { value: GoalType; label: string }[] = [
-  { value: 'retiro',     label: 'Retiro anticipado' },
-  { value: 'compra',     label: 'Compra' },
-  { value: 'educacion',  label: 'Educación' },
-  { value: 'emergencia', label: 'Fondo de emergencia' },
-  { value: 'viaje',      label: 'Viaje' },
-  { value: 'otro',       label: 'Otro' },
+  { value: 'retirement', label: 'Retiro anticipado' },
+  { value: 'purchase',   label: 'Compra' },
+  { value: 'education',  label: 'Educación' },
+  { value: 'emergency',  label: 'Fondo de emergencia' },
+  { value: 'travel',     label: 'Viaje' },
+  { value: 'other',      label: 'Otro' },
 ]
 
 const GOAL_TYPE_MAP: Record<string, string> = Object.fromEntries(
@@ -92,7 +94,7 @@ type FormState = {
 function emptyForm(): FormState {
   return {
     name: '',
-    goal_type: 'otro',
+    goal_type: 'other',
     target_amount_crc: '',
     target_date: '',
     funding_mode: 'manual',
@@ -121,21 +123,38 @@ function goalToForm(g: Goal): FormState {
 
 // ── GoalCard ──────────────────────────────────────────────────────────────────
 
+const MILESTONES = [0.25, 0.5, 0.75, 1]
+
 function GoalCard({
   goal,
   onEdit,
   onDelete,
+  onCheckin,
   isPending,
 }: {
   goal: Goal
   onEdit: () => void
   onDelete: () => void
+  onCheckin: (amount: number, note: string) => void
   isPending: boolean
 }) {
-  const pct = goal.target_amount_crc > 0
-    ? Math.min(goal.current_amount / goal.target_amount_crc, 1)
-    : 0
+  const [showCheckin, setShowCheckin] = useState(false)
+  const [checkinAmount, setCheckinAmount] = useState('')
+  const [checkinNote, setCheckinNote] = useState('')
+
+  const isManual = !goal.linked_envelope_id && !goal.linked_bucket_id
+  const rawPct = goal.target_amount_crc > 0 ? goal.current_amount / goal.target_amount_crc : 0
+  const pct = Math.min(rawPct, 1)
   const pctDisplay = (pct * 100).toFixed(1)
+
+  function submitCheckin(e: React.FormEvent) {
+    e.preventDefault()
+    const amount = parseFloat(checkinAmount)
+    if (!Number.isFinite(amount)) return
+    onCheckin(amount, checkinNote)
+    setShowCheckin(false)
+    setCheckinNote('')
+  }
 
   // Projection
   let projectionEl: React.ReactNode = null
@@ -175,6 +194,15 @@ function GoalCard({
           </span>
         </div>
         <div className="flex items-center gap-1 shrink-0">
+          {isManual && (
+            <button
+              onClick={() => setShowCheckin(v => !v)}
+              disabled={isPending}
+              className="px-2.5 py-1 text-[10px] font-black text-[#a3e635] hover:text-[#b4f040] bg-[#a3e635]/[0.08] hover:bg-[#a3e635]/[0.14] rounded-lg transition-colors disabled:opacity-40"
+            >
+              Actualizar
+            </button>
+          )}
           <button
             onClick={onEdit}
             disabled={isPending}
@@ -191,6 +219,45 @@ function GoalCard({
           </button>
         </div>
       </div>
+
+      {/* Quick checkin form */}
+      {showCheckin && (
+        <form onSubmit={submitCheckin} className="bg-white/[0.04] border border-white/[0.08] rounded-xl p-3 space-y-2">
+          <input
+            type="number"
+            required
+            autoFocus
+            value={checkinAmount}
+            onChange={e => setCheckinAmount(e.target.value)}
+            placeholder={`Capital actual (hoy: ${fmtCRC(goal.current_amount)})`}
+            className="w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-2.5 py-2 text-xs text-white placeholder-zinc-600 focus:outline-none focus:border-[#a3e635]/40"
+          />
+          <input
+            type="text"
+            value={checkinNote}
+            onChange={e => setCheckinNote(e.target.value)}
+            placeholder="Nota (opcional)"
+            className="w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-2.5 py-2 text-xs text-white placeholder-zinc-600 focus:outline-none focus:border-[#a3e635]/40"
+          />
+          <div className="flex gap-2">
+            <button
+              type="submit"
+              disabled={isPending}
+              className="px-3 py-1.5 bg-[#a3e635] text-black text-[10px] font-black rounded-lg hover:bg-[#b4f040] transition-colors disabled:opacity-50"
+            >
+              Guardar
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowCheckin(false)}
+              disabled={isPending}
+              className="px-3 py-1.5 text-[10px] font-bold text-zinc-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.08] rounded-lg transition-colors disabled:opacity-50"
+            >
+              Cancelar
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* Amount display */}
       <div>
@@ -211,6 +278,38 @@ function GoalCard({
             }}
           />
         </div>
+
+        {/* Milestone badges */}
+        <div className="flex gap-1.5 mt-2">
+          {MILESTONES.map(m => {
+            const hit = rawPct >= m
+            return (
+              <span
+                key={m}
+                className={`px-1.5 py-0.5 rounded text-[8px] font-black ${
+                  hit ? 'bg-[#a3e635]/15 text-[#a3e635]' : 'bg-white/[0.04] text-zinc-600'
+                }`}
+              >
+                {hit ? '✓ ' : ''}{Math.round(m * 100)}%
+              </span>
+            )
+          })}
+        </div>
+
+        {/* Last updated (manual goals only) */}
+        {isManual && (
+          <p className={`text-[9px] mt-1.5 ${
+            goal.days_since_checkin == null ? 'text-zinc-600'
+              : goal.days_since_checkin > 30 ? 'text-amber-400'
+              : 'text-zinc-600'
+          }`}>
+            {goal.days_since_checkin == null
+              ? 'Sin actualizar'
+              : goal.days_since_checkin === 0
+                ? 'Actualizado hoy'
+                : `Actualizado hace ${goal.days_since_checkin} día${goal.days_since_checkin === 1 ? '' : 's'}`}
+          </p>
+        )}
       </div>
 
       {/* % funded */}
@@ -495,6 +594,14 @@ export function MetasView({ goals, envelopes, buckets }: Props) {
     })
   }
 
+  function handleCheckin(id: string, amount: number, note: string) {
+    setErrorMsg(null)
+    startTransition(async () => {
+      const result = await logGoalCheckin(id, amount, note)
+      if (result.error) setErrorMsg(result.error)
+    })
+  }
+
   function handleDelete(id: string, name: string) {
     if (!confirm(`¿Eliminar la meta "${name}"? Esta acción no se puede deshacer.`)) return
     setErrorMsg(null)
@@ -581,6 +688,7 @@ export function MetasView({ goals, envelopes, buckets }: Props) {
                   goal={goal}
                   onEdit={() => { setEditingId(goal.id); setShowCreate(false) }}
                   onDelete={() => handleDelete(goal.id, goal.name)}
+                  onCheckin={(amount, note) => handleCheckin(goal.id, amount, note)}
                   isPending={isPending}
                 />
               )}

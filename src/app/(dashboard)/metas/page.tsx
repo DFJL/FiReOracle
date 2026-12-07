@@ -38,7 +38,7 @@ export default async function MetasPage() {
     .map(g => g.linked_envelope_id)
     .filter((id): id is string => !!id)
 
-  let envelopeBalances: Record<string, number> = {}
+  const envelopeBalances: Record<string, number> = {}
   if (linkedEnvelopeIds.length > 0) {
     const { data: movements } = await admin
       .from('envelope_movements')
@@ -57,7 +57,7 @@ export default async function MetasPage() {
     .toISOString()
     .slice(0, 10)
 
-  let envelopeMonthlyRhythm: Record<string, number> = {}
+  const envelopeMonthlyRhythm: Record<string, number> = {}
   if (linkedEnvelopeIds.length > 0) {
     const { data: recentMovements } = await admin
       .from('envelope_movements')
@@ -84,10 +84,30 @@ export default async function MetasPage() {
     bucketMap[b.id] = Number(b.current_amount ?? 0)
   }
 
-  // Compute current_amount and monthly rhythm for each goal
+  // Checkin history for manual goals — gives them a rhythm/projection and a
+  // "last updated" staleness signal, the same way envelope-linked goals get
+  // theirs from envelope_movements.
+  const goalIds = (goals ?? []).map(g => g.id)
+  const checkinsByGoal: Record<string, { amount_crc: number; checkin_date: string }[]> = {}
+  if (goalIds.length > 0) {
+    const { data: checkins } = await admin
+      .from('goal_checkins')
+      .select('goal_id, amount_crc, checkin_date')
+      .in('goal_id', goalIds)
+      .order('checkin_date', { ascending: true })
+    for (const c of checkins ?? []) {
+      (checkinsByGoal[c.goal_id] ??= []).push({ amount_crc: Number(c.amount_crc), checkin_date: c.checkin_date as string })
+    }
+  }
+
+  const MS_PER_DAY = 1000 * 60 * 60 * 24
+  const todayStr = now.toISOString().slice(0, 10)
+
+  // Compute current_amount, monthly rhythm, and last-checkin staleness for each goal
   const enrichedGoals = (goals ?? []).map(g => {
     let currentAmount = 0
     let monthlyRhythm = 0
+    const history = checkinsByGoal[g.id] ?? []
 
     if (g.linked_envelope_id) {
       currentAmount = envelopeBalances[g.linked_envelope_id] ?? 0
@@ -98,8 +118,22 @@ export default async function MetasPage() {
       monthlyRhythm = 0
     } else {
       currentAmount = Number(g.manual_current_amount_crc ?? 0)
-      monthlyRhythm = 0
+      // Rhythm from checkin history: total change from first to last checkin, spread
+      // over the months between them. Needs at least 2 checkins on different days.
+      if (history.length >= 2) {
+        const first = history[0]
+        const last = history[history.length - 1]
+        const daysBetween = (new Date(last.checkin_date).getTime() - new Date(first.checkin_date).getTime()) / MS_PER_DAY
+        if (daysBetween >= 1) {
+          monthlyRhythm = (last.amount_crc - first.amount_crc) / (daysBetween / 30)
+        }
+      }
     }
+
+    const lastCheckinDate = history.length > 0 ? history[history.length - 1].checkin_date : null
+    const daysSinceCheckin = lastCheckinDate
+      ? Math.floor((new Date(todayStr).getTime() - new Date(lastCheckinDate).getTime()) / MS_PER_DAY)
+      : null
 
     return {
       id: g.id,
@@ -114,6 +148,8 @@ export default async function MetasPage() {
       sort_order: g.sort_order,
       current_amount: currentAmount,
       monthly_rhythm: monthlyRhythm,
+      last_checkin_date: lastCheckinDate,
+      days_since_checkin: daysSinceCheckin,
     }
   })
 

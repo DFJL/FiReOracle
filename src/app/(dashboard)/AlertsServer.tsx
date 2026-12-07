@@ -115,14 +115,15 @@ export async function AlertsServer({ userId }: { userId: string }) {
   // Active goals with current capital
   const { data: rawGoals } = await admin
     .from('goals')
-    .select('id, name, target_amount_crc, target_date, manual_current_amount_crc, linked_envelope_id, linked_bucket_id')
+    .select('id, name, target_amount_crc, target_date, manual_current_amount_crc, linked_envelope_id, linked_bucket_id, created_at')
     .eq('user_id', userId)
     .eq('is_active', true)
 
   const linkedEnvelopeIds = (rawGoals ?? []).filter((g) => g.linked_envelope_id).map((g) => g.linked_envelope_id as string)
 
-  // Batch fetch envelope balances
-  let envelopeBalances: Record<string, number> = {}
+  // Batch fetch envelope balances + last-3-months deposit rhythm (same window as /metas)
+  const envelopeBalances: Record<string, number> = {}
+  const envelopeMonthlyRhythm: Record<string, number> = {}
   if (linkedEnvelopeIds.length > 0) {
     const { data: envMovements } = await admin
       .from('envelope_movements')
@@ -131,10 +132,23 @@ export async function AlertsServer({ userId }: { userId: string }) {
     for (const m of envMovements ?? []) {
       envelopeBalances[m.envelope_id] = (envelopeBalances[m.envelope_id] ?? 0) + Number(m.amount)
     }
+
+    const threeMonthsAgoStr = new Date(now.getFullYear(), now.getMonth() - 3, 1).toISOString().slice(0, 10)
+    const { data: recentMovements } = await admin
+      .from('envelope_movements')
+      .select('envelope_id, amount, created_at')
+      .in('envelope_id', linkedEnvelopeIds)
+      .gte('created_at', threeMonthsAgoStr)
+    const envelopeDepositSums: Record<string, number> = {}
+    for (const m of recentMovements ?? []) {
+      const amt = Number(m.amount)
+      if (amt > 0) envelopeDepositSums[m.envelope_id] = (envelopeDepositSums[m.envelope_id] ?? 0) + amt
+    }
+    for (const [envId, total] of Object.entries(envelopeDepositSums)) envelopeMonthlyRhythm[envId] = total / 3
   }
 
   const linkedBucketIds = (rawGoals ?? []).filter((g) => g.linked_bucket_id).map((g) => g.linked_bucket_id as string)
-  let bucketBalances: Record<string, number> = {}
+  const bucketBalances: Record<string, number> = {}
   if (linkedBucketIds.length > 0) {
     const { data: buckets } = await admin
       .from('savings_buckets')
@@ -145,16 +159,59 @@ export async function AlertsServer({ userId }: { userId: string }) {
     }
   }
 
+  // Checkin history for manual goals — gives them a rhythm + staleness signal too
+  const manualGoalIds = (rawGoals ?? [])
+    .filter((g) => !g.linked_envelope_id && !g.linked_bucket_id)
+    .map((g) => g.id)
+  const checkinsByGoal: Record<string, { amount_crc: number; checkin_date: string }[]> = {}
+  if (manualGoalIds.length > 0) {
+    const { data: checkins } = await admin
+      .from('goal_checkins')
+      .select('goal_id, amount_crc, checkin_date')
+      .in('goal_id', manualGoalIds)
+      .order('checkin_date', { ascending: true })
+    for (const c of checkins ?? []) {
+      (checkinsByGoal[c.goal_id] ??= []).push({ amount_crc: Number(c.amount_crc), checkin_date: c.checkin_date as string })
+    }
+  }
+
+  const MS_PER_DAY = 1000 * 60 * 60 * 24
+  const todayStr = now.toISOString().slice(0, 10)
+
   const goals = (rawGoals ?? []).map((g) => {
     let current_amount = Number(g.manual_current_amount_crc ?? 0)
-    if (g.linked_envelope_id) current_amount = envelopeBalances[g.linked_envelope_id] ?? 0
-    else if (g.linked_bucket_id) current_amount = bucketBalances[g.linked_bucket_id] ?? 0
+    let monthly_rhythm = 0
+    let days_since_checkin: number | null = null
+
+    if (g.linked_envelope_id) {
+      current_amount = envelopeBalances[g.linked_envelope_id] ?? 0
+      monthly_rhythm = envelopeMonthlyRhythm[g.linked_envelope_id] ?? 0
+    } else if (g.linked_bucket_id) {
+      current_amount = bucketBalances[g.linked_bucket_id] ?? 0
+    } else {
+      const history = checkinsByGoal[g.id] ?? []
+      if (history.length >= 2) {
+        const first = history[0]
+        const last = history[history.length - 1]
+        const daysBetween = (new Date(last.checkin_date).getTime() - new Date(first.checkin_date).getTime()) / MS_PER_DAY
+        if (daysBetween >= 1) monthly_rhythm = (last.amount_crc - first.amount_crc) / (daysBetween / 30)
+      }
+      const lastCheckinDate = history.length > 0 ? history[history.length - 1].checkin_date : null
+      days_since_checkin = lastCheckinDate
+        ? Math.floor((new Date(todayStr).getTime() - new Date(lastCheckinDate).getTime()) / MS_PER_DAY)
+        : null
+    }
+
     return {
       id: g.id,
       name: g.name,
       target_amount_crc: Number(g.target_amount_crc),
       target_date: g.target_date as string | null,
       current_amount,
+      monthly_rhythm,
+      created_at: g.created_at as string,
+      is_manual: !g.linked_envelope_id && !g.linked_bucket_id,
+      days_since_checkin,
     }
   })
 

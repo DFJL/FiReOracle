@@ -4,7 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { revalidatePath } from 'next/cache'
 
-export type GoalType = 'retiro' | 'compra' | 'educacion' | 'emergencia' | 'viaje' | 'otro'
+export type GoalType = 'retirement' | 'purchase' | 'education' | 'emergency' | 'travel' | 'other'
 
 export type GoalInput = {
   name: string
@@ -34,7 +34,7 @@ export async function createGoal(input: GoalInput) {
 
   const sort_order = (existing?.sort_order ?? 0) + 1
 
-  const { error } = await admin.from('goals').insert({
+  const { data: inserted, error } = await admin.from('goals').insert({
     user_id: user.id,
     name: input.name.trim(),
     goal_type: input.goal_type,
@@ -45,9 +45,57 @@ export async function createGoal(input: GoalInput) {
     linked_bucket_id: input.linked_bucket_id ?? null,
     is_active: true,
     sort_order,
-  })
+  }).select('id').single()
 
   if (error) return { error: error.message }
+
+  // Seed an initial checkin so pace/projection math has a starting point,
+  // even for manual goals that won't get another one until the user logs it.
+  await admin.from('goal_checkins').insert({
+    goal_id: inserted.id,
+    user_id: user.id,
+    amount_crc: input.manual_current_amount_crc ?? 0,
+  })
+
+  revalidatePath('/metas')
+  return { error: null }
+}
+
+export async function logGoalCheckin(goalId: string, amountCrc: number, note?: string | null) {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'No autenticado' }
+
+  const admin = createAdminClient()
+
+  const { data: goal, error: goalError } = await admin
+    .from('goals')
+    .select('id, linked_envelope_id, linked_bucket_id')
+    .eq('id', goalId)
+    .eq('user_id', user.id)
+    .maybeSingle()
+  if (goalError) return { error: goalError.message }
+  if (!goal) return { error: 'Meta no encontrada' }
+
+  const { error: checkinError } = await admin.from('goal_checkins').insert({
+    goal_id: goalId,
+    user_id: user.id,
+    amount_crc: amountCrc,
+    note: note?.trim() || null,
+  })
+  if (checkinError) return { error: checkinError.message }
+
+  // Only manual-funded goals store their current amount on the goal row —
+  // envelope/bucket-linked goals derive it live, so a checkin there is just a log entry.
+  if (!goal.linked_envelope_id && !goal.linked_bucket_id) {
+    const { error: updateError } = await admin
+      .from('goals')
+      .update({ manual_current_amount_crc: amountCrc, updated_at: new Date().toISOString() })
+      .eq('id', goalId)
+      .eq('user_id', user.id)
+    if (updateError) return { error: updateError.message }
+  }
+
   revalidatePath('/metas')
   return { error: null }
 }
@@ -58,6 +106,24 @@ export async function updateGoal(id: string, input: GoalInput & { is_active?: bo
   if (!user) return { error: 'No autenticado' }
 
   const admin = createAdminClient()
+
+  const isManual = !input.linked_envelope_id && !input.linked_bucket_id
+  if (isManual && input.manual_current_amount_crc != null) {
+    const { data: prev } = await admin
+      .from('goals')
+      .select('manual_current_amount_crc')
+      .eq('id', id)
+      .eq('user_id', user.id)
+      .maybeSingle()
+    if (prev && Number(prev.manual_current_amount_crc ?? 0) !== Number(input.manual_current_amount_crc)) {
+      await admin.from('goal_checkins').insert({
+        goal_id: id,
+        user_id: user.id,
+        amount_crc: input.manual_current_amount_crc,
+      })
+    }
+  }
+
   const { error } = await admin
     .from('goals')
     .update({

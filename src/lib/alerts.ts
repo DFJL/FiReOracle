@@ -26,7 +26,17 @@ export function computeAlerts({
   runwayGreenMonths: number
   budgetsWithCode: Array<{ id: string; category: string; auto_tx_category_code: string; monthly_limit: number }>
   thisMonthSpendByCode: Record<string, number>
-  goals: Array<{ id: string; name: string; current_amount: number; target_amount_crc: number; target_date: string | null }>
+  goals: Array<{
+    id: string
+    name: string
+    current_amount: number
+    target_amount_crc: number
+    target_date: string | null
+    monthly_rhythm: number
+    created_at: string
+    is_manual: boolean
+    days_since_checkin: number | null
+  }>
   goalFundingAlertRatio: number
 }): Alert[] {
   const alerts: Alert[] = []
@@ -59,17 +69,47 @@ export function computeAlerts({
     }
   }
 
-  // Goal at Risk Alert
+  // Goal at Risk Alert — pace-aware: a brand-new goal with a distant deadline
+  // shouldn't alarm just because it isn't funded yet. Only fires once there's
+  // a real monthly rhythm to judge, and that rhythm projects short of target
+  // by the deadline.
+  const now = new Date()
   for (const goal of goals) {
     if (!goal.target_date) continue
-    const ratio = goal.target_amount_crc > 0 ? goal.current_amount / goal.target_amount_crc : 0
+    if (goal.current_amount >= goal.target_amount_crc) continue
+    if (goal.monthly_rhythm <= 0) continue // no deposit history yet — nothing to judge pace against
+
+    const target = new Date(goal.target_date + 'T12:00:00')
+    const monthsRemaining = Math.max(
+      (target.getFullYear() - now.getFullYear()) * 12 + (target.getMonth() - now.getMonth()),
+      0
+    )
+    const projected = goal.current_amount + goal.monthly_rhythm * monthsRemaining
+    const ratio = goal.target_amount_crc > 0 ? projected / goal.target_amount_crc : 0
     if (ratio < goalFundingAlertRatio) {
       alerts.push({
         id: `goal-${goal.id}`,
         type: 'goal',
         severity: 'warning',
         title: goal.name,
-        message: `Al ${(ratio * 100).toFixed(0)}% del capital necesario antes de ${goal.target_date.slice(0, 7)}.`,
+        message: `Al ritmo actual, proyectás ${fmtCRC(projected)} de ${fmtCRC(goal.target_amount_crc)} para ${goal.target_date.slice(0, 7)}.`,
+      })
+    }
+  }
+
+  // Goal Checkin Reminder — manual goals go stale silently since nothing
+  // updates them automatically; nudge after a month without a checkin.
+  for (const goal of goals) {
+    if (!goal.is_manual) continue
+    if (goal.current_amount >= goal.target_amount_crc) continue
+    const daysSince = goal.days_since_checkin ?? Math.floor((now.getTime() - new Date(goal.created_at).getTime()) / (1000 * 60 * 60 * 24))
+    if (daysSince > 30) {
+      alerts.push({
+        id: `goal-checkin-${goal.id}`,
+        type: 'goal',
+        severity: 'warning',
+        title: goal.name,
+        message: `No actualizás el progreso hace ${daysSince} días. Dale un repaso.`,
       })
     }
   }
