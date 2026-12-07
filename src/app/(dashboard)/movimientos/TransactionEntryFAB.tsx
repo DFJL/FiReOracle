@@ -212,6 +212,10 @@ export function TransactionEntryFAB({
   const [batchItems, setBatchItems]   = useState<BatchItem[]>([])
   const [batchSaving, setBatchSaving] = useState(false)
   const [batchError, setBatchError]   = useState<string | null>(null)
+  // Autopréstamo linking for the whole batch — '' none, 'new' create one (shared
+  // across every gasto/ingreso line below), or an existing self_loan id.
+  const [batchLoanMode, setBatchLoanMode]       = useState('')
+  const [batchNewLoanDesc, setBatchNewLoanDesc] = useState('')
 
   function updateBatchItem(i: number, patch: Partial<BatchItem>) {
     setBatchItems(items => items.map((it, idx) => idx === i ? { ...it, ...patch } : it))
@@ -232,14 +236,25 @@ export function TransactionEntryFAB({
     if (batchItems.length === 0) { setBatchError('No hay transacciones para guardar'); return }
     const missingEnvelope = batchItems.find(it => it.type === 'ahorro' && !it.envelope_id)
     if (missingEnvelope) { setBatchError(`Falta el sobre para "${missingEnvelope.concept || missingEnvelope.vendor || 'ahorro'}"`); return }
+    if (batchLoanMode === 'new' && !batchNewLoanDesc.trim()) { setBatchError('Falta el nombre del nuevo autopréstamo'); return }
     setBatchSaving(true)
     startTransition(async () => {
+      // When linking the whole batch to a brand-new autopréstamo, only the
+      // first gasto/ingreso line actually creates it (new_loan_description) —
+      // every line after that reuses its id (loan_id), so 9 lines from one
+      // card charge land on ONE self_loan instead of nine.
+      let resolvedLoanId = batchLoanMode && batchLoanMode !== 'new' ? batchLoanMode : undefined
       for (const it of batchItems) {
         if (!it.amount || it.amount <= 0) continue
         const currencyFields = it.currency === 'USD'
           ? { currency_code: 'USD' as const, exchange_rate_used: parseFloat(fxRate) || undefined, amount_usd: it.amount }
           : { currency_code: 'CRC' as const }
-        let result: { error: string | null } | undefined
+        const loanFields = it.type !== 'ahorro' && batchLoanMode
+          ? resolvedLoanId
+            ? { loan_id: resolvedLoanId }
+            : { new_loan_description: batchNewLoanDesc.trim() }
+          : {}
+        let result: { error: string | null; loan_id?: string } | undefined
         if (it.type === 'ahorro') {
           result = await createTransaction({
             type: 'ahorro', date: it.date, amount: it.amount, envelope_id: it.envelope_id,
@@ -251,6 +266,7 @@ export function TransactionEntryFAB({
             category_code: it.category_code || undefined,
             is_passive_income: it.is_passive_income, is_settlement: it.is_settlement,
             credit_envelope_id: it.envelope_id || undefined,
+            ...loanFields,
             ...currencyFields,
           })
         } else {
@@ -261,6 +277,7 @@ export function TransactionEntryFAB({
             category_code: it.category_code || undefined,
             is_settlement: it.is_settlement, is_survival_expense: it.is_survival_expense,
             debit_envelope_id: it.envelope_id || undefined,
+            ...loanFields,
             ...currencyFields,
           })
         }
@@ -269,6 +286,7 @@ export function TransactionEntryFAB({
           setBatchSaving(false)
           return
         }
+        if (!resolvedLoanId && result?.loan_id) resolvedLoanId = result.loan_id
       }
       setBatchSaving(false)
       close()
@@ -371,6 +389,7 @@ export function TransactionEntryFAB({
     setReceiptItems([]); setReceiptParsedTotal(0); setReceiptError(null); setReceiptEnvelopeId('')
     // reset batch state
     setBatchMode(false); setBatchItems([]); setBatchError(null)
+    setBatchLoanMode(''); setBatchNewLoanDesc('')
   }
 
   function close() { reset(); setOpen(false) }
@@ -959,6 +978,28 @@ export function TransactionEntryFAB({
                   </p>
                 </div>
 
+                <div>
+                  <label className={lbl}>
+                    Autopréstamo <span className="text-zinc-700 normal-case tracking-normal">(aplica a todas las líneas de gasto/ingreso)</span>
+                  </label>
+                  <select value={batchLoanMode} onChange={e => setBatchLoanMode(e.target.value)} className={inputCls}>
+                    <option value="">— ninguno —</option>
+                    <option value="new">+ Crear nuevo</option>
+                    {loans.map(l => {
+                      const remaining = Number(l.original_amount) - Number(l.amount_repaid)
+                      return (
+                        <option key={l.id} value={l.id}>
+                          {l.description} · ₡{Math.round(remaining).toLocaleString('es-CR')} pendiente
+                        </option>
+                      )
+                    })}
+                  </select>
+                  {batchLoanMode === 'new' && (
+                    <input type="text" value={batchNewLoanDesc} onChange={e => setBatchNewLoanDesc(e.target.value)}
+                      placeholder="Nombre del nuevo autopréstamo" className={`mt-1.5 ${inputCls}`} />
+                  )}
+                </div>
+
                 <div className="flex items-center justify-between mb-1.5">
                   <label className={lbl}>Transacciones ({batchItems.length})</label>
                   <button type="button" onClick={addBatchItem}
@@ -1038,7 +1079,7 @@ export function TransactionEntryFAB({
                 )}
 
                 <div className="grid grid-cols-2 gap-2">
-                  <button type="button" onClick={() => { setBatchMode(false); setBatchItems([]) }}
+                  <button type="button" onClick={() => { setBatchMode(false); setBatchItems([]); setBatchLoanMode(''); setBatchNewLoanDesc('') }}
                     className="py-3 rounded-xl bg-white/[0.06] border border-white/[0.10] text-white text-sm font-black tracking-wide hover:bg-white/[0.10] transition-colors">
                     Cancelar
                   </button>

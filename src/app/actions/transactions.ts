@@ -136,13 +136,13 @@ async function applySideEffects(
   admin: ReturnType<typeof createAdminClient>,
   userId: string,
   input: { date: string; amount: number; debit_envelope_id?: string; credit_envelope_id?: string; loan_id?: string; new_loan_description?: string; concept?: string; vendor?: string; notes?: string; source_tx_id?: string },
-): Promise<string | null> {
+): Promise<{ error: string | null; newLoanId?: string }> {
   if (input.debit_envelope_id) {
     const balance = await getEnvelopeBalance(admin, userId, input.debit_envelope_id)
     const debit = Math.abs(input.amount)
     if (balance < debit) {
       const fmt = (n: number) => n.toLocaleString('es-CR', { minimumFractionDigits: 2 })
-      return `Saldo insuficiente en sobre (disponible ₡${fmt(balance)}, requerido ₡${fmt(debit)})`
+      return { error: `Saldo insuficiente en sobre (disponible ₡${fmt(balance)}, requerido ₡${fmt(debit)})` }
     }
     const { error } = await admin.from('envelope_movements').insert({
       user_id: userId,
@@ -157,7 +157,7 @@ async function applySideEffects(
       // withdrawal — same self_loan_id convention increaseSelfLoan uses.
       ...(input.loan_id ? { self_loan_id: input.loan_id } : {}),
     } as never)
-    if (error) return error.message
+    if (error) return { error: error.message }
     revalidatePath('/liquidez')
   }
 
@@ -171,9 +171,11 @@ async function applySideEffects(
       notes: `Tx: ${input.concept || input.vendor || ''}`.trim(),
       ...(input.source_tx_id ? { source_tx_id: input.source_tx_id } : {}),
     } as never)
-    if (error) return error.message
+    if (error) return { error: error.message }
     revalidatePath('/liquidez')
   }
+
+  let newLoanId: string | undefined
 
   if (input.new_loan_description) {
     const { data: acct } = await admin
@@ -182,9 +184,9 @@ async function applySideEffects(
       .eq('user_id', userId)
       .limit(1)
       .maybeSingle()
-    if (!acct) return 'No hay cuentas financieras configuradas'
+    if (!acct) return { error: 'No hay cuentas financieras configuradas' }
 
-    const { error } = await admin.from('self_loans').insert({
+    const { data: loanRow, error } = await admin.from('self_loans').insert({
       user_id: userId,
       description: input.new_loan_description,
       original_amount: input.amount,
@@ -194,8 +196,9 @@ async function applySideEffects(
       currency_code: 'CRC',
       status: 'pending',
       notes: input.notes?.trim() || null,
-    })
-    if (error) return error.message
+    }).select('id').single()
+    if (error || !loanRow) return { error: error?.message ?? 'Error al crear autopréstamo' }
+    newLoanId = loanRow.id
     revalidatePath('/liquidez')
   } else if (input.loan_id) {
     const { data: loan } = await admin
@@ -204,7 +207,7 @@ async function applySideEffects(
       .eq('id', input.loan_id)
       .eq('user_id', userId)
       .maybeSingle()
-    if (!loan) return 'Autopréstamo no encontrado'
+    if (!loan) return { error: 'Autopréstamo no encontrado' }
 
     const updates: { original_amount: number; source_envelope_id?: null; envelope_split?: { envelope_id: string; amount: number }[] } = {
       original_amount: Number(loan.original_amount) + input.amount,
@@ -235,11 +238,11 @@ async function applySideEffects(
       .from('self_loans')
       .update(updates)
       .eq('id', input.loan_id)
-    if (error) return error.message
+    if (error) return { error: error.message }
     revalidatePath('/liquidez')
   }
 
-  return null
+  return { error: null, newLoanId }
 }
 
 // Prevents the drift that motivated this: an AI-parsed or ambiguous entry
@@ -307,16 +310,18 @@ export async function createTransaction(input: CreateTransactionInput) {
       notes: input.notes?.trim() || null,
     })
     if (error) return { error: error.message }
+    let createdLoanId: string | undefined
     if (input.debit_envelope_id || input.loan_id || input.new_loan_description) {
-      const sideErr = await applySideEffects(admin, user.id, { ...input, source_tx_id: txId })
-      if (sideErr) return { error: sideErr }
+      const sideRes = await applySideEffects(admin, user.id, { ...input, source_tx_id: txId })
+      if (sideRes.error) return { error: sideRes.error }
+      createdLoanId = sideRes.newLoanId
     }
     revalidatePath('/resumen')
     revalidatePath('/flujo')
     revalidatePath('/progreso')
     revalidatePath('/inversiones')
     revalidatePath('/patrimonio')
-    return { error: null, id: txId }
+    return { error: null, id: txId, loan_id: createdLoanId }
   }
 
   else if (input.type === 'ingreso') {
@@ -348,8 +353,8 @@ export async function createTransaction(input: CreateTransactionInput) {
     })
     if (error) return { error: error.message }
     if (input.credit_envelope_id || input.loan_id || input.new_loan_description) {
-      const sideErr = await applySideEffects(admin, user.id, { ...input, source_tx_id: txId })
-      if (sideErr) return { error: sideErr }
+      const sideRes = await applySideEffects(admin, user.id, { ...input, source_tx_id: txId })
+      if (sideRes.error) return { error: sideRes.error }
     }
   }
 
@@ -506,7 +511,7 @@ export async function createReceiptTransactions(input: {
   if (itemsErr) return { error: itemsErr.message }
 
   if (input.debit_envelope_id) {
-    const sideErr = await applySideEffects(admin, user.id, {
+    const sideRes = await applySideEffects(admin, user.id, {
       date: input.date,
       amount: total,
       debit_envelope_id: input.debit_envelope_id,
@@ -514,7 +519,7 @@ export async function createReceiptTransactions(input: {
       vendor: input.vendor,
       source_tx_id: parentId,
     })
-    if (sideErr) return { error: sideErr }
+    if (sideRes.error) return { error: sideRes.error }
   }
 
   revalidatePath('/resumen')
