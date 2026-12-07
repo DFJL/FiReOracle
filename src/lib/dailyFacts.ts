@@ -1,6 +1,6 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { displayCategory, isLoanPayment } from '@/app/(dashboard)/resumen/categoryUtils'
-import { buildRootCodeMap, cleanLifestyleOutliers, isExtraLoanPrincipalPayment } from '@/lib/lifestyleExpenses'
+import { buildOutlierRootCodeMap, cleanLifestyleOutliers, isExtraLoanPrincipalPayment } from '@/lib/lifestyleExpenses'
 import { computeBucketTotals, type BucketDef, type BucketTxRow } from '@/lib/bucketBalance'
 
 export type DailyFact = { emoji: string; text: string }
@@ -236,7 +236,7 @@ export async function getDailyFact(userId: string): Promise<DailyFact | null> {
   // 5. Biggest YoY category swing among lifestyle spend, outlier-cleaned the
   // same way as /progreso (@/lib/lifestyleExpenses) so a one-off purchase
   // doesn't get mistaken for a real trend.
-  const getRootCode = buildRootCodeMap((categoriesRaw ?? []) as { code: string; parent_code?: string | null }[])
+  const getRootCode = buildOutlierRootCodeMap((categoriesRaw ?? []) as { code: string; parent_code?: string | null }[])
   const { cleaned } = cleanLifestyleOutliers(txs, getRootCode)
   const curStart  = rolling12Start
   const curEnd    = currentMonthStart

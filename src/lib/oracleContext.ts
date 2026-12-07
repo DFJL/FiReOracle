@@ -1,7 +1,7 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { fetchExchangeRate } from '@/lib/exchange-rate'
 import { inferCategory, displayCategory, isLoanPayment, SAVINGS_EXPENSE_GROUP } from '@/app/(dashboard)/resumen/categoryUtils'
-import { buildRootCodeMap, cleanLifestyleOutliers } from '@/lib/lifestyleExpenses'
+import { buildOutlierRootCodeMap, cleanLifestyleOutliers } from '@/lib/lifestyleExpenses'
 
 // Single source of truth for "what does Oracle know about the user" — used by
 // both the web page (oracle/page.tsx) and the Telegram webhook, so the two
@@ -203,7 +203,7 @@ export async function buildOracleContext(userId: string): Promise<string> {
   // appliance) shouldn't read as a recurring monthly cost or explain a trend
   // it has nothing to do with. Built from the full 24m fetch so the fence has
   // as much history per category as progreso gets.
-  const getRootCode = buildRootCodeMap((categoriesRaw ?? []) as { code: string; parent_code?: string | null }[])
+  const getRootCode = buildOutlierRootCodeMap((categoriesRaw ?? []) as { code: string; parent_code?: string | null }[])
   const cleaningInput = allTxs.map(tx => ({ ...tx, amount: Number(tx.amount ?? 0) }))
   const { cleaned: cleanedLifestyleAll, excludedByRoot } = cleanLifestyleOutliers(cleaningInput, getRootCode)
   const cleanedCur  = cleanedLifestyleAll.filter(tx => tx.date && tx.date >= cutStr && tx.date < endStr)

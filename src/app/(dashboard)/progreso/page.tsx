@@ -5,7 +5,7 @@ import { fetchExchangeRate } from '@/lib/exchange-rate'
 import { computeNetWorthTotals } from '@/lib/netWorthTotals'
 import { ProgresoView } from './ProgresoView'
 import { isLoanPayment } from '../resumen/categoryUtils'
-import { buildRootCodeMap, cleanLifestyleOutliers, cleanSurvivalOutliers, avgMonthlyInWindow, outlierFence, isExtraLoanPrincipalPayment } from '@/lib/lifestyleExpenses'
+import { buildOutlierRootCodeMap, cleanLifestyleOutliers, cleanSurvivalOutliers, avgMonthlyInWindow, outlierFence, isExtraLoanPrincipalPayment } from '@/lib/lifestyleExpenses'
 import { GENERIC_PASSIVE_CATEGORIES, normalizeVendorKey } from '@/lib/passiveIncomeCategory'
 import { computeBucketTotals, type ConceptMap } from '@/lib/bucketBalance'
 import { computeAutoMilestones, computeFireMilestones, manualMilestones, mergeMilestones } from '@/lib/milestones'
@@ -207,15 +207,14 @@ export default async function ProgresoPage() {
   for (const cat of categories ?? []) {
     catNameMap.set(cat.code, cat.name)
   }
-  const getRootCode = buildRootCodeMap((categories ?? []) as { code: string; parent_code?: string | null }[])
-
   // FOOD_SUPER (supermercado) and FOOD_OUT (comida fuera) share a parent
   // ('FOOD') purely for the category picker's UI grouping — they're a
   // necesario/personal split in disguise, not two flavors of the same
   // spending, so the Lifestyle Inflation breakdown (and its outlier
   // fencing) keeps them apart instead of rolling both into one "FOOD" line.
-  const FOOD_LEAF_CODES = new Set(['FOOD_SUPER', 'FOOD_OUT'])
-  const liGroupCode = (code: string) => FOOD_LEAF_CODES.has(code) ? code : getRootCode(code)
+  // Centralized in @/lib/lifestyleExpenses (this was the original source of
+  // that rule — now every other caller reuses it instead of redefining it).
+  const liGroupCode = buildOutlierRootCodeMap((categories ?? []) as { code: string; parent_code?: string | null }[])
 
   const liCurEnd   = new Date(now.getFullYear(), now.getMonth(), 1)
   const liCurStart = new Date(now.getFullYear(), now.getMonth() - 12, 1)

@@ -2,7 +2,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { computeAlerts } from '@/lib/alerts'
 import { AlertsBanner } from '@/components/AlertsBanner'
 import { isLoanPayment } from './resumen/categoryUtils'
-import { buildRootCodeMap, cleanLifestyleOutliers, avgMonthlyInWindow, isExtraLoanPrincipalPayment } from '@/lib/lifestyleExpenses'
+import { buildOutlierRootCodeMap, cleanLifestyleOutliers, avgMonthlyInWindow, isExtraLoanPrincipalPayment } from '@/lib/lifestyleExpenses'
 
 export async function AlertsServer({ userId }: { userId: string }) {
   const admin = createAdminClient()
@@ -71,7 +71,7 @@ export async function AlertsServer({ userId }: { userId: string }) {
       loanTotal += Number(tx.amount)
     }
   }
-  const getRootCode = buildRootCodeMap((categories ?? []) as { code: string; parent_code?: string | null }[])
+  const getRootCode = buildOutlierRootCodeMap((categories ?? []) as { code: string; parent_code?: string | null }[])
   const { cleaned: cleanedLifestyleTxs } = cleanLifestyleOutliers(allTx ?? [], getRootCode)
   const avgMonthlyLifestyle = avgMonthlyInWindow(cleanedLifestyleTxs, twelveMonthsBackStr, thisMonthStart)
 

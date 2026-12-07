@@ -9,7 +9,7 @@ import { TelegramManager } from './TelegramManager'
 import { PaymentRemindersManager } from './PaymentRemindersManager'
 import { getPaymentReminders, suggestPaymentReminders } from '@/app/actions/inbox'
 import { getTelegramConfig } from '@/app/actions/telegram'
-import { buildRootCodeMap, cleanLifestyleOutliers, avgMonthlyInWindow } from '@/lib/lifestyleExpenses'
+import { buildOutlierRootCodeMap, cleanLifestyleOutliers, avgMonthlyInWindow } from '@/lib/lifestyleExpenses'
 
 function Section({ label, sub, children }: { label: string; sub?: string; children: React.ReactNode }) {
   return (
@@ -81,7 +81,7 @@ export default async function ConfiguracionPage() {
   const now = new Date()
   const rolling12StartStr = new Date(now.getFullYear(), now.getMonth() - 12, 1).toISOString().slice(0, 10)
   const rolling12EndStr   = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10)
-  const getRootCode = buildRootCodeMap((categories ?? []) as { code: string; parent_code?: string | null }[])
+  const getRootCode = buildOutlierRootCodeMap((categories ?? []) as { code: string; parent_code?: string | null }[])
   const { cleaned: cleanedLifestyleTxs } = cleanLifestyleOutliers(txs ?? [], getRootCode)
   const avgMonthlyExpenses = avgMonthlyInWindow(cleanedLifestyleTxs, rolling12StartStr, rolling12EndStr)
 

@@ -5,7 +5,7 @@
 
 import { isLoanPayment } from '@/app/(dashboard)/resumen/categoryUtils'
 import {
-  isExtraLoanPrincipalPayment, buildRootCodeMap, outlierFence,
+  isExtraLoanPrincipalPayment, buildOutlierRootCodeMap, outlierFence,
   type CategoryRow, type LifestyleTx,
 } from '@/lib/lifestyleExpenses'
 
@@ -30,7 +30,7 @@ export function computeAutoMilestones(
   const windowMonths = opts?.windowMonths ?? 24
   const minAmount = opts?.minAmount ?? 1_500_000
   const cap = opts?.cap ?? 6
-  const getRootCode = buildRootCodeMap(categories)
+  const getRootCode = buildOutlierRootCodeMap(categories)
   const windowStartStr = new Date(now.getFullYear(), now.getMonth() - windowMonths, 1).toISOString().slice(0, 10)
 
   const candidates = txs.filter(tx =>
