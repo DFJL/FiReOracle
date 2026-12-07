@@ -162,9 +162,22 @@ function AllocationRow({
   const real = alloc.real_amount ?? 0
   const pct  = alloc.amount > 0 ? (real / alloc.amount) * 100 : 0
   const faltante = Math.max(0, alloc.amount - coverage)
+  // "Ejecutado" here means the whole line is done/rebajado del aguinaldo —
+  // a quick on/off separate from the bitácora, for lines paid in one shot
+  // (no itemized log needed). Once a bitácora item exists, real_amount is
+  // derived from it (see syncAllocationRealAmount) so the toggle is disabled
+  // there to avoid a manual value getting silently overwritten later.
+  const fullyExecuted = alloc.amount > 0 && real >= alloc.amount - 0.5
 
   function move(direction: 'up' | 'down') {
     startMove(async () => { await moveAguinaldoAllocation(alloc.id, year, direction) })
+  }
+
+  function toggleExecuted() {
+    start(async () => {
+      const res = await updateAguinaldoAllocation(alloc.id, { real_amount: fullyExecuted ? null : alloc.amount })
+      if (res?.error) setError(res.error)
+    })
   }
 
   function save() {
@@ -259,8 +272,20 @@ function AllocationRow({
           <button onClick={() => move('down')} disabled={isLast}
             className="text-zinc-700 hover:text-amber-400/70 disabled:opacity-20 disabled:hover:text-zinc-700 leading-none text-[9px] px-0.5">▼</button>
         </div>
+        <button
+          onClick={toggleExecuted}
+          disabled={items.length > 0 || isPending}
+          title={items.length > 0
+            ? 'Esta línea tiene bitácora — agregá/borrá ítems ahí en vez de esto'
+            : fullyExecuted ? 'Desmarcar como ejecutado' : 'Marcar como ejecutado (ya se pagó/rebajó del aguinaldo)'}
+          className={`shrink-0 w-4 h-4 rounded border flex items-center justify-center text-[9px] leading-none transition-colors ${
+            fullyExecuted ? 'bg-emerald-400 border-emerald-400 text-black' : 'border-zinc-600 text-transparent hover:border-amber-400/60'
+          } ${items.length > 0 ? 'opacity-30 cursor-not-allowed' : ''}`}
+        >
+          ✓
+        </button>
         <div className="min-w-0 flex-1">
-          <p className="text-xs text-zinc-200 truncate">{alloc.label}</p>
+          <p className={`text-xs truncate ${fullyExecuted ? 'line-through text-zinc-500' : 'text-zinc-200'}`}>{alloc.label}</p>
           {envelopeName && (
             <p className="text-[9px] text-zinc-600 truncate">
               → {envelopeName} · disponible {fmtCRC(coverage)}
@@ -664,7 +689,9 @@ export function AguinaldoSection({
               <p className="text-[10px] text-zinc-600 py-2">Sin asignaciones todavía — agregá a qué va cada colón.</p>
             ) : (
               <div className="grid grid-cols-[1fr_auto_auto] gap-2 px-0 py-1 border-b border-white/[0.06]">
-                <p className="text-[8px] font-black text-zinc-600 uppercase tracking-wider">Línea</p>
+                <p className="text-[8px] font-black text-zinc-600 uppercase tracking-wider">
+                  Línea <span className="text-zinc-700 normal-case tracking-normal">(✓ marca como ejecutado)</span>
+                </p>
                 <p className="text-[8px] font-black text-zinc-600 uppercase tracking-wider w-20 text-right">Budget / Real</p>
                 <p className="text-[8px] font-black text-zinc-600 uppercase tracking-wider w-10 text-right">%</p>
               </div>
