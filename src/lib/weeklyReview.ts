@@ -12,7 +12,7 @@ import { getGroupLabel } from '@/app/(dashboard)/resumen/categoryUtils'
 const anthropic = new Anthropic()
 
 export type WeeklyReview = {
-  quincena: { label: string; q: 1 | 2; done: { category: string; amount: number }[]; pending: { category: string; amount: number }[] }
+  quincena: { label: string; q: 1 | 2; done: { category: string; amount: number }[]; pending: { category: string; amount: number }[]; daysLeft: number }
   week: { totalSpent: number; topCategories: { label: string; amount: number }[]; from: string; to: string }
   whyGuess: string | null
 }
@@ -28,7 +28,10 @@ export async function getWeeklyReview(userId: string): Promise<WeeklyReview | nu
   const month = now.getMonth() + 1
   const day = now.getDate()
   const q: 1 | 2 = day <= 15 ? 1 : 2
+  const lastDayOfMonthNum = new Date(year, month, 0).getDate()
   const lastDayOfMonth = new Date(year, month, 0).toISOString().slice(0, 10)
+  const quincenaEndDay = q === 1 ? 15 : lastDayOfMonthNum
+  const daysLeftInQuincena = Math.max(quincenaEndDay - day, 0)
 
   const weekEnd = new Date(now)
   const weekStart = new Date(now)
@@ -93,10 +96,16 @@ export async function getWeeklyReview(userId: string): Promise<WeeklyReview | nu
 
   if (done.length === 0 && pending.length === 0 && weekRows.length === 0) return null
 
-  const whyGuess = await guessWhy({ pending, topCategories, weekRows })
+  // Pending items aren't actually a signal until the quincena is close to
+  // closing — most are funded on payday, not continuously, so guessing a
+  // "why" when there's still a week+ left just invents a plausible-sounding
+  // but wrong story (e.g. blaming December spending on day 6 of a 15-day window).
+  const whyGuess = daysLeftInQuincena <= 3
+    ? await guessWhy({ pending, topCategories, weekRows })
+    : null
 
   return {
-    quincena: { label: `Q${q} de ${MONTH_NAMES[month - 1]}`, q, done, pending },
+    quincena: { label: `Q${q} de ${MONTH_NAMES[month - 1]}`, q, done, pending, daysLeft: daysLeftInQuincena },
     week: { totalSpent, topCategories, from: weekStartStr, to: weekEndStr },
     whyGuess,
   }
@@ -145,7 +154,12 @@ export function formatWeeklyReviewMessage(r: WeeklyReview): string {
     lines.push(`✅ Cumplido: ${r.quincena.done.map(d => d.category).join(', ')}`)
   }
   if (r.quincena.pending.length > 0) {
-    lines.push(`⏳ Pendiente: ${r.quincena.pending.map(p => `${p.category} (${fmtCRC(p.amount)})`).join(', ')}`)
+    const deadline = r.quincena.daysLeft <= 0
+      ? 'cierra hoy'
+      : r.quincena.daysLeft === 1
+        ? 'queda 1 día'
+        : `quedan ${r.quincena.daysLeft} días`
+    lines.push(`⏳ Pendiente (${deadline} de quincena): ${r.quincena.pending.map(p => `${p.category} (${fmtCRC(p.amount)})`).join(', ')}`)
   }
   lines.push('')
   lines.push(`*Esta semana* (${r.week.from} a ${r.week.to})`)
