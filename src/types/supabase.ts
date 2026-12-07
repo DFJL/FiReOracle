@@ -1102,6 +1102,7 @@ export type Database = {
       }
       goals: {
         Row: {
+          anti_vision: string | null
           created_at: string
           expected_return: number | null
           goal_type: string
@@ -1116,9 +1117,11 @@ export type Database = {
           target_date: string | null
           updated_at: string
           user_id: string
+          vision: string | null
         }
         ComputedFields: never
         Insert: {
+          anti_vision?: string | null
           created_at?: string
           expected_return?: number | null
           goal_type: string
@@ -1133,8 +1136,10 @@ export type Database = {
           target_date?: string | null
           updated_at?: string
           user_id: string
+          vision?: string | null
         }
         Update: {
+          anti_vision?: string | null
           created_at?: string
           expected_return?: number | null
           goal_type?: string
@@ -1149,6 +1154,7 @@ export type Database = {
           target_date?: string | null
           updated_at?: string
           user_id?: string
+          vision?: string | null
         }
         Relationships: [
           {

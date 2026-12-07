@@ -14,6 +14,8 @@ export type GoalInput = {
   manual_current_amount_crc?: number | null
   linked_envelope_id?: string | null
   linked_bucket_id?: string | null
+  vision?: string | null
+  anti_vision?: string | null
 }
 
 export async function createGoal(input: GoalInput) {
@@ -43,6 +45,8 @@ export async function createGoal(input: GoalInput) {
     manual_current_amount_crc: input.manual_current_amount_crc ?? null,
     linked_envelope_id: input.linked_envelope_id ?? null,
     linked_bucket_id: input.linked_bucket_id ?? null,
+    vision: input.vision?.trim() || null,
+    anti_vision: input.anti_vision?.trim() || null,
     is_active: true,
     sort_order,
   }).select('id').single()
@@ -134,6 +138,8 @@ export async function updateGoal(id: string, input: GoalInput & { is_active?: bo
       manual_current_amount_crc: input.manual_current_amount_crc ?? null,
       linked_envelope_id: input.linked_envelope_id ?? null,
       linked_bucket_id: input.linked_bucket_id ?? null,
+      vision: input.vision?.trim() || null,
+      anti_vision: input.anti_vision?.trim() || null,
       is_active: input.is_active ?? true,
       updated_at: new Date().toISOString(),
     })

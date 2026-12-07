@@ -17,7 +17,7 @@ export default async function MetasPage() {
   ] = await Promise.all([
     admin
       .from('goals')
-      .select('id, name, goal_type, target_amount_crc, target_date, manual_current_amount_crc, linked_envelope_id, linked_bucket_id, is_active, sort_order')
+      .select('id, name, goal_type, target_amount_crc, target_date, manual_current_amount_crc, linked_envelope_id, linked_bucket_id, is_active, sort_order, vision, anti_vision')
       .eq('user_id', user.id)
       .eq('is_active', true)
       .order('sort_order'),
@@ -150,6 +150,8 @@ export default async function MetasPage() {
       monthly_rhythm: monthlyRhythm,
       last_checkin_date: lastCheckinDate,
       days_since_checkin: daysSinceCheckin,
+      vision: g.vision as string | null,
+      anti_vision: g.anti_vision as string | null,
     }
   })
 

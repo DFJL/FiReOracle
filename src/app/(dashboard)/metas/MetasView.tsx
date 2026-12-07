@@ -20,6 +20,8 @@ type Goal = {
   monthly_rhythm: number
   last_checkin_date: string | null
   days_since_checkin: number | null
+  vision: string | null
+  anti_vision: string | null
 }
 
 type Envelope = {
@@ -89,6 +91,8 @@ type FormState = {
   linked_envelope_id: string
   linked_bucket_id: string
   manual_current_amount_crc: string
+  vision: string
+  anti_vision: string
 }
 
 function emptyForm(): FormState {
@@ -101,6 +105,8 @@ function emptyForm(): FormState {
     linked_envelope_id: '',
     linked_bucket_id: '',
     manual_current_amount_crc: '',
+    vision: '',
+    anti_vision: '',
   }
 }
 
@@ -118,6 +124,8 @@ function goalToForm(g: Goal): FormState {
     linked_envelope_id: g.linked_envelope_id ?? '',
     linked_bucket_id: g.linked_bucket_id ?? '',
     manual_current_amount_crc: g.manual_current_amount_crc != null ? String(g.manual_current_amount_crc) : '',
+    vision: g.vision ?? '',
+    anti_vision: g.anti_vision ?? '',
   }
 }
 
@@ -219,6 +227,22 @@ function GoalCard({
           </button>
         </div>
       </div>
+
+      {/* Vision / anti-vision */}
+      {(goal.vision || goal.anti_vision) && (
+        <div className="space-y-1.5">
+          {goal.vision && (
+            <p className="text-[11px] text-zinc-300 italic leading-snug">
+              <span className="text-[#a3e635] not-italic font-black">↗ </span>{goal.vision}
+            </p>
+          )}
+          {goal.anti_vision && (
+            <p className="text-[11px] text-zinc-500 italic leading-snug">
+              <span className="text-rose-400 not-italic font-black">↘ </span>{goal.anti_vision}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Quick checkin form */}
       {showCheckin && (
@@ -379,6 +403,34 @@ function GoalForm({
           value={form.name}
           onChange={e => set('name', e.target.value)}
           placeholder="Ej: Fondo de emergencia"
+          className="w-full bg-white/[0.04] border border-white/[0.08] rounded-xl px-3 py-2.5 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-[#a3e635]/40 transition-colors"
+        />
+      </div>
+
+      {/* Vision */}
+      <div>
+        <label className="block text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em] mb-1.5">
+          Visión <span className="text-zinc-600 normal-case font-normal">— ¿por qué importa esto?</span>
+        </label>
+        <input
+          type="text"
+          value={form.vision}
+          onChange={e => set('vision', e.target.value)}
+          placeholder="Ej: Poder decir que no a un trabajo que no quiero"
+          className="w-full bg-white/[0.04] border border-white/[0.08] rounded-xl px-3 py-2.5 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-[#a3e635]/40 transition-colors"
+        />
+      </div>
+
+      {/* Anti-vision */}
+      <div>
+        <label className="block text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em] mb-1.5">
+          Anti-visión <span className="text-zinc-600 normal-case font-normal">— ¿qué pasa si no lo logro?</span>
+        </label>
+        <input
+          type="text"
+          value={form.anti_vision}
+          onChange={e => set('anti_vision', e.target.value)}
+          placeholder="Ej: Seguir dependiendo del sueldo sin margen de maniobra"
           className="w-full bg-white/[0.04] border border-white/[0.08] rounded-xl px-3 py-2.5 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-[#a3e635]/40 transition-colors"
         />
       </div>
@@ -567,6 +619,8 @@ export function MetasView({ goals, envelopes, buckets }: Props) {
         form.funding_mode === 'manual'
           ? parseFloat(form.manual_current_amount_crc) || 0
           : null,
+      vision: form.vision || null,
+      anti_vision: form.anti_vision || null,
     }
   }
 
