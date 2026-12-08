@@ -5,6 +5,7 @@ import { EnvelopeSection } from './EnvelopeSection'
 import { SelfLoansSection } from './SelfLoansSection'
 import { SobresEvolucionSection } from './SobresEvolucionSection'
 import { computeEnvelopeBalances, rollupBalance } from '@/lib/envelopeBalances'
+import { computeNetWorthTotals } from '@/lib/netWorthTotals'
 
 export type SubEnvelope = {
   id: string
@@ -77,6 +78,7 @@ export default async function LiquidezPage() {
     { data: movements },
     { data: loans },
     { data: financialAccounts },
+    netWorth,
   ] = await Promise.all([
     admin
       .from('savings_envelopes')
@@ -98,7 +100,15 @@ export default async function LiquidezPage() {
       .select('id, name, bank_name, account_type, custodio, last4, currency_code, is_active')
       .eq('user_id', user.id)
       .order('name'),
+    computeNetWorthTotals(admin, user.id),
   ])
+
+  // Fiat sobres + idle brokerage cash + anything reclassified to the 'cash'
+  // category in the /inversiones portfolio model (e.g. a stablecoin
+  // position) — netWorth.liquid_crc is computed via the same countable-
+  // envelope rule as this page's own ownBalance below, so the delta is
+  // exactly the stablecoin/cash extra.
+  const stablecoinExtra = netWorth.liquidez_total_crc - netWorth.liquid_crc
 
   const linkedTxIds = [...new Set((loans ?? []).map(l => l.linked_transaction_id).filter((id): id is string => !!id))]
   const linkedTxMap: Record<string, { concept: string | null; vendor: string | null; date: string }> = {}
@@ -278,7 +288,7 @@ export default async function LiquidezPage() {
 
   return (
     <div className="p-4 md:p-8 max-w-3xl mx-auto space-y-10">
-      <EnvelopeSection envelopes={rootEnvelopes} leafEnvelopes={leafEnvelopes} accounts={financialAccounts ?? []} />
+      <EnvelopeSection envelopes={rootEnvelopes} leafEnvelopes={leafEnvelopes} accounts={financialAccounts ?? []} stablecoinExtra={stablecoinExtra} />
       <div className="border-t border-white/[0.06] pt-8">
         <SobresEvolucionSection sobres={sobresEvolucion} />
       </div>

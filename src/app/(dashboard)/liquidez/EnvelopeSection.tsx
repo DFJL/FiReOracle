@@ -1200,10 +1200,16 @@ export function EnvelopeSection({
   envelopes,
   leafEnvelopes,
   accounts,
+  stablecoinExtra,
 }: {
   envelopes: Envelope[]
   leafEnvelopes: (Envelope | SubEnvelope)[]
   accounts: FinancialAccountDetail[]
+  // Idle brokerage cash plus anything reclassified to the 'cash' category in
+  // the /inversiones portfolio model (e.g. a stablecoin position) — same
+  // "fiat + stablecoins" figure that model already computes as "Liquidez",
+  // shown here on top of the fiat sobres total.
+  stablecoinExtra: number
 }) {
   const [openId, setOpenId]           = useState<string | null>(null)
   const [expandedId, setExpandedId]   = useState<string | null>(null)
@@ -1215,7 +1221,8 @@ export function EnvelopeSection({
   const [filterCustodio, setFilter]     = useState<string | null>(null)
 
   const custodios      = [...new Set(envelopes.map(e => e.custodio))]
-  const total          = envelopes.reduce((s, e) => s + e.balance, 0)
+  const fiatTotal      = envelopes.reduce((s, e) => s + e.balance, 0)
+  const total          = fiatTotal + stablecoinExtra
   const nonZero        = envelopes.filter(e => e.balance > 0).length
   const visibleEnvelopes = filterCustodio
     ? envelopes.filter(e => e.custodio === filterCustodio)
@@ -1241,6 +1248,11 @@ export function EnvelopeSection({
         <div className="bg-[#0d120d] px-4 py-4 flex flex-col gap-1.5">
           <p className="text-2xl font-black tabular-nums leading-none text-[#a3e635]">{fmtCRC(total)}</p>
           <p className="text-[9px] font-bold text-zinc-500 uppercase tracking-[0.16em]">Total líquido</p>
+          {stablecoinExtra > 0.5 && (
+            <p className="text-[9px] text-zinc-600 tabular-nums">
+              {fmtCRC(fiatTotal)} sobres + {fmtCRC(stablecoinExtra)} stablecoins/cash
+            </p>
+          )}
         </div>
         <div className="bg-[#0d120d] px-4 py-4 flex flex-col gap-1.5">
           <p className="text-2xl font-black tabular-nums leading-none text-zinc-300">{envelopes.length}</p>
@@ -1254,7 +1266,7 @@ export function EnvelopeSection({
       <div className="flex gap-2 flex-wrap">
         {custodios.map(cust => {
           const ct     = custTotal(cust)
-          const pct    = total > 0 ? (ct / total) * 100 : 0
+          const pct    = fiatTotal > 0 ? (ct / fiatTotal) * 100 : 0
           const active = filterCustodio === cust
           return (
             <button

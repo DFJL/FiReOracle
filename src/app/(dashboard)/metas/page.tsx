@@ -2,6 +2,10 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { redirect } from 'next/navigation'
 import { MetasView } from './MetasView'
+import { computeNetWorthTotals } from '@/lib/netWorthTotals'
+import { computeEnvelopeBalances, rollupBalance } from '@/lib/envelopeBalances'
+import { fetchExchangeRate } from '@/lib/exchange-rate'
+import type { GoalTotalSource } from '@/app/actions/goals'
 
 export default async function MetasPage() {
   const supabase = await createClient()
@@ -13,20 +17,27 @@ export default async function MetasPage() {
   const [
     { data: goals },
     { data: envelopes },
+    { data: envelopeMovements },
     { data: buckets },
     { data: config },
+    exchangeRate,
+    netWorth,
   ] = await Promise.all([
     admin
       .from('goals')
-      .select('id, name, goal_type, target_amount_crc, target_date, manual_current_amount_crc, linked_envelope_id, linked_bucket_id, is_active, sort_order, serves')
+      .select('id, name, goal_type, target_amount_crc, target_date, manual_current_amount_crc, linked_envelope_id, linked_bucket_id, linked_total_source, reference_envelope_id, is_active, sort_order, serves')
       .eq('user_id', user.id)
       .eq('is_active', true)
       .order('sort_order'),
     admin
       .from('savings_envelopes')
-      .select('id, name, color')
+      .select('id, name, color, parent_envelope_id')
       .eq('user_id', user.id)
       .eq('is_active', true),
+    admin
+      .from('envelope_movements')
+      .select('envelope_id, amount, movement_type, date, created_at')
+      .eq('user_id', user.id),
     admin
       .from('savings_buckets')
       .select('id, name, current_amount, currency_code')
@@ -37,27 +48,31 @@ export default async function MetasPage() {
       .select('life_vision, life_anti_vision')
       .eq('user_id', user.id)
       .maybeSingle(),
+    fetchExchangeRate(),
+    computeNetWorthTotals(admin, user.id),
   ])
 
-  // Fetch envelope movements for all linked envelopes in one query
+  // Canonical envelope balance rule, shared with /liquidez and /patrimonio —
+  // every envelope gets a balance here (not just ones linked to a goal), so
+  // a goal's "reference_envelope_id" (an informational, non-authoritative
+  // pointer) can look up any sobre's balance too.
+  const { ownBalance, countableIds } = computeEnvelopeBalances(envelopes ?? [], envelopeMovements ?? [])
+  const childrenByParent: Record<string, { id: string; parent_envelope_id: string | null }[]> = {}
+  for (const e of envelopes ?? []) {
+    if (!e.parent_envelope_id) continue
+    ;(childrenByParent[e.parent_envelope_id] ??= []).push(e)
+  }
+  const envelopeBalanceMap: Record<string, number> = {}
+  for (const e of envelopes ?? []) {
+    envelopeBalanceMap[e.id] = rollupBalance(e.id, childrenByParent, ownBalance, countableIds)
+  }
+
+  // Monthly rhythm for envelope-linked goals (last 3 months of deposits) —
+  // only needed for envelopes a goal is actually linked to.
   const linkedEnvelopeIds = (goals ?? [])
     .map(g => g.linked_envelope_id)
     .filter((id): id is string => !!id)
 
-  const envelopeBalances: Record<string, number> = {}
-  if (linkedEnvelopeIds.length > 0) {
-    const { data: movements } = await admin
-      .from('envelope_movements')
-      .select('envelope_id, amount')
-      .in('envelope_id', linkedEnvelopeIds)
-
-    for (const m of movements ?? []) {
-      envelopeBalances[m.envelope_id] = (envelopeBalances[m.envelope_id] ?? 0) + Number(m.amount)
-    }
-  }
-
-  // Fetch envelope movements grouped by month for projection rhythm (last 3 months)
-  // We need per-envelope monthly sums for the last 3 months
   const now = new Date()
   const threeMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 3, 1)
     .toISOString()
@@ -65,19 +80,13 @@ export default async function MetasPage() {
 
   const envelopeMonthlyRhythm: Record<string, number> = {}
   if (linkedEnvelopeIds.length > 0) {
-    const { data: recentMovements } = await admin
-      .from('envelope_movements')
-      .select('envelope_id, amount, created_at')
-      .in('envelope_id', linkedEnvelopeIds)
-      .gte('created_at', threeMonthsAgo)
-
-    // Sum positive deposits per envelope over last 3 months, divide by 3
     const envelopeDepositSums: Record<string, number> = {}
-    for (const m of recentMovements ?? []) {
+    for (const m of envelopeMovements ?? []) {
+      if (!linkedEnvelopeIds.includes(m.envelope_id)) continue
+      const createdAt = (m as { created_at?: string | null }).created_at
+      if (!createdAt || createdAt < threeMonthsAgo) continue
       const amt = Number(m.amount)
-      if (amt > 0) {
-        envelopeDepositSums[m.envelope_id] = (envelopeDepositSums[m.envelope_id] ?? 0) + amt
-      }
+      if (amt > 0) envelopeDepositSums[m.envelope_id] = (envelopeDepositSums[m.envelope_id] ?? 0) + amt
     }
     for (const [envId, total] of Object.entries(envelopeDepositSums)) {
       envelopeMonthlyRhythm[envId] = total / 3
@@ -88,6 +97,15 @@ export default async function MetasPage() {
   const bucketMap: Record<string, number> = {}
   for (const b of buckets ?? []) {
     bucketMap[b.id] = Number(b.current_amount ?? 0)
+  }
+
+  // The three auto-fed totals a goal can point to instead of a specific
+  // sobre/bucket — same canonical figures shown on /liquidez, /inversiones
+  // and /patrimonio (computeNetWorthTotals is the shared source of truth).
+  const totalSourceMap: Record<GoalTotalSource, number> = {
+    liquidez: netWorth.liquidez_total_crc,
+    inversiones: netWorth.invested_non_pension_crc,
+    patrimonio: netWorth.patrimonio_total_crc,
   }
 
   // Checkin history for manual goals — gives them a rhythm/projection and a
@@ -114,14 +132,25 @@ export default async function MetasPage() {
     let currentAmount = 0
     let monthlyRhythm = 0
     const history = checkinsByGoal[g.id] ?? []
+    const totalSource = g.linked_total_source as GoalTotalSource | null
 
     if (g.linked_envelope_id) {
-      currentAmount = envelopeBalances[g.linked_envelope_id] ?? 0
+      currentAmount = envelopeBalanceMap[g.linked_envelope_id] ?? 0
       monthlyRhythm = envelopeMonthlyRhythm[g.linked_envelope_id] ?? 0
     } else if (g.linked_bucket_id) {
       currentAmount = bucketMap[g.linked_bucket_id] ?? 0
       // For buckets we don't compute rhythm (no movement history available here)
       monthlyRhythm = 0
+    } else if (totalSource) {
+      currentAmount = totalSourceMap[totalSource] ?? 0
+      // No single movement stream backs a blended total — rhythm comes from
+      // its own checkin history instead, same as a manual goal.
+      if (history.length >= 2) {
+        const first = history[0]
+        const last = history[history.length - 1]
+        const daysBetween = (new Date(last.checkin_date).getTime() - new Date(first.checkin_date).getTime()) / MS_PER_DAY
+        if (daysBetween >= 1) monthlyRhythm = (last.amount_crc - first.amount_crc) / (daysBetween / 30)
+      }
     } else {
       currentAmount = Number(g.manual_current_amount_crc ?? 0)
       // Rhythm from checkin history: total change from first to last checkin, spread
@@ -141,6 +170,11 @@ export default async function MetasPage() {
       ? Math.floor((new Date(todayStr).getTime() - new Date(lastCheckinDate).getTime()) / MS_PER_DAY)
       : null
 
+    const referenceEnvelopeId = g.reference_envelope_id as string | null
+    const referenceEnvelope = referenceEnvelopeId
+      ? (envelopes ?? []).find(e => e.id === referenceEnvelopeId)
+      : null
+
     return {
       id: g.id,
       name: g.name,
@@ -150,6 +184,10 @@ export default async function MetasPage() {
       manual_current_amount_crc: g.manual_current_amount_crc != null ? Number(g.manual_current_amount_crc) : null,
       linked_envelope_id: g.linked_envelope_id as string | null,
       linked_bucket_id: g.linked_bucket_id as string | null,
+      linked_total_source: totalSource,
+      reference_envelope_id: referenceEnvelopeId,
+      reference_envelope_name: referenceEnvelope?.name ?? null,
+      reference_envelope_balance: referenceEnvelopeId ? (envelopeBalanceMap[referenceEnvelopeId] ?? 0) : null,
       is_active: g.is_active,
       sort_order: g.sort_order,
       current_amount: currentAmount,
@@ -175,8 +213,10 @@ export default async function MetasPage() {
           current_amount: Number(b.current_amount ?? 0),
           currency_code: b.currency_code,
         }))}
+        totalSources={totalSourceMap}
         lifeVision={config?.life_vision ?? null}
         lifeAntiVision={config?.life_anti_vision ?? null}
+        exchangeRate={exchangeRate}
       />
     </div>
   )

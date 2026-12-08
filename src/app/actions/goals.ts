@@ -6,6 +6,7 @@ import { revalidatePath } from 'next/cache'
 
 export type GoalType = 'retirement' | 'purchase' | 'education' | 'emergency' | 'travel' | 'other'
 export type GoalServes = 'vision' | 'anti_vision'
+export type GoalTotalSource = 'liquidez' | 'inversiones' | 'patrimonio'
 
 export type GoalInput = {
   name: string
@@ -15,7 +16,12 @@ export type GoalInput = {
   manual_current_amount_crc?: number | null
   linked_envelope_id?: string | null
   linked_bucket_id?: string | null
+  linked_total_source?: GoalTotalSource | null
   serves?: GoalServes | null
+  // Purely informational — shown alongside a goal (e.g. "abono extra" to a
+  // loan) as a reference for its potential impact, without taking over
+  // current_amount the way linked_envelope_id does.
+  reference_envelope_id?: string | null
 }
 
 export async function createGoal(input: GoalInput) {
@@ -45,6 +51,8 @@ export async function createGoal(input: GoalInput) {
     manual_current_amount_crc: input.manual_current_amount_crc ?? null,
     linked_envelope_id: input.linked_envelope_id ?? null,
     linked_bucket_id: input.linked_bucket_id ?? null,
+    linked_total_source: input.linked_total_source ?? null,
+    reference_envelope_id: input.reference_envelope_id ?? null,
     serves: input.serves ?? null,
     is_active: true,
     sort_order,
@@ -73,7 +81,7 @@ export async function logGoalCheckin(goalId: string, amountCrc: number, note?: s
 
   const { data: goal, error: goalError } = await admin
     .from('goals')
-    .select('id, linked_envelope_id, linked_bucket_id')
+    .select('id, linked_envelope_id, linked_bucket_id, linked_total_source')
     .eq('id', goalId)
     .eq('user_id', user.id)
     .maybeSingle()
@@ -89,8 +97,9 @@ export async function logGoalCheckin(goalId: string, amountCrc: number, note?: s
   if (checkinError) return { error: checkinError.message }
 
   // Only manual-funded goals store their current amount on the goal row —
-  // envelope/bucket-linked goals derive it live, so a checkin there is just a log entry.
-  if (!goal.linked_envelope_id && !goal.linked_bucket_id) {
+  // envelope/bucket/total-source-linked goals derive it live, so a checkin
+  // there is just a log entry.
+  if (!goal.linked_envelope_id && !goal.linked_bucket_id && !goal.linked_total_source) {
     const { error: updateError } = await admin
       .from('goals')
       .update({ manual_current_amount_crc: amountCrc, updated_at: new Date().toISOString() })
@@ -110,7 +119,7 @@ export async function updateGoal(id: string, input: GoalInput & { is_active?: bo
 
   const admin = createAdminClient()
 
-  const isManual = !input.linked_envelope_id && !input.linked_bucket_id
+  const isManual = !input.linked_envelope_id && !input.linked_bucket_id && !input.linked_total_source
   if (isManual && input.manual_current_amount_crc != null) {
     const { data: prev } = await admin
       .from('goals')
@@ -137,6 +146,8 @@ export async function updateGoal(id: string, input: GoalInput & { is_active?: bo
       manual_current_amount_crc: input.manual_current_amount_crc ?? null,
       linked_envelope_id: input.linked_envelope_id ?? null,
       linked_bucket_id: input.linked_bucket_id ?? null,
+      linked_total_source: input.linked_total_source ?? null,
+      reference_envelope_id: input.reference_envelope_id ?? null,
       serves: input.serves ?? null,
       is_active: input.is_active ?? true,
       updated_at: new Date().toISOString(),

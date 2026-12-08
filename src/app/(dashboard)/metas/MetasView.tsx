@@ -2,7 +2,12 @@
 
 import { useState, useTransition } from 'react'
 import Link from 'next/link'
-import { createGoal, updateGoal, deleteGoal, logGoalCheckin, updateLifeVision, type GoalType, type GoalServes } from '@/app/actions/goals'
+import {
+  createGoal, updateGoal, deleteGoal, logGoalCheckin, updateLifeVision,
+  type GoalType, type GoalServes, type GoalTotalSource,
+} from '@/app/actions/goals'
+import { useCurrency, formatCurrency } from '@/lib/currency'
+import type { ExchangeRate } from '@/lib/exchange-rate'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -15,6 +20,10 @@ type Goal = {
   manual_current_amount_crc: number | null
   linked_envelope_id: string | null
   linked_bucket_id: string | null
+  linked_total_source: GoalTotalSource | null
+  reference_envelope_id: string | null
+  reference_envelope_name: string | null
+  reference_envelope_balance: number | null
   is_active: boolean
   sort_order: number | null
   current_amount: number
@@ -41,9 +50,17 @@ type Props = {
   goals: Goal[]
   envelopes: Envelope[]
   buckets: Bucket[]
+  totalSources: Record<GoalTotalSource, number>
   lifeVision: string | null
   lifeAntiVision: string | null
+  exchangeRate: ExchangeRate
 }
+
+const TOTAL_SOURCE_OPTIONS: { value: GoalTotalSource; label: string }[] = [
+  { value: 'liquidez',    label: 'Liquidez (sobres + stablecoins)' },
+  { value: 'inversiones', label: 'Inversiones (sin pensiones)' },
+  { value: 'patrimonio',  label: 'Patrimonio neto' },
+]
 
 const SERVES_OPTIONS: { value: '' | GoalServes; label: string }[] = [
   { value: '',             label: 'Ninguna' },
@@ -73,14 +90,6 @@ const MONTH_NAMES_ES = [
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-function fmtCRC(n: number) {
-  return new Intl.NumberFormat('es-CR', {
-    style: 'currency',
-    currency: 'CRC',
-    maximumFractionDigits: 0,
-  }).format(n)
-}
-
 function fmtMonthYear(dateStr: string) {
   const d = new Date(dateStr + 'T12:00:00')
   return `${MONTH_NAMES_ES[d.getMonth()]} ${d.getFullYear()}`
@@ -88,7 +97,7 @@ function fmtMonthYear(dateStr: string) {
 
 // ── Empty form state ───────────────────────────────────────────────────────────
 
-type FundingMode = 'envelope' | 'bucket' | 'manual'
+type FundingMode = 'envelope' | 'bucket' | 'total_source' | 'manual'
 
 type FormState = {
   name: string
@@ -98,7 +107,9 @@ type FormState = {
   funding_mode: FundingMode
   linked_envelope_id: string
   linked_bucket_id: string
+  linked_total_source: GoalTotalSource
   manual_current_amount_crc: string
+  reference_envelope_id: string
   serves: '' | GoalServes
 }
 
@@ -111,7 +122,9 @@ function emptyForm(): FormState {
     funding_mode: 'manual',
     linked_envelope_id: '',
     linked_bucket_id: '',
+    linked_total_source: 'liquidez',
     manual_current_amount_crc: '',
+    reference_envelope_id: '',
     serves: '',
   }
 }
@@ -120,6 +133,7 @@ function goalToForm(g: Goal): FormState {
   let funding_mode: FundingMode = 'manual'
   if (g.linked_envelope_id) funding_mode = 'envelope'
   else if (g.linked_bucket_id) funding_mode = 'bucket'
+  else if (g.linked_total_source) funding_mode = 'total_source'
 
   return {
     name: g.name,
@@ -129,7 +143,9 @@ function goalToForm(g: Goal): FormState {
     funding_mode,
     linked_envelope_id: g.linked_envelope_id ?? '',
     linked_bucket_id: g.linked_bucket_id ?? '',
+    linked_total_source: g.linked_total_source ?? 'liquidez',
     manual_current_amount_crc: g.manual_current_amount_crc != null ? String(g.manual_current_amount_crc) : '',
+    reference_envelope_id: g.reference_envelope_id ?? '',
     serves: g.serves ?? '',
   }
 }
@@ -144,21 +160,33 @@ function GoalCard({
   onDelete,
   onCheckin,
   isPending,
+  rate,
 }: {
   goal: Goal
   onEdit: () => void
   onDelete: () => void
   onCheckin: (amount: number, note: string) => void
   isPending: boolean
+  rate: number
 }) {
   const [showCheckin, setShowCheckin] = useState(false)
   const [checkinAmount, setCheckinAmount] = useState('')
   const [checkinNote, setCheckinNote] = useState('')
+  const { currency } = useCurrency()
+  const fmt = (v: number) => formatCurrency(v, currency, rate, { compact: false })
 
-  const isManual = !goal.linked_envelope_id && !goal.linked_bucket_id
+  const isManual = !goal.linked_envelope_id && !goal.linked_bucket_id && !goal.linked_total_source
   const rawPct = goal.target_amount_crc > 0 ? goal.current_amount / goal.target_amount_crc : 0
   const pct = Math.min(rawPct, 1)
   const pctDisplay = (pct * 100).toFixed(1)
+
+  // Reference envelope: purely informational — what applying its whole
+  // balance toward this goal right now would do to its % funded, without
+  // this envelope being the goal's actual current_amount.
+  const refBalance = goal.reference_envelope_balance ?? 0
+  const refPct = goal.target_amount_crc > 0
+    ? Math.min((goal.current_amount + refBalance) / goal.target_amount_crc, 1) * 100
+    : 0
 
   function submitCheckin(e: React.FormEvent) {
     e.preventDefault()
@@ -186,7 +214,7 @@ function GoalCard({
       <p className={`text-[10px] font-bold mt-1 ${onTrack ? 'text-[#a3e635]' : 'text-rose-400'}`}>
         {onTrack
           ? '✓ En camino'
-          : `✗ Déficit de ${fmtCRC(goal.target_amount_crc - projected)}`}
+          : `✗ Déficit de ${fmt(goal.target_amount_crc - projected)}`}
       </p>
     )
   } else if (goal.target_date && goal.monthly_rhythm === 0) {
@@ -251,7 +279,7 @@ function GoalCard({
             autoFocus
             value={checkinAmount}
             onChange={e => setCheckinAmount(e.target.value)}
-            placeholder={`Capital actual (hoy: ${fmtCRC(goal.current_amount)})`}
+            placeholder={`Capital actual (hoy: ${fmt(goal.current_amount)})`}
             className="w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-2.5 py-2 text-xs text-white placeholder-zinc-600 focus:outline-none focus:border-[#a3e635]/40"
           />
           <input
@@ -285,9 +313,9 @@ function GoalCard({
       <div>
         <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em] mb-1">Progreso</p>
         <p className="text-[10px] text-zinc-400">
-          {fmtCRC(goal.current_amount)}
+          {fmt(goal.current_amount)}
           <span className="text-zinc-600"> de </span>
-          {fmtCRC(goal.target_amount_crc)}
+          {fmt(goal.target_amount_crc)}
         </p>
 
         {/* Progress bar */}
@@ -300,6 +328,18 @@ function GoalCard({
             }}
           />
         </div>
+
+        {/* Reference envelope — informational only, not part of current_amount */}
+        {goal.reference_envelope_id && (
+          <div className="mt-2 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white/[0.03] border border-white/[0.06]">
+            <p className="text-[9px] text-zinc-500">
+              💰 Sobre <span className="text-zinc-300 font-bold">{goal.reference_envelope_name}</span>: {fmt(refBalance)}
+            </p>
+            <p className="text-[9px] text-zinc-600 shrink-0">
+              aplicarlo → <span className="text-[#a3e635] font-bold">{refPct.toFixed(0)}%</span>
+            </p>
+          </div>
+        )}
 
         {/* Milestone badges */}
         <div className="flex gap-1.5 mt-2">
@@ -361,6 +401,8 @@ function GoalForm({
   initial,
   envelopes,
   buckets,
+  totalSources,
+  rate,
   onCancel,
   onSubmit,
   isPending,
@@ -369,12 +411,16 @@ function GoalForm({
   initial: FormState
   envelopes: Envelope[]
   buckets: Bucket[]
+  totalSources: Record<GoalTotalSource, number>
+  rate: number
   onCancel: () => void
   onSubmit: (f: FormState) => void
   isPending: boolean
   submitLabel: string
 }) {
   const [form, setForm] = useState<FormState>(initial)
+  const { currency } = useCurrency()
+  const fmt = (v: number) => formatCurrency(v, currency, rate, { compact: false })
 
   function set<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm(prev => ({ ...prev, [key]: value }))
@@ -527,10 +573,44 @@ function GoalForm({
                 <option value="" className="bg-zinc-900">Seleccionar bucket...</option>
                 {buckets.map(b => (
                   <option key={b.id} value={b.id} className="bg-zinc-900">
-                    {b.name} ({fmtCRC(b.current_amount)})
+                    {b.name} ({fmt(b.current_amount)})
                   </option>
                 ))}
               </select>
+            </div>
+          )}
+
+          {/* Total-source option */}
+          <label className="flex items-center gap-2.5 cursor-pointer group">
+            <input
+              type="radio"
+              name="funding_mode"
+              value="total_source"
+              checked={form.funding_mode === 'total_source'}
+              onChange={() => set('funding_mode', 'total_source')}
+              className="accent-[#a3e635]"
+            />
+            <span className="text-xs text-zinc-300 group-hover:text-white transition-colors">
+              Vinculado a un total (Liquidez / Inversiones / Patrimonio)
+            </span>
+          </label>
+          {form.funding_mode === 'total_source' && (
+            <div className="ml-5">
+              <select
+                value={form.linked_total_source}
+                onChange={e => set('linked_total_source', e.target.value as GoalTotalSource)}
+                required={form.funding_mode === 'total_source'}
+                className="w-full bg-white/[0.04] border border-white/[0.08] rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-[#a3e635]/40 transition-colors appearance-none"
+              >
+                {TOTAL_SOURCE_OPTIONS.map(o => (
+                  <option key={o.value} value={o.value} className="bg-zinc-900">
+                    {o.label} ({fmt(totalSources[o.value])})
+                  </option>
+                ))}
+              </select>
+              <p className="text-[9px] text-zinc-600 mt-1">
+                Se actualiza solo con el total real — no hace falta registrar avances a mano.
+              </p>
             </div>
           )}
 
@@ -561,6 +641,23 @@ function GoalForm({
             </div>
           )}
         </div>
+      </div>
+
+      {/* Sobre de referencia — solo informativo, no cambia el capital actual */}
+      <div>
+        <label className="block text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em] mb-1.5">
+          Sobre de referencia <span className="text-zinc-600 normal-case font-normal">(opcional — para estimar el impacto potencial, ej. un abono extra)</span>
+        </label>
+        <select
+          value={form.reference_envelope_id}
+          onChange={e => set('reference_envelope_id', e.target.value)}
+          className="w-full bg-white/[0.04] border border-white/[0.08] rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-[#a3e635]/40 transition-colors appearance-none"
+        >
+          <option value="" className="bg-zinc-900">— ninguno —</option>
+          {envelopes.map(e => (
+            <option key={e.id} value={e.id} className="bg-zinc-900">{e.name}</option>
+          ))}
+        </select>
       </div>
 
       {/* Actions */}
@@ -674,11 +771,12 @@ function LifeVisionBanner({ vision, antiVision }: { vision: string | null; antiV
 
 // ── Main View ─────────────────────────────────────────────────────────────────
 
-export function MetasView({ goals, envelopes, buckets, lifeVision, lifeAntiVision }: Props) {
+export function MetasView({ goals, envelopes, buckets, totalSources, lifeVision, lifeAntiVision, exchangeRate }: Props) {
   const [isPending, startTransition] = useTransition()
   const [showCreate, setShowCreate] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const rate = exchangeRate.sell
 
   function buildInput(form: FormState) {
     return {
@@ -688,10 +786,12 @@ export function MetasView({ goals, envelopes, buckets, lifeVision, lifeAntiVisio
       target_date: form.target_date || null,
       linked_envelope_id: form.funding_mode === 'envelope' ? form.linked_envelope_id || null : null,
       linked_bucket_id: form.funding_mode === 'bucket' ? form.linked_bucket_id || null : null,
+      linked_total_source: form.funding_mode === 'total_source' ? form.linked_total_source : null,
       manual_current_amount_crc:
         form.funding_mode === 'manual'
           ? parseFloat(form.manual_current_amount_crc) || 0
           : null,
+      reference_envelope_id: form.reference_envelope_id || null,
       serves: form.serves || null,
     }
   }
@@ -779,6 +879,8 @@ export function MetasView({ goals, envelopes, buckets, lifeVision, lifeAntiVisio
           initial={emptyForm()}
           envelopes={envelopes}
           buckets={buckets}
+          totalSources={totalSources}
+          rate={rate}
           onCancel={() => setShowCreate(false)}
           onSubmit={handleCreate}
           isPending={isPending}
@@ -815,6 +917,8 @@ export function MetasView({ goals, envelopes, buckets, lifeVision, lifeAntiVisio
                   initial={goalToForm(goal)}
                   envelopes={envelopes}
                   buckets={buckets}
+                  totalSources={totalSources}
+                  rate={rate}
                   onCancel={() => setEditingId(null)}
                   onSubmit={form => handleUpdate(goal.id, form)}
                   isPending={isPending}
@@ -827,6 +931,7 @@ export function MetasView({ goals, envelopes, buckets, lifeVision, lifeAntiVisio
                   onDelete={() => handleDelete(goal.id, goal.name)}
                   onCheckin={(amount, note) => handleCheckin(goal.id, amount, note)}
                   isPending={isPending}
+                  rate={rate}
                 />
               )}
             </div>
