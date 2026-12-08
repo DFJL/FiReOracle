@@ -27,6 +27,21 @@ function toCRC(amount: number, currencyCode: string, tcRate: number) {
   return currencyCode === 'USD' ? amount * tcRate : amount
 }
 
+// A line's budgeted amount is normally just its manually-set `amount` — but
+// once a bitácora exists, anything logged there (paid or still-planned) is a
+// real, known cost the manual figure might predate, so the comparison
+// budget is whichever is bigger. This only ever widens the budget (never the
+// stored value itself), so "pct"/"faltante"/totals reflect the true
+// commitment without silently overwriting what the user typed.
+function effectiveBudgetCRC(
+  amount: number, currencyCode: string, items: AguinaldoAllocationItem[], tcRate: number,
+) {
+  const manual = toCRC(amount, currencyCode, tcRate)
+  if (items.length === 0) return manual
+  const bitacoraTotal = items.reduce((s, i) => s + toCRC(i.amount, i.currency_code, tcRate), 0)
+  return Math.max(manual, bitacoraTotal)
+}
+
 // Shows a line's own amount, plus its CRC-equivalent when it's in USD (since
 // everything else on screen — totals, coverage, progress bars — is in CRC).
 function fmtMoney(amount: number, currencyCode: string, tcRate: number) {
@@ -236,7 +251,7 @@ function AllocationRow({
   // normalized to CRC server-side (see syncAllocationRealAmount) instead of
   // in the line's own currency_code — compare/display it as CRC in that
   // case, and convert the line's own budget to CRC too so the two line up.
-  const amountCRC = toCRC(alloc.amount, alloc.currency_code, tcRate)
+  const amountCRC = effectiveBudgetCRC(alloc.amount, alloc.currency_code, items, tcRate)
   const realCRC = items.length > 0 ? real : toCRC(real, alloc.currency_code, tcRate)
   const pct = amountCRC > 0 ? (realCRC / amountCRC) * 100 : 0
   // "faltante"/coverage are already in CRC (see computeCoverage).
@@ -391,9 +406,14 @@ function AllocationRow({
               {faltante > 0.5 ? <span className="text-amber-400/70"> (faltan {fmtCRC(faltante)})</span> : ' ✓'}
             </p>
           )}
+          {amountCRC > toCRC(alloc.amount, alloc.currency_code, tcRate) + 0.5 && (
+            <p className="text-[9px] text-amber-400/60 truncate">
+              bitácora excede presupuesto ({fmtMoney(alloc.amount, alloc.currency_code, tcRate)}) en {fmtCRC(amountCRC - toCRC(alloc.amount, alloc.currency_code, tcRate))}
+            </p>
+          )}
         </div>
         <div className="text-right shrink-0 w-28">
-          <p className="text-[10px] tabular-nums text-zinc-400">{fmtMoney(alloc.amount, alloc.currency_code, tcRate)}</p>
+          <p className="text-[10px] tabular-nums text-zinc-400">{items.length > 0 ? fmtCRC(amountCRC) : fmtMoney(alloc.amount, alloc.currency_code, tcRate)}</p>
           <p className="text-[10px] tabular-nums text-zinc-500">{items.length > 0 ? fmtCRC(real) : fmtMoney(real, alloc.currency_code, tcRate)}</p>
         </div>
         <span className={`text-[10px] font-bold tabular-nums w-10 text-right shrink-0 ${pctColor(pct)}`}>
@@ -635,30 +655,33 @@ export function AguinaldoSection({
   const usingProjection = !isActual && projectedAmount != null
   const totalAmount = isActual ? receivedAmount : usingProjection ? projectedAmount! : estimatedAmount
 
-  const totalBudget = allocations.reduce((s, a) => s + toCRC(a.amount, a.currency_code, tcRate), 0)
+  const itemsByAllocation: Record<string, AguinaldoAllocationItem[]> = {}
+  for (const i of allocationItems) (itemsByAllocation[i.allocation_id] ??= []).push(i)
+
+  // A line's budget widens to match its bitácora (paid or still-planned) when
+  // that exceeds what was manually typed — see effectiveBudgetCRC.
+  const totalBudget = allocations.reduce((s, a) => s + effectiveBudgetCRC(a.amount, a.currency_code, itemsByAllocation[a.id] ?? [], tcRate), 0)
   const totalReal   = allocations.reduce((s, a) => s + toCRC(a.real_amount ?? 0, a.currency_code, tcRate), 0)
 
   // Savings already sitting in linked sobres count as available toward
   // their lines' budgeted amount, on top of the incoming aguinaldo itself —
   // "disponible" is the real total pot the lines below draw against, so
-  // both bars below measure against it, not against the aguinaldo alone
-  // (otherwise linking a sobre that already covers part of a línea would
-  // never move "excede por" / "sin presupuestar" at all).
+  // the Presupuestado bar measures against it (otherwise linking a sobre
+  // that already covers part of a línea would never move "excede por" /
+  // "sin presupuestar" at all).
   const coverageMap = computeCoverage(allocations, envelopeBalanceMap, tcRate)
-  const itemsByAllocation: Record<string, AguinaldoAllocationItem[]> = {}
-  for (const i of allocationItems) (itemsByAllocation[i.allocation_id] ??= []).push(i)
   const totalCovered = allocations.reduce((s, a) => s + (coverageMap[a.id] ?? 0), 0)
   const totalDisponible = totalAmount + totalCovered
 
   // "Presupuestado" = planned/committed, NOT spent — a budget row with no
   // real_amount yet contributes 0 to totalReal regardless of how much of
-  // the pot its budget line claims. Two separate bars on purpose, so
-  // "ya planeé casi todo" (normal, even healthy) never reads as "ya gasté
-  // casi todo" (which would only be true if totalReal were also high).
-  const pctBudgeted = totalDisponible > 0 ? Math.min((totalBudget / totalDisponible) * 100, 100) : 0
-  const pctSpent     = totalDisponible > 0 ? Math.min((totalReal / totalDisponible) * 100, 100) : 0
-  const unbudgeted   = totalDisponible - totalBudget
-  const unspent      = totalDisponible - totalReal
+  // the pot its budget line claims. "Ejecutado" is measured against what was
+  // actually budgeted (not the whole pot), so it answers "¿cuánto de lo
+  // planeado ya se pagó?" rather than "¿cuánto del aguinaldo ya se gastó?".
+  const pctBudgeted  = totalDisponible > 0 ? Math.min((totalBudget / totalDisponible) * 100, 100) : 0
+  const pctSpent      = totalBudget > 0 ? Math.min((totalReal / totalBudget) * 100, 100) : 0
+  const unbudgeted    = totalDisponible - totalBudget
+  const unexecuted    = totalBudget - totalReal
 
   // Grouped rendering — ungrouped lines (group_name null) show under a
   // generic "Otros" bucket last, grouped ones keep first-seen order.
@@ -674,6 +697,17 @@ export function AguinaldoSection({
     groupOrder.push('Otros')
   }
   const existingGroups = groupOrder.filter(g => g !== 'Otros')
+
+  // Per-group totals, shared by the top "Resumen por grupo" panel and the
+  // inline group header further down — computed once so both never drift.
+  const groupTotals: Record<string, { budget: number; real: number }> = {}
+  for (const g of groupOrder) {
+    const gAllocs = byGroup[g]
+    groupTotals[g] = {
+      budget: gAllocs.reduce((s, a) => s + effectiveBudgetCRC(a.amount, a.currency_code, itemsByAllocation[a.id] ?? [], tcRate), 0),
+      real: gAllocs.reduce((s, a) => s + toCRC(a.real_amount ?? 0, a.currency_code, tcRate), 0),
+    }
+  }
 
   function toggleGroup(g: string) {
     setCollapsedGroups(prev => {
@@ -783,14 +817,46 @@ export function AguinaldoSection({
               <div className="flex items-center justify-between mb-1">
                 <p className="text-[9px] font-black text-zinc-500 uppercase tracking-wider">Ejecutado <span className="text-zinc-700 normal-case tracking-normal">(gastado)</span></p>
               </div>
-              <p className="text-[10px] text-zinc-500 tabular-nums mb-1">{fmtCRC(totalReal)} / {fmtCRC(totalDisponible)}</p>
+              <p className="text-[10px] text-zinc-500 tabular-nums mb-1">{fmtCRC(totalReal)} / {fmtCRC(totalBudget)}</p>
               <div className="h-1.5 rounded-full bg-white/[0.04] overflow-hidden">
-                <div className="h-full rounded-full bg-emerald-400" style={{ width: `${pctSpent}%`, opacity: 0.7 }} />
+                <div className={`h-full rounded-full ${unexecuted < -0.5 ? 'bg-rose-500' : 'bg-emerald-400'}`}
+                  style={{ width: `${pctSpent}%`, opacity: 0.7 }} />
               </div>
               <p className="text-[9px] text-zinc-600 mt-1">
-                sin gastar: <span className="text-zinc-400 tabular-nums">{fmtCRC(unspent)}</span>
+                {unexecuted < -0.5
+                  ? <span className="text-rose-400">excede lo presupuestado por {fmtCRC(-unexecuted)}</span>
+                  : <>sin ejecutar: <span className="text-zinc-400 tabular-nums">{fmtCRC(unexecuted)}</span></>}
               </p>
             </div>
+          </div>
+
+          {/* Resumen: sobrante/ahorro y % por grupo de gasto */}
+          <div className="rounded-xl bg-white/[0.02] border border-white/[0.05] p-3 space-y-1.5">
+            <p className="text-[9px] font-black text-zinc-500 uppercase tracking-wider mb-1">Resumen</p>
+            <p className="text-[10px] text-zinc-400">
+              {unbudgeted > 0.5
+                ? <>sobrante / ahorro sin asignar: <span className="text-emerald-400 font-bold tabular-nums">{fmtCRC(unbudgeted)}</span></>
+                : unbudgeted < -0.5
+                  ? <span className="text-rose-400 font-bold">presupuesto excede lo disponible por {fmtCRC(-unbudgeted)}</span>
+                  : 'todo el disponible está asignado'}
+            </p>
+            {groupOrder.length > 1 && (
+              <div className="space-y-1 pt-1">
+                {groupOrder.map(g => {
+                  const { budget: gBudget, real: gReal } = groupTotals[g]
+                  const pctOfTotal  = totalBudget > 0 ? (gBudget / totalBudget) * 100 : 0
+                  const pctExecuted = gBudget > 0 ? (gReal / gBudget) * 100 : 0
+                  return (
+                    <div key={g} className="flex items-center gap-2">
+                      <span className="text-[9px] text-zinc-400 flex-1 truncate">{g}</span>
+                      <span className="text-[9px] text-zinc-600 tabular-nums w-9 text-right">{pctOfTotal.toFixed(0)}%</span>
+                      <span className="text-[9px] tabular-nums w-20 text-right text-zinc-500">{fmtCRC(gBudget)}</span>
+                      <span className={`text-[9px] font-bold tabular-nums w-10 text-right ${pctColor(pctExecuted)}`}>{pctExecuted.toFixed(0)}%</span>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
           </div>
 
           <div>
@@ -806,9 +872,8 @@ export function AguinaldoSection({
               </div>
             )}
             {groupOrder.map(g => {
-              const items = byGroup[g]
-              const gBudget = items.reduce((s, a) => s + toCRC(a.amount, a.currency_code, tcRate), 0)
-              const gReal   = items.reduce((s, a) => s + toCRC(a.real_amount ?? 0, a.currency_code, tcRate), 0)
+              const groupAllocs = byGroup[g]
+              const { budget: gBudget, real: gReal } = groupTotals[g]
               const isCollapsed = collapsedGroups.has(g)
               return (
                 <div key={g}>
@@ -823,12 +888,12 @@ export function AguinaldoSection({
                       <span className="text-[9px] tabular-nums text-zinc-500">{fmtCRC(gBudget)} / {fmtCRC(gReal)}</span>
                     </button>
                   )}
-                  {!isCollapsed && items.map((a, i) => (
+                  {!isCollapsed && groupAllocs.map((a, i) => (
                     <AllocationRow
                       key={a.id} alloc={a} year={year} envelopes={envelopes} txCategories={txCategories}
                       envelopeBalanceMap={envelopeBalanceMap} coverage={coverageMap[a.id] ?? 0}
                       items={itemsByAllocation[a.id] ?? []}
-                      isFirst={i === 0} isLast={i === items.length - 1} tcRate={tcRate}
+                      isFirst={i === 0} isLast={i === groupAllocs.length - 1} tcRate={tcRate}
                     />
                   ))}
                 </div>
