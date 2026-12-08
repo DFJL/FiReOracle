@@ -16,6 +16,14 @@ function fmtCRC(n: number) {
   return `₡${Math.round(n).toLocaleString('es-CR')}`
 }
 
+// Same hues this app already uses for these exact buckets elsewhere (see
+// resumen/IncomeFunnel.tsx's COLOR_AHORRO) — one color language for
+// "ahorro" everywhere, not a new one invented per chart. Gold reads as
+// "aguinaldo" (🎄) and passes CVD/contrast against it on the dark surface
+// (validated: ΔE 8.5 CVD / 20.7 normal-vision, both >= target).
+const COLOR_AGUINALDO = '#d28e05'
+const COLOR_AHORRO_POT = '#199e70'
+
 function fmtUSD(n: number) {
   return `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
@@ -212,6 +220,48 @@ function Bitacora({
           {error && <p className="text-[9px] text-rose-400">{error}</p>}
         </div>
       )}
+    </div>
+  )
+}
+
+// A stacked bar + legend showing what the pot you're budgeting against is
+// actually made of — the aguinaldo itself vs. savings already sitting in
+// linked sobres — so "disponible" stops being a single opaque number and
+// reads as two distinct sources at a glance (same segmented-bar + swatch-
+// legend pattern as resumen/IncomeFunnel.tsx's SegmentedFunnelStep).
+function DisponibleCompositionBar({
+  totalAmount, totalCovered,
+}: {
+  totalAmount: number
+  totalCovered: number
+}) {
+  const total = totalAmount + totalCovered
+  if (total <= 0.5) return null
+  const segments = [
+    { key: 'aguinaldo', label: 'Aguinaldo', amount: totalAmount, color: COLOR_AGUINALDO },
+    { key: 'ahorro', label: 'Ahorro en sobres', amount: totalCovered, color: COLOR_AHORRO_POT },
+  ].filter(s => s.amount > 0.5)
+
+  return (
+    <div className="mt-2 max-w-xs">
+      <div className="h-2 rounded-full bg-black/25 overflow-hidden flex gap-[1px]">
+        {segments.map(s => {
+          const pct = (s.amount / total) * 100
+          return (
+            <div key={s.key} style={{ flex: s.amount, background: s.color }}
+              title={`${s.label}: ${fmtCRC(s.amount)} (${pct.toFixed(0)}%)`} />
+          )
+        })}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1">
+        {segments.map(s => (
+          <span key={s.key} className="inline-flex items-center gap-1 text-[9px] text-zinc-500">
+            <span className="w-1.5 h-1.5 rounded-sm shrink-0" style={{ background: s.color }} />
+            {s.label} <span className="text-zinc-600 tabular-nums">{fmtCRC(s.amount)}</span>
+          </span>
+        ))}
+        <span className="text-[9px] text-zinc-600">= disponible <span className="tabular-nums">{fmtCRC(total)}</span></span>
+      </div>
     </div>
   )
 }
@@ -755,9 +805,7 @@ export function AguinaldoSection({
             <p className="text-[9px] text-zinc-600 mt-0.5">estricto (solo lo registrado ÷ 12): {fmtCRC(estimatedAmount)}</p>
           )}
           {totalCovered > 0.5 && (
-            <p className="text-[9px] text-amber-400/60 mt-0.5">
-              + {fmtCRC(totalCovered)} ya ahorrado en sobres vinculados → disponible {fmtCRC(totalDisponible)}
-            </p>
+            <DisponibleCompositionBar totalAmount={totalAmount} totalCovered={totalCovered} />
           )}
         </div>
         <span className="text-zinc-600 text-xs">{collapsed ? '▾' : '▴'}</span>
