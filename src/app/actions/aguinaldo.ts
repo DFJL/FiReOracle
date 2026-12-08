@@ -3,6 +3,7 @@
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { revalidatePath } from 'next/cache'
+import { fetchExchangeRate } from '@/lib/exchange-rate'
 
 export type AguinaldoAllocation = {
   id: string
@@ -31,6 +32,7 @@ export type AguinaldoAllocationItem = {
   description: string
   amount: number
   executed: boolean
+  currency_code: 'CRC' | 'USD'
 }
 
 // ── Allocations (plan: where the aguinaldo goes) ───────────────────────────────
@@ -151,6 +153,11 @@ export async function moveAguinaldoAllocation(
 // items only — an item logged as still-planned (executed=false) stays
 // visible in the bitácora without yet counting as "gastado", so the
 // bitácora can double as a wishlist/commitment log, not just a receipt log.
+// Items can carry their own currency_code independent of the line's — e.g. a
+// CRC-budgeted line can still log one purchase paid in USD — so once any
+// items exist, real_amount is kept normalized to CRC (at the day's tipo de
+// cambio) rather than in the line's own currency, since summing mixed
+// currencies needs a common unit anyway.
 
 async function syncAllocationRealAmount(
   admin: ReturnType<typeof createAdminClient>,
@@ -159,11 +166,15 @@ async function syncAllocationRealAmount(
 ): Promise<void> {
   const { data: items } = await admin
     .from('aguinaldo_allocation_items')
-    .select('amount')
+    .select('amount, currency_code')
     .eq('allocation_id', allocationId)
     .eq('user_id', userId)
     .eq('executed', true)
-  const total = (items ?? []).reduce((s, i) => s + Number(i.amount), 0)
+  const tcRate = (await fetchExchangeRate()).sell
+  const total = (items ?? []).reduce(
+    (s, i) => s + (i.currency_code === 'USD' ? Number(i.amount) * tcRate : Number(i.amount)),
+    0,
+  )
   await admin.from('aguinaldo_allocations')
     .update({ real_amount: total, updated_at: new Date().toISOString() })
     .eq('id', allocationId)
@@ -176,6 +187,7 @@ export async function addAguinaldoAllocationItem(
   description: string,
   amount: number,
   executed: boolean = true,
+  currencyCode: 'CRC' | 'USD' = 'CRC',
 ): Promise<{ error: string | null }> {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
@@ -189,6 +201,7 @@ export async function addAguinaldoAllocationItem(
     description,
     amount,
     executed,
+    currency_code: currencyCode,
   })
   if (error) return { error: error.message }
   await syncAllocationRealAmount(admin, user.id, allocationId)

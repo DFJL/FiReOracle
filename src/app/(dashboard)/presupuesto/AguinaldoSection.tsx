@@ -82,11 +82,10 @@ function pctColor(pct: number) {
 // instead of retyping a running total by hand. ───────────────────────────────
 
 function BitacoraItemRow({
-  item, allocationId, currencyCode, tcRate,
+  item, allocationId, tcRate,
 }: {
   item: AguinaldoAllocationItem
   allocationId: string
-  currencyCode: 'CRC' | 'USD'
   tcRate: number
 }) {
   const [isPending, start] = useTransition()
@@ -110,7 +109,7 @@ function BitacoraItemRow({
       </button>
       <span className="text-[9px] text-zinc-600 w-16 shrink-0 tabular-nums">{fmtDate(item.item_date)}</span>
       <p className={`text-[10px] truncate flex-1 min-w-0 ${item.executed ? 'text-zinc-400' : 'text-zinc-600 italic'}`}>{item.description}</p>
-      <span className={`text-[10px] tabular-nums shrink-0 ${item.executed ? 'text-zinc-300' : 'text-zinc-600'}`}>{fmtMoney(item.amount, currencyCode, tcRate)}</span>
+      <span className={`text-[10px] tabular-nums shrink-0 ${item.executed ? 'text-zinc-300' : 'text-zinc-600'}`}>{fmtMoney(item.amount, item.currency_code, tcRate)}</span>
       <button onClick={remove} disabled={isPending}
         className="text-[9px] font-black text-zinc-700 uppercase hover:text-rose-400 transition-colors disabled:opacity-40 shrink-0">
         ✕
@@ -119,27 +118,29 @@ function BitacoraItemRow({
   )
 }
 
-// Items inherit their parent line's currency — the bitácora is just a
-// log of what makes up that line's real_amount, so it's never itself in a
-// different currency from the budget it's accounting for.
+// Each item can carry its own currency, independent of the line's — a
+// CRC-budgeted line can still log one purchase paid in USD — so the
+// bitácora's own totals are always shown normalized to CRC (see
+// syncAllocationRealAmount server-side, which does the same for real_amount).
 function Bitacora({
-  allocationId, items, currencyCode, tcRate,
+  allocationId, items, lineCurrency, tcRate,
 }: {
   allocationId: string
   items: AguinaldoAllocationItem[]
-  currencyCode: 'CRC' | 'USD'
+  lineCurrency: 'CRC' | 'USD'
   tcRate: number
 }) {
   const [open, setOpen] = useState(false)
   const [desc, setDesc] = useState('')
   const [amount, setAmount] = useState('')
+  const [itemCurrency, setItemCurrency] = useState<'CRC' | 'USD'>(lineCurrency)
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10))
   const [paid, setPaid] = useState(true)
   const [error, setError] = useState('')
   const [isPending, start] = useTransition()
 
-  const totalExecuted = items.filter(i => i.executed).reduce((s, i) => s + Number(i.amount), 0)
-  const totalAll = items.reduce((s, i) => s + Number(i.amount), 0)
+  const totalExecuted = items.filter(i => i.executed).reduce((s, i) => s + toCRC(i.amount, i.currency_code, tcRate), 0)
+  const totalAll = items.reduce((s, i) => s + toCRC(i.amount, i.currency_code, tcRate), 0)
 
   function submit() {
     const amt = parseFloat(amount.replace(/,/g, ''))
@@ -147,7 +148,7 @@ function Bitacora({
     if (!amt || amt <= 0)  { setError('Monto inválido'); return }
     setError('')
     start(async () => {
-      const res = await addAguinaldoAllocationItem(allocationId, date, desc.trim(), amt, paid)
+      const res = await addAguinaldoAllocationItem(allocationId, date, desc.trim(), amt, paid, itemCurrency)
       if (res?.error) { setError(res.error); return }
       setDesc(''); setAmount('')
     })
@@ -160,25 +161,27 @@ function Bitacora({
       <button onClick={() => setOpen(v => !v)} className="text-[9px] text-zinc-600 hover:text-amber-400/70 transition-colors">
         {open ? '▾' : '▸'} bitácora {items.length > 0 && (
           <span className="tabular-nums">
-            ({items.length} · {fmtMoney(totalExecuted, currencyCode, tcRate)}{totalAll !== totalExecuted ? ` pagado / ${fmtMoney(totalAll, currencyCode, tcRate)} total` : ''})
+            ({items.length} · {fmtCRC(totalExecuted)}{totalAll !== totalExecuted ? ` pagado / ${fmtCRC(totalAll)} total` : ''})
           </span>
         )}
       </button>
       {open && (
         <div className="mt-1 pl-2 border-l border-white/[0.06] space-y-1">
-          {currencyCode === 'USD' && (
-            <p className="text-[9px] text-zinc-600">Montos en $ USD, como la línea — se convierten a ₡ al tipo de cambio de hoy.</p>
-          )}
           {items.length === 0 ? (
             <p className="text-[9px] text-zinc-700 py-0.5">Sin ítems todavía — registrá cada compra/compromiso a medida que pasa.</p>
           ) : (
-            items.map(i => <BitacoraItemRow key={i.id} item={i} allocationId={allocationId} currencyCode={currencyCode} tcRate={tcRate} />)
+            items.map(i => <BitacoraItemRow key={i.id} item={i} allocationId={allocationId} tcRate={tcRate} />)
           )}
           <div className="flex gap-1 pt-1 items-center">
             <input type="date" value={date} onChange={e => setDate(e.target.value)} className={`w-24 ${inp}`} />
             <input type="text" value={desc} onChange={e => setDesc(e.target.value)} placeholder="ej. Árbol de navidad"
               className={`flex-1 ${inp}`} />
             <input type="number" value={amount} onChange={e => setAmount(e.target.value)} placeholder="0" className={`w-20 ${inp}`} />
+            <select value={itemCurrency} onChange={e => setItemCurrency(e.target.value as 'CRC' | 'USD')}
+              className={`w-14 ${inp}`} title="Moneda de este ítem">
+              <option value="CRC">₡</option>
+              <option value="USD">$</option>
+            </select>
             <label className="flex items-center gap-1 text-[8px] text-zinc-600 shrink-0 cursor-pointer" title="Si no lo marcás, queda como plan sin contar como gastado">
               <input type="checkbox" checked={paid} onChange={e => setPaid(e.target.checked)} className="accent-amber-400" />
               pagado
@@ -188,6 +191,9 @@ function Bitacora({
               {isPending ? '...' : '+'}
             </button>
           </div>
+          {itemCurrency === 'USD' && (
+            <p className="text-[9px] text-zinc-600">≈ {fmtCRC((parseFloat(amount.replace(/,/g, '')) || 0) * tcRate)} al tipo de cambio de hoy</p>
+          )}
           {error && <p className="text-[9px] text-rose-400">{error}</p>}
         </div>
       )}
@@ -226,10 +232,14 @@ function AllocationRow({
   const envelopeName = alloc.envelope_id ? envelopes.find(e => e.id === alloc.envelope_id)?.name : null
   const linkedBalance = envelopeId ? envelopeBalanceMap[envelopeId] : undefined
   const real = alloc.real_amount ?? 0
-  const pct  = alloc.amount > 0 ? (real / alloc.amount) * 100 : 0
-  // "faltante"/coverage are already in CRC (see computeCoverage), so compare
-  // against the line's own amount converted to CRC too.
+  // Items can mix currencies, so once a line has any, real_amount is kept
+  // normalized to CRC server-side (see syncAllocationRealAmount) instead of
+  // in the line's own currency_code — compare/display it as CRC in that
+  // case, and convert the line's own budget to CRC too so the two line up.
   const amountCRC = toCRC(alloc.amount, alloc.currency_code, tcRate)
+  const realCRC = items.length > 0 ? real : toCRC(real, alloc.currency_code, tcRate)
+  const pct = amountCRC > 0 ? (realCRC / amountCRC) * 100 : 0
+  // "faltante"/coverage are already in CRC (see computeCoverage).
   const faltante = Math.max(0, amountCRC - coverage)
   // "Ejecutado" here means the whole line is done/rebajado del aguinaldo —
   // a quick on/off separate from editing the bitácora item-by-item. For a
@@ -239,7 +249,7 @@ function AllocationRow({
   // overwrite a direct write on the next item change anyway).
   const allItemsExecuted  = items.length > 0 && items.every(i => i.executed)
   const someItemsExecuted = items.some(i => i.executed)
-  const fullyExecuted = items.length > 0 ? allItemsExecuted : (alloc.amount > 0 && real >= alloc.amount - 0.5)
+  const fullyExecuted = items.length > 0 ? allItemsExecuted : (amountCRC > 0 && realCRC >= amountCRC - 0.5)
 
   function move(direction: 'up' | 'down') {
     startMove(async () => { await moveAguinaldoAllocation(alloc.id, year, direction) })
@@ -384,7 +394,7 @@ function AllocationRow({
         </div>
         <div className="text-right shrink-0 w-28">
           <p className="text-[10px] tabular-nums text-zinc-400">{fmtMoney(alloc.amount, alloc.currency_code, tcRate)}</p>
-          <p className="text-[10px] tabular-nums text-zinc-500">{fmtMoney(real, alloc.currency_code, tcRate)}</p>
+          <p className="text-[10px] tabular-nums text-zinc-500">{items.length > 0 ? fmtCRC(real) : fmtMoney(real, alloc.currency_code, tcRate)}</p>
         </div>
         <span className={`text-[10px] font-bold tabular-nums w-10 text-right shrink-0 ${pctColor(pct)}`}>
           {pct.toFixed(0)}%
@@ -398,7 +408,7 @@ function AllocationRow({
           </button>
         </div>
       </div>
-      <Bitacora allocationId={alloc.id} items={items} currencyCode={alloc.currency_code} tcRate={tcRate} />
+      <Bitacora allocationId={alloc.id} items={items} lineCurrency={alloc.currency_code} tcRate={tcRate} />
     </div>
   )
 }

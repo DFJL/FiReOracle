@@ -206,6 +206,7 @@ export type Database = {
           allocation_id: string
           amount: number
           created_at: string
+          currency_code: string
           description: string
           executed: boolean
           id: string
@@ -217,6 +218,7 @@ export type Database = {
           allocation_id: string
           amount: number
           created_at?: string
+          currency_code?: string
           description: string
           executed?: boolean
           id?: string
@@ -227,6 +229,7 @@ export type Database = {
           allocation_id?: string
           amount?: number
           created_at?: string
+          currency_code?: string
           description?: string
           executed?: boolean
           id?: string

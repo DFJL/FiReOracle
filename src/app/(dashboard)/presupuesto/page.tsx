@@ -4,7 +4,7 @@ import { redirect } from 'next/navigation'
 import { PresupuestoClient } from './PresupuestoClient'
 import type { Envelope, TxCategory, FinancialAccount } from './PresupuestoClient'
 import { AguinaldoSection } from './AguinaldoSection'
-import type { AguinaldoAllocation } from '@/app/actions/aguinaldo'
+import type { AguinaldoAllocation, AguinaldoAllocationItem } from '@/app/actions/aguinaldo'
 import { getGroupLabel, displayCategory } from '../resumen/categoryUtils'
 import { fetchExchangeRate } from '@/lib/exchange-rate'
 import { computeEnvelopeBalances, rollupBalance } from '@/lib/envelopeBalances'
@@ -453,7 +453,7 @@ export default async function PresupuestoPage({
   const aguinaldoAllocIds = (aguinaldoAllocRows ?? []).map(a => a.id)
   const { data: aguinaldoItemRows } = aguinaldoAllocIds.length > 0
     ? await admin.from('aguinaldo_allocation_items')
-        .select('id, allocation_id, item_date, description, amount, executed')
+        .select('id, allocation_id, item_date, description, amount, executed, currency_code')
         .in('allocation_id', aguinaldoAllocIds)
         .order('item_date', { ascending: false })
     : { data: [] }
@@ -511,7 +511,7 @@ export default async function PresupuestoPage({
         projectedAmount={aguinaldoProjected}
         receivedAmount={aguinaldoReceived}
         allocations={(aguinaldoAllocRows ?? []) as AguinaldoAllocation[]}
-        allocationItems={aguinaldoItemRows ?? []}
+        allocationItems={(aguinaldoItemRows ?? []) as AguinaldoAllocationItem[]}
         grossSalaryEntries={aguinaldoGrossRows ?? []}
         envelopes={(envelopeRows ?? []) as Envelope[]}
         txCategories={(catRows ?? []) as TxCategory[]}
