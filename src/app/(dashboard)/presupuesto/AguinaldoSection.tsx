@@ -16,15 +16,35 @@ function fmtCRC(n: number) {
   return `₡${Math.round(n).toLocaleString('es-CR')}`
 }
 
+function fmtUSD(n: number) {
+  return `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
+
+// A line's amount/real_amount are stored in its own currency_code — this
+// converts to CRC (at the day's tipo de cambio) so lines in different
+// currencies can be summed/weighted together.
+function toCRC(amount: number, currencyCode: string, tcRate: number) {
+  return currencyCode === 'USD' ? amount * tcRate : amount
+}
+
+// Shows a line's own amount, plus its CRC-equivalent when it's in USD (since
+// everything else on screen — totals, coverage, progress bars — is in CRC).
+function fmtMoney(amount: number, currencyCode: string, tcRate: number) {
+  if (currencyCode === 'USD') return `${fmtUSD(amount)} (≈${fmtCRC(amount * tcRate)})`
+  return fmtCRC(amount)
+}
+
 // A line linked to a sobre that already holds savings counts that money as
 // available toward its budgeted amount — NOT as "real/ejecutado" (that stays
 // a manual figure, tracking what's actually been spent). When the same sobre
 // is linked to several lines, its balance is split across them weighted by
-// each line's own budgeted amount, so the money isn't claimed in full by
-// every line that points to it.
+// each line's own budgeted amount (converted to CRC first, so a USD line
+// doesn't under/overclaim relative to CRC siblings), so the money isn't
+// claimed in full by every line that points to it.
 function computeCoverage(
   allocations: AguinaldoAllocation[],
   envelopeBalanceMap: Record<string, number>,
+  tcRate: number,
 ): Record<string, number> {
   const byEnvelope: Record<string, AguinaldoAllocation[]> = {}
   for (const a of allocations) {
@@ -35,9 +55,9 @@ function computeCoverage(
   for (const lines of Object.values(byEnvelope)) {
     const envId = lines[0].envelope_id as string
     const balance = envelopeBalanceMap[envId] ?? 0
-    const totalWeight = lines.reduce((s, l) => s + l.amount, 0)
+    const totalWeight = lines.reduce((s, l) => s + toCRC(l.amount, l.currency_code, tcRate), 0)
     if (totalWeight <= 0) continue
-    for (const l of lines) coverage[l.id] = balance * (l.amount / totalWeight)
+    for (const l of lines) coverage[l.id] = balance * (toCRC(l.amount, l.currency_code, tcRate) / totalWeight)
   }
   return coverage
 }
@@ -158,7 +178,7 @@ function Bitacora({ allocationId, items }: { allocationId: string; items: Aguina
 // ── Allocation row ──────────────────────────────────────────────────────────
 
 function AllocationRow({
-  alloc, year, envelopes, txCategories, envelopeBalanceMap, coverage, items, isFirst, isLast,
+  alloc, year, envelopes, txCategories, envelopeBalanceMap, coverage, items, isFirst, isLast, tcRate,
 }: {
   alloc: AguinaldoAllocation
   year: number
@@ -169,6 +189,7 @@ function AllocationRow({
   items: AguinaldoAllocationItem[]
   isFirst: boolean
   isLast: boolean
+  tcRate: number
 }) {
   const [editing, setEditing]       = useState(false)
   const [label, setLabel]           = useState(alloc.label)
@@ -177,6 +198,7 @@ function AllocationRow({
   const [groupName, setGroupName]   = useState(alloc.group_name ?? '')
   const [envelopeId, setEnvelopeId] = useState(alloc.envelope_id ?? '')
   const [categoryCode, setCategoryCode] = useState(alloc.category_code ?? '')
+  const [currencyCode, setCurrencyCode] = useState<'CRC' | 'USD'>(alloc.currency_code)
   const [error, setError]           = useState('')
   const [isPending, start]          = useTransition()
   const [, startMove]               = useTransition()
@@ -185,7 +207,10 @@ function AllocationRow({
   const linkedBalance = envelopeId ? envelopeBalanceMap[envelopeId] : undefined
   const real = alloc.real_amount ?? 0
   const pct  = alloc.amount > 0 ? (real / alloc.amount) * 100 : 0
-  const faltante = Math.max(0, alloc.amount - coverage)
+  // "faltante"/coverage are already in CRC (see computeCoverage), so compare
+  // against the line's own amount converted to CRC too.
+  const amountCRC = toCRC(alloc.amount, alloc.currency_code, tcRate)
+  const faltante = Math.max(0, amountCRC - coverage)
   // "Ejecutado" here means the whole line is done/rebajado del aguinaldo —
   // a quick on/off separate from editing the bitácora item-by-item. For a
   // line with no bitácora items it just writes real_amount directly; for one
@@ -223,6 +248,7 @@ function AllocationRow({
         envelope_id: envelopeId || null,
         group_name: groupName.trim() || null,
         category_code: categoryCode || null,
+        currency_code: currencyCode,
       })
       if (res?.error) { setError(res.error); return }
       setEditing(false)
@@ -246,7 +272,7 @@ function AllocationRow({
           <input type="text" value={label} onChange={e => setLabel(e.target.value)} placeholder="Nombre" className={inp} />
           <input type="text" value={groupName} onChange={e => setGroupName(e.target.value)} placeholder="Grupo (ej. regalos)" className={inp} />
         </div>
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="grid grid-cols-[1fr_1fr_auto] gap-1.5">
           <div>
             <p className="text-[8px] text-zinc-600 uppercase mb-0.5">Budget</p>
             <input type="number" value={amount} onChange={e => setAmount(e.target.value)} placeholder="0" className={inp} />
@@ -256,7 +282,17 @@ function AllocationRow({
             <input type="number" value={realAmount} onChange={e => setRealAmount(e.target.value)} placeholder="0" className={inp}
               disabled={items.length > 0} />
           </div>
+          <div>
+            <p className="text-[8px] text-zinc-600 uppercase mb-0.5">Moneda</p>
+            <select value={currencyCode} onChange={e => setCurrencyCode(e.target.value as 'CRC' | 'USD')} className={inp}>
+              <option value="CRC">₡ CRC</option>
+              <option value="USD">$ USD</option>
+            </select>
+          </div>
         </div>
+        {currencyCode === 'USD' && (
+          <p className="text-[9px] text-zinc-600">≈ {fmtCRC((parseFloat(amount.replace(/,/g, '')) || 0) * tcRate)} al tipo de cambio de hoy</p>
+        )}
         {items.length > 0 && (
           <p className="text-[9px] text-zinc-600">
             Real se calcula solo de la bitácora ({items.length} ítem{items.length === 1 ? '' : 's'}) — editala abajo en vez de escribir el total a mano.
@@ -326,9 +362,9 @@ function AllocationRow({
             </p>
           )}
         </div>
-        <div className="text-right shrink-0 w-20">
-          <p className="text-[10px] tabular-nums text-zinc-400">{fmtCRC(alloc.amount)}</p>
-          <p className="text-[10px] tabular-nums text-zinc-500">{fmtCRC(real)}</p>
+        <div className="text-right shrink-0 w-28">
+          <p className="text-[10px] tabular-nums text-zinc-400">{fmtMoney(alloc.amount, alloc.currency_code, tcRate)}</p>
+          <p className="text-[10px] tabular-nums text-zinc-500">{fmtMoney(real, alloc.currency_code, tcRate)}</p>
         </div>
         <span className={`text-[10px] font-bold tabular-nums w-10 text-right shrink-0 ${pctColor(pct)}`}>
           {pct.toFixed(0)}%
@@ -348,16 +384,18 @@ function AllocationRow({
 }
 
 function AddAllocationForm({
-  year, envelopes, existingGroups, nextSortOrder,
+  year, envelopes, existingGroups, nextSortOrder, tcRate,
 }: {
   year: number
   envelopes: Envelope[]
   existingGroups: string[]
   nextSortOrder: number
+  tcRate: number
 }) {
   const [label, setLabel]   = useState('')
   const [groupName, setGroupName] = useState('')
   const [amount, setAmount] = useState('')
+  const [currencyCode, setCurrencyCode] = useState<'CRC' | 'USD'>('CRC')
   const [envelopeId, setEnvelopeId] = useState('')
   const [error, setError]   = useState('')
   const [isPending, start]  = useTransition()
@@ -368,9 +406,9 @@ function AddAllocationForm({
     if (!amt || amt <= 0) { setError('Monto inválido'); return }
     setError('')
     start(async () => {
-      const res = await addAguinaldoAllocation(year, label.trim(), amt, envelopeId || null, groupName.trim() || null, nextSortOrder)
+      const res = await addAguinaldoAllocation(year, label.trim(), amt, envelopeId || null, groupName.trim() || null, nextSortOrder, currencyCode)
       if (res?.error) { setError(res.error); return }
-      setLabel(''); setAmount(''); setEnvelopeId('')
+      setLabel(''); setAmount(''); setEnvelopeId(''); setCurrencyCode('CRC')
     })
   }
 
@@ -383,6 +421,10 @@ function AddAllocationForm({
           placeholder="ej. Regalos Emma, cena, deuda tarjeta..." className={`flex-1 ${inp}`} />
         <input type="number" value={amount} onChange={e => setAmount(e.target.value)}
           placeholder="0" className={`w-24 ${inp}`} />
+        <select value={currencyCode} onChange={e => setCurrencyCode(e.target.value as 'CRC' | 'USD')} className={`w-20 ${inp}`}>
+          <option value="CRC">₡ CRC</option>
+          <option value="USD">$ USD</option>
+        </select>
       </div>
       <div className="flex gap-1.5">
         <input type="text" list="aguinaldo-groups" value={groupName} onChange={e => setGroupName(e.target.value)}
@@ -399,6 +441,9 @@ function AddAllocationForm({
           {isPending ? '...' : '+ Agregar'}
         </button>
       </div>
+      {currencyCode === 'USD' && (
+        <p className="text-[9px] text-zinc-600">≈ {fmtCRC((parseFloat(amount.replace(/,/g, '')) || 0) * tcRate)} al tipo de cambio de hoy</p>
+      )}
       {error && <p className="text-[10px] text-rose-400">{error}</p>}
     </div>
   )
@@ -521,7 +566,7 @@ function AddGrossEntryForm() {
 export function AguinaldoSection({
   year, periodStart, periodEnd, estimatedAmount, estimateSource, monthsCovered,
   projectedAmount, receivedAmount, allocations, allocationItems, grossSalaryEntries, envelopes, txCategories,
-  envelopeBalanceMap, availableYears, hasExplicitYear,
+  envelopeBalanceMap, availableYears, hasExplicitYear, tcRate,
 }: {
   year: number
   periodStart: string
@@ -539,6 +584,7 @@ export function AguinaldoSection({
   envelopeBalanceMap: Record<string, number>
   availableYears: number[]
   hasExplicitYear: boolean
+  tcRate: number
 }) {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -559,8 +605,8 @@ export function AguinaldoSection({
   const usingProjection = !isActual && projectedAmount != null
   const totalAmount = isActual ? receivedAmount : usingProjection ? projectedAmount! : estimatedAmount
 
-  const totalBudget = allocations.reduce((s, a) => s + a.amount, 0)
-  const totalReal   = allocations.reduce((s, a) => s + (a.real_amount ?? 0), 0)
+  const totalBudget = allocations.reduce((s, a) => s + toCRC(a.amount, a.currency_code, tcRate), 0)
+  const totalReal   = allocations.reduce((s, a) => s + toCRC(a.real_amount ?? 0, a.currency_code, tcRate), 0)
 
   // Savings already sitting in linked sobres count as available toward
   // their lines' budgeted amount, on top of the incoming aguinaldo itself —
@@ -568,7 +614,7 @@ export function AguinaldoSection({
   // both bars below measure against it, not against the aguinaldo alone
   // (otherwise linking a sobre that already covers part of a línea would
   // never move "excede por" / "sin presupuestar" at all).
-  const coverageMap = computeCoverage(allocations, envelopeBalanceMap)
+  const coverageMap = computeCoverage(allocations, envelopeBalanceMap, tcRate)
   const itemsByAllocation: Record<string, AguinaldoAllocationItem[]> = {}
   for (const i of allocationItems) (itemsByAllocation[i.allocation_id] ??= []).push(i)
   const totalCovered = allocations.reduce((s, a) => s + (coverageMap[a.id] ?? 0), 0)
@@ -731,8 +777,8 @@ export function AguinaldoSection({
             )}
             {groupOrder.map(g => {
               const items = byGroup[g]
-              const gBudget = items.reduce((s, a) => s + a.amount, 0)
-              const gReal   = items.reduce((s, a) => s + (a.real_amount ?? 0), 0)
+              const gBudget = items.reduce((s, a) => s + toCRC(a.amount, a.currency_code, tcRate), 0)
+              const gReal   = items.reduce((s, a) => s + toCRC(a.real_amount ?? 0, a.currency_code, tcRate), 0)
               const isCollapsed = collapsedGroups.has(g)
               return (
                 <div key={g}>
@@ -752,7 +798,7 @@ export function AguinaldoSection({
                       key={a.id} alloc={a} year={year} envelopes={envelopes} txCategories={txCategories}
                       envelopeBalanceMap={envelopeBalanceMap} coverage={coverageMap[a.id] ?? 0}
                       items={itemsByAllocation[a.id] ?? []}
-                      isFirst={i === 0} isLast={i === items.length - 1}
+                      isFirst={i === 0} isLast={i === items.length - 1} tcRate={tcRate}
                     />
                   ))}
                 </div>
@@ -765,6 +811,7 @@ export function AguinaldoSection({
             envelopes={envelopes}
             existingGroups={existingGroups}
             nextSortOrder={allocations.length}
+            tcRate={tcRate}
           />
         </div>
       )}

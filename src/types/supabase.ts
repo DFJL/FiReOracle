@@ -248,6 +248,7 @@ export type Database = {
           amount: number
           category_code: string | null
           created_at: string
+          currency_code: string
           envelope_id: string | null
           group_name: string | null
           id: string
@@ -264,6 +265,7 @@ export type Database = {
           amount?: number
           category_code?: string | null
           created_at?: string
+          currency_code?: string
           envelope_id?: string | null
           group_name?: string | null
           id?: string
@@ -279,6 +281,7 @@ export type Database = {
           amount?: number
           category_code?: string | null
           created_at?: string
+          currency_code?: string
           envelope_id?: string | null
           group_name?: string | null
           id?: string

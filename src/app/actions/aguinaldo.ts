@@ -14,6 +14,7 @@ export type AguinaldoAllocation = {
   category_code: string | null
   envelope_id: string | null
   sort_order: number
+  currency_code: 'CRC' | 'USD'
 }
 
 export type AguinaldoGrossSalaryEntry = {
@@ -41,6 +42,7 @@ export async function addAguinaldoAllocation(
   envelopeId: string | null,
   groupName: string | null,
   sortOrder: number,
+  currencyCode: 'CRC' | 'USD' = 'CRC',
 ): Promise<{ error: string | null }> {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
@@ -55,6 +57,7 @@ export async function addAguinaldoAllocation(
     envelope_id: envelopeId,
     group_name: groupName,
     sort_order: sortOrder,
+    currency_code: currencyCode,
   })
   if (error) return { error: error.message }
   revalidatePath('/presupuesto')
@@ -70,6 +73,7 @@ export async function updateAguinaldoAllocation(
     envelope_id?: string | null
     group_name?: string | null
     category_code?: string | null
+    currency_code?: 'CRC' | 'USD'
   },
 ): Promise<{ error: string | null }> {
   const supabase = await createClient()

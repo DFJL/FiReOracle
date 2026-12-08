@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation'
 import { PresupuestoClient } from './PresupuestoClient'
 import type { Envelope, TxCategory, FinancialAccount } from './PresupuestoClient'
 import { AguinaldoSection } from './AguinaldoSection'
+import type { AguinaldoAllocation } from '@/app/actions/aguinaldo'
 import { getGroupLabel, displayCategory } from '../resumen/categoryUtils'
 import { fetchExchangeRate } from '@/lib/exchange-rate'
 import { computeEnvelopeBalances, rollupBalance } from '@/lib/envelopeBalances'
@@ -164,7 +165,7 @@ export default async function PresupuestoPage({
       .not('amount', 'is', null),
 
     admin.from('aguinaldo_allocations')
-      .select('id, year, label, amount, real_amount, group_name, category_code, envelope_id, sort_order')
+      .select('id, year, label, amount, real_amount, group_name, category_code, envelope_id, sort_order, currency_code')
       .eq('user_id', user.id)
       .eq('year', aguinaldoYear)
       .order('sort_order'),
@@ -509,7 +510,7 @@ export default async function PresupuestoPage({
         monthsCovered={monthsCovered}
         projectedAmount={aguinaldoProjected}
         receivedAmount={aguinaldoReceived}
-        allocations={aguinaldoAllocRows ?? []}
+        allocations={(aguinaldoAllocRows ?? []) as AguinaldoAllocation[]}
         allocationItems={aguinaldoItemRows ?? []}
         grossSalaryEntries={aguinaldoGrossRows ?? []}
         envelopes={(envelopeRows ?? []) as Envelope[]}
@@ -517,6 +518,7 @@ export default async function PresupuestoPage({
         envelopeBalanceMap={envelopeBalanceMap}
         availableYears={availableAguinaldoYears}
         hasExplicitYear={hasExplicitAguinaldoYear}
+        tcRate={tcRate}
       />
     </div>
   )
