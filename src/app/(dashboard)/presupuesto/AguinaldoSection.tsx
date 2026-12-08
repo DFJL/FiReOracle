@@ -81,7 +81,14 @@ function pctColor(pct: number) {
 // syncAllocationRealAmount server-side), so this is the thing to use
 // instead of retyping a running total by hand. ───────────────────────────────
 
-function BitacoraItemRow({ item, allocationId }: { item: AguinaldoAllocationItem; allocationId: string }) {
+function BitacoraItemRow({
+  item, allocationId, currencyCode, tcRate,
+}: {
+  item: AguinaldoAllocationItem
+  allocationId: string
+  currencyCode: 'CRC' | 'USD'
+  tcRate: number
+}) {
   const [isPending, start] = useTransition()
   function remove() {
     start(async () => { await deleteAguinaldoAllocationItem(item.id, allocationId) })
@@ -103,7 +110,7 @@ function BitacoraItemRow({ item, allocationId }: { item: AguinaldoAllocationItem
       </button>
       <span className="text-[9px] text-zinc-600 w-16 shrink-0 tabular-nums">{fmtDate(item.item_date)}</span>
       <p className={`text-[10px] truncate flex-1 min-w-0 ${item.executed ? 'text-zinc-400' : 'text-zinc-600 italic'}`}>{item.description}</p>
-      <span className={`text-[10px] tabular-nums shrink-0 ${item.executed ? 'text-zinc-300' : 'text-zinc-600'}`}>{fmtCRC(item.amount)}</span>
+      <span className={`text-[10px] tabular-nums shrink-0 ${item.executed ? 'text-zinc-300' : 'text-zinc-600'}`}>{fmtMoney(item.amount, currencyCode, tcRate)}</span>
       <button onClick={remove} disabled={isPending}
         className="text-[9px] font-black text-zinc-700 uppercase hover:text-rose-400 transition-colors disabled:opacity-40 shrink-0">
         ✕
@@ -112,7 +119,17 @@ function BitacoraItemRow({ item, allocationId }: { item: AguinaldoAllocationItem
   )
 }
 
-function Bitacora({ allocationId, items }: { allocationId: string; items: AguinaldoAllocationItem[] }) {
+// Items inherit their parent line's currency — the bitácora is just a
+// log of what makes up that line's real_amount, so it's never itself in a
+// different currency from the budget it's accounting for.
+function Bitacora({
+  allocationId, items, currencyCode, tcRate,
+}: {
+  allocationId: string
+  items: AguinaldoAllocationItem[]
+  currencyCode: 'CRC' | 'USD'
+  tcRate: number
+}) {
   const [open, setOpen] = useState(false)
   const [desc, setDesc] = useState('')
   const [amount, setAmount] = useState('')
@@ -143,16 +160,19 @@ function Bitacora({ allocationId, items }: { allocationId: string; items: Aguina
       <button onClick={() => setOpen(v => !v)} className="text-[9px] text-zinc-600 hover:text-amber-400/70 transition-colors">
         {open ? '▾' : '▸'} bitácora {items.length > 0 && (
           <span className="tabular-nums">
-            ({items.length} · {fmtCRC(totalExecuted)}{totalAll !== totalExecuted ? ` pagado / ${fmtCRC(totalAll)} total` : ''})
+            ({items.length} · {fmtMoney(totalExecuted, currencyCode, tcRate)}{totalAll !== totalExecuted ? ` pagado / ${fmtMoney(totalAll, currencyCode, tcRate)} total` : ''})
           </span>
         )}
       </button>
       {open && (
         <div className="mt-1 pl-2 border-l border-white/[0.06] space-y-1">
+          {currencyCode === 'USD' && (
+            <p className="text-[9px] text-zinc-600">Montos en $ USD, como la línea — se convierten a ₡ al tipo de cambio de hoy.</p>
+          )}
           {items.length === 0 ? (
             <p className="text-[9px] text-zinc-700 py-0.5">Sin ítems todavía — registrá cada compra/compromiso a medida que pasa.</p>
           ) : (
-            items.map(i => <BitacoraItemRow key={i.id} item={i} allocationId={allocationId} />)
+            items.map(i => <BitacoraItemRow key={i.id} item={i} allocationId={allocationId} currencyCode={currencyCode} tcRate={tcRate} />)
           )}
           <div className="flex gap-1 pt-1 items-center">
             <input type="date" value={date} onChange={e => setDate(e.target.value)} className={`w-24 ${inp}`} />
@@ -378,7 +398,7 @@ function AllocationRow({
           </button>
         </div>
       </div>
-      <Bitacora allocationId={alloc.id} items={items} />
+      <Bitacora allocationId={alloc.id} items={items} currencyCode={alloc.currency_code} tcRate={tcRate} />
     </div>
   )
 }
