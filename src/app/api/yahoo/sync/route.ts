@@ -65,7 +65,12 @@ function extractPdfFromMime(raw: string): string | null {
   return b64.length > 200 ? b64 : null
 }
 
-async function refreshYahooToken(refreshToken: string): Promise<string | null> {
+// Yahoo rotates refresh tokens: every refresh_token grant can return a NEW
+// refresh_token that replaces the old one, which Yahoo then invalidates.
+// The caller MUST persist refreshToken when present, or the stored token
+// goes stale and every sync after that silently fails with invalid_grant
+// until the account is disconnected and reconnected.
+async function refreshYahooToken(refreshToken: string): Promise<{ accessToken: string; refreshToken: string | null } | null> {
   const credentials = Buffer.from(
     `${process.env.YAHOO_CLIENT_ID}:${process.env.YAHOO_CLIENT_SECRET}`
   ).toString('base64')
@@ -82,9 +87,13 @@ async function refreshYahooToken(refreshToken: string): Promise<string | null> {
     }),
   })
 
-  if (!res.ok) return null
-  const data = await res.json() as { access_token?: string }
-  return data.access_token ?? null
+  if (!res.ok) {
+    console.error('[yahoo-sync] Token refresh failed:', res.status, await res.text())
+    return null
+  }
+  const data = await res.json() as { access_token?: string; refresh_token?: string }
+  if (!data.access_token) return null
+  return { accessToken: data.access_token, refreshToken: data.refresh_token ?? null }
 }
 
 function isBankEmail(from: string, subject: string): boolean {
@@ -128,8 +137,15 @@ export async function POST(req: Request) {
 
   if (!account) return Response.json({ error: 'Cuenta no encontrada' }, { status: 404 })
 
-  const accessToken = await refreshYahooToken(account.refresh_token)
-  if (!accessToken) return Response.json({ error: 'Token inválido — reconectá la cuenta' }, { status: 401 })
+  const tokenResult = await refreshYahooToken(account.refresh_token)
+  if (!tokenResult) return Response.json({ error: 'Token inválido — reconectá la cuenta' }, { status: 401 })
+  const { accessToken } = tokenResult
+
+  if (tokenResult.refreshToken && tokenResult.refreshToken !== account.refresh_token) {
+    await admin.from('connected_email_accounts')
+      .update({ refresh_token: tokenResult.refreshToken })
+      .eq('id', accountId)
+  }
 
   // Connect via IMAP with OAuth2
   const client = new ImapFlow({
