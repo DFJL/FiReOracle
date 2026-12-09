@@ -16,6 +16,11 @@ export type FinancialConfigData = {
   fcf_target_ratio: number
   preferred_currency: 'CRC' | 'USD'
   lifestyle_exclude_categories?: string[]
+  // Crash Letter: a pre-written note to self, read only when a real
+  // drawdown hits — the daily-fact cron sends it via Telegram once net
+  // worth falls crash_trigger_pct below its tracked peak.
+  crash_letter?: string | null
+  crash_trigger_pct?: number
 }
 
 export async function upsertFinancialConfig(data: FinancialConfigData) {

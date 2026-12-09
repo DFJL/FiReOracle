@@ -12,6 +12,10 @@ export type LifeReviewInput = {
   one_month_project?: string | null
   daily_levers?: string | null
   constraints?: string | null
+  // Zero Audit's two checks with no data signal (leverage, forced-seller
+  // risk) — the reviewer's own written answer, not a computed finding.
+  no_leverage_confirmed?: boolean | null
+  forced_seller_risk?: string | null
 }
 
 // Saves the annual ritual's blank-field synthesis as-is — no suggested content,
@@ -36,6 +40,8 @@ export async function saveLifeReview(input: LifeReviewInput) {
       one_month_project: input.one_month_project?.trim() || null,
       daily_levers: input.daily_levers?.trim() || null,
       constraints: input.constraints?.trim() || null,
+      no_leverage_confirmed: input.no_leverage_confirmed ?? null,
+      forced_seller_risk: input.forced_seller_risk?.trim() || null,
       updated_at: new Date().toISOString(),
     }, { onConflict: 'user_id,review_year' })
 

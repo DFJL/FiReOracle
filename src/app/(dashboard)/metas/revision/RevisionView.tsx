@@ -19,20 +19,41 @@ type LifeReviewRow = {
   one_month_project: string | null
   daily_levers: string | null
   constraints: string | null
+  no_leverage_confirmed: boolean | null
+  forced_seller_risk: string | null
 } | null
+
+type ZeroAuditFinding = {
+  id: string
+  label: string
+  status: 'ok' | 'warn'
+  detail: string
+}
+
+type OperatingManual = {
+  fireNumber: number
+  leanFireNumber: number
+  lifeVision: string | null
+  freedomMonths: number
+  avgMonthlyExpenses: number
+  zeroAuditFindings: ZeroAuditFinding[]
+}
 
 type Props = {
   year: number
   goalStatuses: GoalStatus[]
   thisYearReview: LifeReviewRow
   priorYearReview: LifeReviewRow
+  operatingManual: OperatingManual
 }
 
 function fmtCRC(n: number) {
   return new Intl.NumberFormat('es-CR', { style: 'currency', currency: 'CRC', maximumFractionDigits: 0 }).format(n)
 }
 
-const FIELDS: { key: keyof NonNullable<LifeReviewRow>; label: string; question: string; placeholder: string }[] = [
+type TextFieldKey = Exclude<keyof NonNullable<LifeReviewRow>, 'no_leverage_confirmed'>
+
+const FIELDS: { key: TextFieldKey; label: string; question: string; placeholder: string }[] = [
   {
     key: 'anti_vision_life',
     label: 'Anti-visión',
@@ -69,9 +90,19 @@ const FIELDS: { key: keyof NonNullable<LifeReviewRow>; label: string; question: 
     question: '¿Qué no estás dispuesto a sacrificar para lograr tu visión?',
     placeholder: '',
   },
+  {
+    key: 'forced_seller_risk',
+    label: 'Riesgo de vendedor forzado',
+    question: '¿Hay algo que te obligaría a vender inversiones en mal momento (perder el trabajo, una emergencia, una deuda que vence)? ¿Qué lo evitaría?',
+    placeholder: '',
+  },
 ]
 
-export function RevisionView({ year, goalStatuses, thisYearReview, priorYearReview }: Props) {
+function fmtMonths(n: number) {
+  return `${n.toFixed(1)} meses`
+}
+
+export function RevisionView({ year, goalStatuses, thisYearReview, priorYearReview, operatingManual }: Props) {
   const [isPending, startTransition] = useTransition()
   const [saved, setSaved] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
@@ -82,7 +113,9 @@ export function RevisionView({ year, goalStatuses, thisYearReview, priorYearRevi
     one_month_project: thisYearReview?.one_month_project ?? '',
     daily_levers: thisYearReview?.daily_levers ?? '',
     constraints: thisYearReview?.constraints ?? '',
+    forced_seller_risk: thisYearReview?.forced_seller_risk ?? '',
   })
+  const [noLeverageConfirmed, setNoLeverageConfirmed] = useState(thisYearReview?.no_leverage_confirmed ?? false)
   const [showPriorYear, setShowPriorYear] = useState(false)
 
   function set(key: keyof typeof form, value: string) {
@@ -93,7 +126,7 @@ export function RevisionView({ year, goalStatuses, thisYearReview, priorYearRevi
   function handleSave() {
     setErrorMsg(null)
     startTransition(async () => {
-      const result = await saveLifeReview({ review_year: year, ...form })
+      const result = await saveLifeReview({ review_year: year, ...form, no_leverage_confirmed: noLeverageConfirmed })
       if (result.error) setErrorMsg(result.error)
       else setSaved(true)
     })
@@ -135,6 +168,47 @@ export function RevisionView({ year, goalStatuses, thisYearReview, priorYearRevi
         )}
       </div>
 
+      {/* Operating Manual: the "Enough" sentence, meses de libertad, Zero Audit */}
+      <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-5 space-y-4">
+        <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em]">Manual de operación</p>
+
+        <div>
+          <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em] mb-1">Suficiente</p>
+          <p className="text-sm text-zinc-300">
+            Con tu gasto actual (≈{fmtCRC(operatingManual.avgMonthlyExpenses)}/mes), necesitás{' '}
+            <span className="text-[#a3e635] font-black">{fmtCRC(operatingManual.fireNumber)}</span> para ser financieramente libre
+            {operatingManual.leanFireNumber > 0 && operatingManual.leanFireNumber !== operatingManual.fireNumber && (
+              <> (o <span className="text-zinc-400 font-bold">{fmtCRC(operatingManual.leanFireNumber)}</span> en modo austero)</>
+            )}.
+          </p>
+          {operatingManual.lifeVision && (
+            <p className="text-[11px] text-zinc-500 mt-1.5 italic">&ldquo;{operatingManual.lifeVision}&rdquo;</p>
+          )}
+        </div>
+
+        <div>
+          <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em] mb-1">Meses de libertad</p>
+          <p className="text-sm text-zinc-300">
+            Tu liquidez te cubre <span className="text-[#a3e635] font-black">{fmtMonths(operatingManual.freedomMonths)}</span> de gasto real sin ingresos.
+          </p>
+        </div>
+
+        <div>
+          <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em] mb-2">Zero Audit — formas de volver a cero</p>
+          <div className="space-y-1.5">
+            {operatingManual.zeroAuditFindings.map(f => (
+              <div key={f.id} className="flex items-start gap-2 text-[11px]">
+                <span className={f.status === 'ok' ? 'text-[#a3e635]' : 'text-amber-400'}>{f.status === 'ok' ? '✓' : '⚠'}</span>
+                <span>
+                  <span className="text-zinc-300 font-bold">{f.label}: </span>
+                  <span className="text-zinc-500">{f.detail}</span>
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
       {/* Prior year reference, read-only */}
       {priorYearReview && (
         <div className="bg-white/[0.02] border border-white/[0.06] rounded-2xl p-4">
@@ -151,6 +225,12 @@ export function RevisionView({ year, goalStatuses, thisYearReview, priorYearRevi
                   <span className="text-zinc-400 font-bold">{f.label}: </span>{priorYearReview[f.key]}
                 </p>
               ))}
+              {priorYearReview.no_leverage_confirmed !== null && (
+                <p className="text-[11px] text-zinc-500">
+                  <span className="text-zinc-400 font-bold">Sin apalancamiento: </span>
+                  {priorYearReview.no_leverage_confirmed ? 'Confirmado' : 'No confirmado'}
+                </p>
+              )}
             </div>
           )}
         </div>
@@ -173,6 +253,18 @@ export function RevisionView({ year, goalStatuses, thisYearReview, priorYearRevi
           </div>
         ))}
       </div>
+
+      <label className="flex items-start gap-2.5 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={noLeverageConfirmed}
+          onChange={e => { setNoLeverageConfirmed(e.target.checked); setSaved(false) }}
+          className="mt-0.5 accent-[#a3e635]"
+        />
+        <span className="text-[11px] text-zinc-400">
+          Confirmo que no tengo apalancamiento (margen, préstamos contra inversiones) que me obligue a vender en una caída.
+        </span>
+      </label>
 
       {errorMsg && (
         <div className="px-4 py-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-400">

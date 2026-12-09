@@ -22,6 +22,10 @@ export type BucketFormData = {
   concept_map?: ConceptMap | null
   account_id?: string | null
   liquidity_tier: LiquidityTier
+  // Decision card ("no card, no buy"): why this bucket exists, and what
+  // would make you sell it — written in cold blood, read in a hot market.
+  thesis?: string | null
+  sell_trigger?: string | null
 }
 
 function revalidate() {
@@ -60,6 +64,8 @@ export async function createBucket(data: BucketFormData) {
       concept_map: data.bucket_type === 'concept_based' ? (data.concept_map ?? null) : null,
       account_id: data.bucket_type === 'snapshot_based' ? (data.account_id ?? null) : null,
       liquidity_tier: data.liquidity_tier,
+      thesis: data.thesis?.trim() || null,
+      sell_trigger: data.sell_trigger?.trim() || null,
       sort_order,
       is_active: true,
     })
@@ -84,6 +90,8 @@ export async function updateBucket(id: string, data: Partial<BucketFormData>) {
       ...(data.concept_map !== undefined && { concept_map: data.concept_map }),
       ...(data.account_id !== undefined && { account_id: data.account_id }),
       ...(data.liquidity_tier !== undefined && { liquidity_tier: data.liquidity_tier }),
+      ...(data.thesis !== undefined && { thesis: data.thesis?.trim() || null }),
+      ...(data.sell_trigger !== undefined && { sell_trigger: data.sell_trigger?.trim() || null }),
       updated_at: new Date().toISOString(),
     })
     .eq('id', id)

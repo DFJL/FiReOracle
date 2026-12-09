@@ -29,6 +29,8 @@ export function FireConfigManager({ existing, avgMonthlyExpenses }: Props) {
     savings_rate_yellow:     existing?.savings_rate_yellow     ?? 0.15,
     fcf_target_ratio:        existing?.fcf_target_ratio        ?? 0.20,
     preferred_currency:      (existing?.preferred_currency as 'CRC' | 'USD' | undefined) ?? 'USD',
+    crash_letter:            existing?.crash_letter            ?? '',
+    crash_trigger_pct:       existing?.crash_trigger_pct       ?? 30,
   }
 
   const [withdrawal, setWithdrawal]         = useState(pct(defaults.fire_withdrawal_rate))
@@ -41,6 +43,8 @@ export function FireConfigManager({ existing, avgMonthlyExpenses }: Props) {
   const [srYellow, setSrYellow]             = useState(pct(defaults.savings_rate_yellow))
   const [fcfTarget, setFcfTarget]           = useState(pct(defaults.fcf_target_ratio))
   const [currency, setCurrency]             = useState<'CRC' | 'USD'>(defaults.preferred_currency)
+  const [crashLetter, setCrashLetter]       = useState(defaults.crash_letter ?? '')
+  const [crashTrigger, setCrashTrigger]     = useState(defaults.crash_trigger_pct.toString())
   const [error, setError]   = useState<string | null>(null)
   const [saved, setSaved]   = useState(false)
   const [isPending, startTransition] = useTransition()
@@ -61,6 +65,8 @@ export function FireConfigManager({ existing, avgMonthlyExpenses }: Props) {
       savings_rate_yellow:     parseFloat(srYellow) / 100,
       fcf_target_ratio:        parseFloat(fcfTarget) / 100,
       preferred_currency:      currency,
+      crash_letter:            crashLetter.trim() || null,
+      crash_trigger_pct:       parseFloat(crashTrigger),
     }
 
     startTransition(async () => {
@@ -190,6 +196,25 @@ export function FireConfigManager({ existing, avgMonthlyExpenses }: Props) {
               {c === 'USD' ? '$ USD' : '₡ CRC'}
             </button>
           ))}
+        </div>
+      </div>
+
+      {/* Crash Letter */}
+      <div className="space-y-3">
+        <p className="text-[9px] font-black text-zinc-600 uppercase tracking-[0.14em]">Carta para una caída</p>
+        <p className="text-[10px] text-zinc-600">
+          Escribila en frío, para leerla en caliente. Si tu patrimonio cae este % desde su máximo, te la mandamos por Telegram.
+        </p>
+        <div className="max-w-[180px]">
+          <label className={labelCls}>Disparar a una caída de (%)</label>
+          <input type="number" step="1" min="1" max="90" value={crashTrigger}
+            onChange={e => setCrashTrigger(e.target.value)} className={inputCls} />
+        </div>
+        <div>
+          <label className={labelCls}>Tu carta</label>
+          <textarea value={crashLetter} onChange={e => setCrashLetter(e.target.value)} rows={5}
+            placeholder="Si estás leyendo esto, el mercado cayó y probablemente tengas miedo. Recordá que..."
+            className={`${inputCls} resize-none`} />
         </div>
       </div>
 

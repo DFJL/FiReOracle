@@ -15,6 +15,8 @@ type Bucket = {
   account_id: string | null
   sort_order: number | null
   liquidity_tier: string
+  thesis: string | null
+  sell_trigger: string | null
 }
 
 const TIER_LABELS: Record<LiquidityTier, string> = {
@@ -69,6 +71,8 @@ function BucketForm({
   const [liquidacionC, setLiquidacionC] = useState(cm?.liquidacionConcepts?.join('\n') ?? '')
   const [accountId, setAccountId] = useState(initial?.account_id ?? '')
   const [tier, setTier] = useState<LiquidityTier>((initial?.liquidity_tier as LiquidityTier) ?? 'semi_liquid')
+  const [thesis, setThesis] = useState(initial?.thesis ?? '')
+  const [sellTrigger, setSellTrigger] = useState(initial?.sell_trigger ?? '')
   const [error, setError]     = useState('')
   const [isPending, start]    = useTransition()
 
@@ -90,6 +94,8 @@ function BucketForm({
       } : null,
       account_id: type === 'snapshot_based' ? accountId : null,
       liquidity_tier: tier,
+      thesis: thesis.trim() || null,
+      sell_trigger: sellTrigger.trim() || null,
     }
     start(async () => { await onSave(data) })
   }
@@ -156,6 +162,22 @@ function BucketForm({
           ))}
         </div>
         <p className="text-[9px] text-zinc-700 mt-1">{TIER_HINTS[tier]}</p>
+      </div>
+
+      <div className="space-y-2">
+        <p className="text-[9px] text-zinc-500 uppercase tracking-wider">
+          Tarjeta de decisión <span className="text-zinc-700 normal-case tracking-normal">— &ldquo;sin tarjeta, no compro&rdquo;</span>
+        </p>
+        <div>
+          <p className="text-[9px] text-zinc-600 mb-1">Tesis — por qué está esto en tu portafolio</p>
+          <textarea value={thesis} onChange={e => setThesis(e.target.value)} rows={2}
+            className="w-full bg-white/[0.06] border border-white/[0.08] rounded-lg px-3 py-2 text-xs text-white placeholder-zinc-600 focus:outline-none focus:border-[#a3e635]/40 resize-none" />
+        </div>
+        <div>
+          <p className="text-[9px] text-zinc-600 mb-1">Gatillo de venta — qué te haría venderlo</p>
+          <textarea value={sellTrigger} onChange={e => setSellTrigger(e.target.value)} rows={2}
+            className="w-full bg-white/[0.06] border border-white/[0.08] rounded-lg px-3 py-2 text-xs text-white placeholder-zinc-600 focus:outline-none focus:border-[#a3e635]/40 resize-none" />
+        </div>
       </div>
 
       {/* Type-specific fields */}
@@ -301,6 +323,9 @@ export function BucketManager({ buckets: initial, accounts }: { buckets: Bucket[
                     {b.industry ? ' · ' : ''}{BUCKET_TYPE_LABELS[b.bucket_type] ?? b.bucket_type}
                     {' · '}{TIER_LABELS[b.liquidity_tier as LiquidityTier] ?? b.liquidity_tier}
                   </p>
+                  {!b.thesis && !b.sell_trigger && (
+                    <p className="text-[9px] text-amber-400/70 mt-0.5">Sin tarjeta de decisión</p>
+                  )}
                 </div>
                 <div className="flex gap-1 shrink-0">
                   {b.bucket_type === 'snapshot_based' && b.account_id && (

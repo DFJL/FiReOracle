@@ -1470,7 +1470,9 @@ export type Database = {
           constraints: string | null
           created_at: string
           daily_levers: string | null
+          forced_seller_risk: string | null
           id: string
+          no_leverage_confirmed: boolean | null
           one_month_project: string | null
           one_year_lens: string | null
           review_year: number
@@ -1484,7 +1486,9 @@ export type Database = {
           constraints?: string | null
           created_at?: string
           daily_levers?: string | null
+          forced_seller_risk?: string | null
           id?: string
+          no_leverage_confirmed?: boolean | null
           one_month_project?: string | null
           one_year_lens?: string | null
           review_year: number
@@ -1497,7 +1501,9 @@ export type Database = {
           constraints?: string | null
           created_at?: string
           daily_levers?: string | null
+          forced_seller_risk?: string | null
           id?: string
+          no_leverage_confirmed?: boolean | null
           one_month_project?: string | null
           one_year_lens?: string | null
           review_year?: number
@@ -2719,6 +2725,9 @@ export type Database = {
       user_financial_config: {
         Row: {
           allocation_targets: Json | null
+          crash_alert_fired_peak: number | null
+          crash_letter: string | null
+          crash_trigger_pct: number
           created_at: string
           debank_access_key: string | null
           fcf_target_ratio: number
@@ -2734,6 +2743,8 @@ export type Database = {
           life_anti_vision: string | null
           life_vision: string | null
           lifestyle_exclude_categories: string[] | null
+          net_worth_peak_crc: number | null
+          net_worth_peak_date: string | null
           preferred_currency: string | null
           runway_green_months: number
           runway_yellow_months: number
@@ -2745,6 +2756,9 @@ export type Database = {
         ComputedFields: never
         Insert: {
           allocation_targets?: Json | null
+          crash_alert_fired_peak?: number | null
+          crash_letter?: string | null
+          crash_trigger_pct?: number
           created_at?: string
           debank_access_key?: string | null
           fcf_target_ratio?: number
@@ -2760,6 +2774,8 @@ export type Database = {
           life_anti_vision?: string | null
           life_vision?: string | null
           lifestyle_exclude_categories?: string[] | null
+          net_worth_peak_crc?: number | null
+          net_worth_peak_date?: string | null
           preferred_currency?: string | null
           runway_green_months?: number
           runway_yellow_months?: number
@@ -2770,6 +2786,9 @@ export type Database = {
         }
         Update: {
           allocation_targets?: Json | null
+          crash_alert_fired_peak?: number | null
+          crash_letter?: string | null
+          crash_trigger_pct?: number
           created_at?: string
           debank_access_key?: string | null
           fcf_target_ratio?: number
@@ -2785,6 +2804,8 @@ export type Database = {
           life_anti_vision?: string | null
           life_vision?: string | null
           lifestyle_exclude_categories?: string[] | null
+          net_worth_peak_crc?: number | null
+          net_worth_peak_date?: string | null
           preferred_currency?: string | null
           runway_green_months?: number
           runway_yellow_months?: number
@@ -2811,7 +2832,9 @@ export type Database = {
           liquidity_tier: string
           name: string
           portfolio_model_category: string | null
+          sell_trigger: string | null
           sort_order: number | null
+          thesis: string | null
           updated_at: string | null
           user_id: string
           vendors: string[] | null
@@ -2832,7 +2855,9 @@ export type Database = {
           liquidity_tier?: string
           name: string
           portfolio_model_category?: string | null
+          sell_trigger?: string | null
           sort_order?: number | null
+          thesis?: string | null
           updated_at?: string | null
           user_id: string
           vendors?: string[] | null
@@ -2852,7 +2877,9 @@ export type Database = {
           liquidity_tier?: string
           name?: string
           portfolio_model_category?: string | null
+          sell_trigger?: string | null
           sort_order?: number | null
+          thesis?: string | null
           updated_at?: string | null
           user_id?: string
           vendors?: string[] | null

@@ -20,6 +20,11 @@ export type NetWorthTotals = {
   // live portfolio model.
   liquidez_total_crc: number
   patrimonio_total_crc: number  // net worth: liquid + invested + iliquid − liabilities
+  // Per-bucket balances, straight from the loop below that already computes
+  // each one to build totalInvested — added for the Zero Audit's
+  // concentration check so it never needs its own copy of this dispatch
+  // (snapshot_based vs. concept/vendor-based balance).
+  bucketBreakdown: { id: string; name: string; balanceCrc: number; liquidityTier: string }[]
 }
 
 /**
@@ -42,7 +47,7 @@ export async function computeNetWorthTotals(
     { data: loansRaw },
   ] = await Promise.all([
     admin.from('user_investment_buckets')
-      .select('id, bucket_type, vendors, concept_map, account_id, display_category, baseline_date, baseline_value_crc, portfolio_model_category')
+      .select('id, name, bucket_type, vendors, concept_map, account_id, display_category, baseline_date, baseline_value_crc, portfolio_model_category, liquidity_tier')
       .eq('user_id', userId)
       .eq('is_active', true),
     (() => {
@@ -145,6 +150,7 @@ export async function computeNetWorthTotals(
   let totalInvested = itemsInvertido
   let pensionTotal = itemsInvertido
   let cashTaggedBucketsCrc = 0
+  const bucketBreakdown: { id: string; name: string; balanceCrc: number; liquidityTier: string }[] = []
   for (const def of bucketRows ?? []) {
     const bal = def.bucket_type === 'snapshot_based'
       ? snapshotBalances[def.id] ?? 0
@@ -153,6 +159,7 @@ export async function computeNetWorthTotals(
           txs ?? []
         ).balance
     totalInvested += bal
+    bucketBreakdown.push({ id: def.id, name: def.name, balanceCrc: bal, liquidityTier: def.liquidity_tier ?? 'liquid' })
     if (def.display_category === 'invertido') pensionTotal += bal
     // Snapshot-based buckets are represented via their individual positions
     // instead (a brokerage/crypto account can hold several categories at
@@ -196,5 +203,6 @@ export async function computeNetWorthTotals(
     invested_non_pension_crc: investedNonPensionTotal,
     liquidez_total_crc: liquidBalance + stablecoinCashExtra,
     patrimonio_total_crc: liquidBalance + totalInvested + iliquidTotal - liabilitiesTotal,
+    bucketBreakdown,
   }
 }
