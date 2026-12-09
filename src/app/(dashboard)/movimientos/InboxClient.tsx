@@ -102,13 +102,14 @@ function relativeTime(iso: string | null): string {
 // dropdown that makes the user pick from a list of one. A dropdown only
 // appears when there's real ambiguity (2+ sobres) or nothing matched at all.
 function EnvelopePicker({
-  label, custodio, options, value, onChange,
+  label, custodio, options, value, onChange, renderLabel = e => e.name,
 }: {
   label: string
   custodio: string | null
   options: Envelope[]
   value: string
   onChange: (id: string) => void
+  renderLabel?: (e: Envelope) => string
 }) {
   const [editing, setEditing] = useState(options.length !== 1)
   const sublabel = custodio ? ` (${custodio})` : ''
@@ -127,7 +128,7 @@ function EnvelopePicker({
       <div>
         <label className="text-[8px] font-black text-zinc-500 uppercase tracking-wider">{label}{sublabel}</label>
         <div className="mt-1 flex items-center justify-between gap-2 bg-white/[0.04] border border-white/[0.08] rounded-lg px-2 py-1.5">
-          <span className="text-[11px] text-white truncate">{options[0].name}</span>
+          <span className="text-[11px] text-white truncate">{renderLabel(options[0])}</span>
           <button
             type="button"
             onClick={() => setEditing(true)}
@@ -146,7 +147,7 @@ function EnvelopePicker({
       <select value={value} onChange={e => onChange(e.target.value)}
         className="mt-1 w-full bg-white/[0.06] border border-white/[0.08] rounded-lg px-2 py-1.5 text-[11px] text-white focus:outline-none focus:border-sky-400/40">
         <option value="">— elegir —</option>
-        {options.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
+        {options.map(e => <option key={e.id} value={e.id}>{renderLabel(e)}</option>)}
       </select>
     </div>
   )
@@ -242,6 +243,120 @@ function TransferSuggestion({
   )
 }
 
+// ── PossibleTransferToggle ───────────────────────────────────────────────────
+// Only one side of a SINPE between the user's own accounts always has to
+// show up here — the other bank may just never send a notification email
+// (confirmed case: BNCR sends none). That means account_ref matches one of
+// the user's own accounts but counterparty_ref is null, so is_internal_transfer
+// never fires even though it might genuinely be one. We can't tell real
+// third-party money from the user's own money apart on our own — so instead
+// of guessing, this defaults to the normal income/expense flow below and
+// offers an explicit opt-in: mark it as a transfer, pick which of your own
+// other sobres it moved to/from, and the matched side is pre-filled the same
+// way EnvelopePicker settles a single option elsewhere.
+function PossibleTransferToggle({
+  item, envelopes,
+}: {
+  item: InboxItem
+  envelopes: Envelope[]
+}) {
+  const ext = item.extracted
+  const matched = ext?.matched_account ?? null
+  const isExpense = ext?.movement_type === 'expense'
+  const matchedOptions = matched ? envelopes.filter(e => e.custodio === matched.custodio) : []
+
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
+  const [err, setErr] = useState<string | null>(null)
+  const [mode, setMode] = useState<'real' | 'transfer'>('real')
+  const [matchedEnvelopeId, setMatchedEnvelopeId] = useState(() => matchedOptions.length === 1 ? matchedOptions[0].id : '')
+  const [otherEnvelopeId, setOtherEnvelopeId] = useState('')
+
+  if (!ext || !matched || ext.is_internal_transfer) return null
+  if (ext.movement_type !== 'income' && ext.movement_type !== 'expense') return null
+
+  const { date, amount, concept, currency } = ext
+
+  function submit() {
+    if (!matchedEnvelopeId || !otherEnvelopeId) { setErr('Elegí los dos sobres'); return }
+    setErr(null)
+    const fromEnvelopeId = isExpense ? matchedEnvelopeId : otherEnvelopeId
+    const toEnvelopeId   = isExpense ? otherEnvelopeId   : matchedEnvelopeId
+    startTransition(async () => {
+      const res = await confirmInboxItemAsTransfer(item.id, { fromEnvelopeId, toEnvelopeId, date, amount, notes: concept })
+      if (res.error) { setErr(res.error); return }
+      router.refresh()
+    })
+  }
+
+  return (
+    <div className="bg-white/[0.03] border border-white/[0.08] rounded-lg px-3 py-2.5 space-y-2">
+      <p className="text-[10px] text-zinc-400 leading-relaxed">
+        <span className="font-bold text-zinc-300">{matched.name}</span>{matched.custodio ? ` (${matched.custodio})` : ''}
+        {' '}{isExpense ? 'pagó' : 'recibió'} {fmtAmt(amount, currency)} por SINPE — el otro banco no mandó correo,
+        así que no podemos confirmar solos si es {isExpense ? 'un pago a un tercero' : 'un ingreso de un tercero'} o si fuiste vos mismo
+        moviendo plata entre tus propias cuentas.
+      </p>
+      <div className="flex gap-2 flex-wrap">
+        <button
+          type="button"
+          onClick={() => setMode('real')}
+          className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-colors ${
+            mode === 'real' ? 'bg-[#a3e635]/15 text-[#a3e635]' : 'bg-white/[0.04] text-zinc-500 hover:text-zinc-300'
+          }`}
+        >
+          {isExpense ? 'Pago a un tercero' : 'Ingreso de un tercero'}
+        </button>
+        <button
+          type="button"
+          onClick={() => setMode('transfer')}
+          className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-colors ${
+            mode === 'transfer' ? 'bg-sky-400/15 text-sky-300' : 'bg-white/[0.04] text-zinc-500 hover:text-zinc-300'
+          }`}
+        >
+          Lo moví yo (traslado entre mis cuentas)
+        </button>
+      </div>
+
+      {mode === 'transfer' && (
+        <div className="space-y-2 pt-1">
+          <div className="grid grid-cols-2 gap-2">
+            <EnvelopePicker
+              label={isExpense ? 'Sobre origen' : 'Sobre destino'}
+              custodio={matched.custodio}
+              options={matchedOptions}
+              value={matchedEnvelopeId}
+              onChange={setMatchedEnvelopeId}
+              renderLabel={e => envelopeLabel(e, envelopes)}
+            />
+            <div>
+              <label className="text-[8px] font-black text-zinc-500 uppercase tracking-wider">
+                {isExpense ? 'Sobre destino (tu otra cuenta)' : 'Sobre origen (tu otra cuenta)'}
+              </label>
+              <select
+                value={otherEnvelopeId}
+                onChange={e => setOtherEnvelopeId(e.target.value)}
+                className="mt-1 w-full bg-white/[0.06] border border-white/[0.08] rounded-lg px-2 py-1.5 text-[11px] text-white focus:outline-none focus:border-sky-400/40"
+              >
+                <option value="">— elegir —</option>
+                {envelopes.map(e => <option key={e.id} value={e.id}>{envelopeLabel(e, envelopes)}</option>)}
+              </select>
+            </div>
+          </div>
+          {err && <p className="text-[10px] text-rose-400">{err}</p>}
+          <button
+            onClick={submit}
+            disabled={pending || !matchedEnvelopeId || !otherEnvelopeId}
+            className="px-3 py-1.5 rounded-lg bg-sky-400/15 text-sky-300 text-[11px] font-black hover:bg-sky-400/25 transition-colors disabled:opacity-40"
+          >
+            {pending ? '...' : 'Registrar traslado'}
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ── ItemCard ─────────────────────────────────────────────────────────────────
 
 function ItemCard({
@@ -256,17 +371,24 @@ function ItemCard({
   loans: Loan[]
 }) {
   const router = useRouter()
+  const ext = item.extracted
+  // The destination/source account is often known (matched_account) even
+  // when it's not a full internal transfer — money can only physically sit
+  // in an envelope at the same bank, so the sobre choice is effectively
+  // already made for the user whenever that bank has exactly one.
+  const matchedAccount = ext?.matched_account ?? null
+  const matchedEnvelopes = matchedAccount ? envelopes.filter(e => e.custodio === matchedAccount.custodio) : []
+
   const [pending, startTransition] = useTransition()
   const [expanded, setExpanded] = useState(item.status === 'pending')
   const [err, setErr] = useState<string | null>(null)
   const [dupeForce, setDupeForce] = useState(false)
-  const [envelopeId, setEnvelopeId] = useState<string>('')
+  const [envelopeId, setEnvelopeId] = useState<string>(() => matchedEnvelopes.length === 1 ? matchedEnvelopes[0].id : '')
   const [loanId, setLoanId] = useState<string>('')
   const [suggesting, setSuggesting] = useState(false)
   const [suggestion, setSuggestion] = useState<string | null>(null)
   const [reExtracting, setReExtracting] = useState(false)
 
-  const ext = item.extracted
   const [fields, setFields] = useState<ExtractedFields>(
     ext ?? {
       amount:        0,
@@ -434,8 +556,17 @@ function ItemCard({
 
           {/* Matched-account context — which real account this notification
               refers to, and which bank sent it. Internal transfers get the
-              fuller flow view below instead, so this is skipped there. */}
-          {!ext?.is_internal_transfer && ext?.matched_account && (
+              fuller flow view below instead. A credit-card charge is also
+              skipped here — it's essentially never the user moving money
+              between their own accounts, so PossibleTransferToggle would
+              just be noise; a plain line is enough. Anything else where only
+              one side of a possible SINPE is known gets the interactive
+              toggle, since we genuinely can't tell real income/expense from
+              the user's own money apart on our own. */}
+          {!ext?.is_internal_transfer && ext?.matched_account && !isCreditCard &&
+          item.status === 'pending' && (ext.movement_type === 'income' || ext.movement_type === 'expense') ? (
+            <PossibleTransferToggle item={item} envelopes={envelopes} />
+          ) : !ext?.is_internal_transfer && ext?.matched_account && (
             <p className="text-[9px] text-zinc-600">
               Cuenta detectada: <span className="text-zinc-400">{ext.matched_account.name}</span>
               {ext.matched_account.custodio ? ` (${ext.matched_account.custodio})` : ''}
@@ -569,25 +700,32 @@ function ItemCard({
               )}
             </div>
 
-            {/* Envelope — every active envelope at every nesting level, same as
-                TransactionEntryFAB, so a sub-sobre can be targeted directly
-                instead of only its top-level container. */}
-            {envelopes.length > 0 && (
-              <div className="col-span-2">
-                <label className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em]">Sobre / Bolsillo</label>
-                <select
-                  value={envelopeId}
-                  onChange={e => setEnvelopeId(e.target.value)}
-                  disabled={isProcessed}
-                  className="mt-1 w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-2 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-[#a3e635]/40 disabled:opacity-50"
-                >
-                  <option value="" className="bg-[#111]">(ninguno)</option>
-                  {envelopes.map(env => (
-                    <option key={env.id} value={env.id} className="bg-[#111]">{envelopeLabel(env, envelopes)}</option>
-                  ))}
-                </select>
-              </div>
-            )}
+            {/* Envelope — when the account this notification matched to has
+                a sobre at that bank, that's the only place the money can
+                physically be, so those come first; otherwise every active
+                envelope at every nesting level, same as TransactionEntryFAB,
+                so a sub-sobre can be targeted directly. */}
+            {envelopes.length > 0 && (() => {
+              const options = matchedEnvelopes.length > 0 ? matchedEnvelopes : envelopes
+              return (
+                <div className="col-span-2">
+                  <label className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em]">
+                    Sobre / Bolsillo{matchedEnvelopes.length > 0 && matchedAccount?.custodio ? ` (${matchedAccount.custodio})` : ''}
+                  </label>
+                  <select
+                    value={envelopeId}
+                    onChange={e => setEnvelopeId(e.target.value)}
+                    disabled={isProcessed}
+                    className="mt-1 w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-2 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-[#a3e635]/40 disabled:opacity-50"
+                  >
+                    <option value="" className="bg-[#111]">(ninguno)</option>
+                    {options.map(env => (
+                      <option key={env.id} value={env.id} className="bg-[#111]">{envelopeLabel(env, envelopes)}</option>
+                    ))}
+                  </select>
+                </div>
+              )
+            })()}
 
             {/* Loan selector — only for expenses */}
             {loans.length > 0 && fields.movement_type === 'expense' && (
