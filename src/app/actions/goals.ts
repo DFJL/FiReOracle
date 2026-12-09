@@ -17,6 +17,12 @@ export type GoalInput = {
   linked_envelope_id?: string | null
   linked_bucket_id?: string | null
   linked_total_source?: GoalTotalSource | null
+  // Debt-paydown goals: current_amount = sum of that loan's extra/
+  // discretionary principal payments (isExtraLoanPrincipalPayment) dated on
+  // or after the goal's own created_at — a regular scheduled installment
+  // isn't progress toward "pay down extra", so it's excluded the same way
+  // /progreso excludes it from lifestyle burn.
+  linked_loan_id?: string | null
   serves?: GoalServes | null
   // Purely informational — shown alongside a goal (e.g. "abono extra" to a
   // loan) as a reference for its potential impact, without taking over
@@ -52,6 +58,7 @@ export async function createGoal(input: GoalInput) {
     linked_envelope_id: input.linked_envelope_id ?? null,
     linked_bucket_id: input.linked_bucket_id ?? null,
     linked_total_source: input.linked_total_source ?? null,
+    linked_loan_id: input.linked_loan_id ?? null,
     reference_envelope_id: input.reference_envelope_id ?? null,
     serves: input.serves ?? null,
     is_active: true,
@@ -81,7 +88,7 @@ export async function logGoalCheckin(goalId: string, amountCrc: number, note?: s
 
   const { data: goal, error: goalError } = await admin
     .from('goals')
-    .select('id, linked_envelope_id, linked_bucket_id, linked_total_source')
+    .select('id, linked_envelope_id, linked_bucket_id, linked_total_source, linked_loan_id')
     .eq('id', goalId)
     .eq('user_id', user.id)
     .maybeSingle()
@@ -99,7 +106,7 @@ export async function logGoalCheckin(goalId: string, amountCrc: number, note?: s
   // Only manual-funded goals store their current amount on the goal row —
   // envelope/bucket/total-source-linked goals derive it live, so a checkin
   // there is just a log entry.
-  if (!goal.linked_envelope_id && !goal.linked_bucket_id && !goal.linked_total_source) {
+  if (!goal.linked_envelope_id && !goal.linked_bucket_id && !goal.linked_total_source && !goal.linked_loan_id) {
     const { error: updateError } = await admin
       .from('goals')
       .update({ manual_current_amount_crc: amountCrc, updated_at: new Date().toISOString() })
@@ -119,7 +126,7 @@ export async function updateGoal(id: string, input: GoalInput & { is_active?: bo
 
   const admin = createAdminClient()
 
-  const isManual = !input.linked_envelope_id && !input.linked_bucket_id && !input.linked_total_source
+  const isManual = !input.linked_envelope_id && !input.linked_bucket_id && !input.linked_total_source && !input.linked_loan_id
   if (isManual && input.manual_current_amount_crc != null) {
     const { data: prev } = await admin
       .from('goals')
@@ -147,6 +154,7 @@ export async function updateGoal(id: string, input: GoalInput & { is_active?: bo
       linked_envelope_id: input.linked_envelope_id ?? null,
       linked_bucket_id: input.linked_bucket_id ?? null,
       linked_total_source: input.linked_total_source ?? null,
+      linked_loan_id: input.linked_loan_id ?? null,
       reference_envelope_id: input.reference_envelope_id ?? null,
       serves: input.serves ?? null,
       is_active: input.is_active ?? true,

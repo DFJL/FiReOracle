@@ -1118,6 +1118,7 @@ export type Database = {
           is_active: boolean
           linked_bucket_id: string | null
           linked_envelope_id: string | null
+          linked_loan_id: string | null
           linked_total_source: string | null
           manual_current_amount_crc: number | null
           name: string
@@ -1138,6 +1139,7 @@ export type Database = {
           is_active?: boolean
           linked_bucket_id?: string | null
           linked_envelope_id?: string | null
+          linked_loan_id?: string | null
           linked_total_source?: string | null
           manual_current_amount_crc?: number | null
           name: string
@@ -1157,6 +1159,7 @@ export type Database = {
           is_active?: boolean
           linked_bucket_id?: string | null
           linked_envelope_id?: string | null
+          linked_loan_id?: string | null
           linked_total_source?: string | null
           manual_current_amount_crc?: number | null
           name?: string
@@ -1181,6 +1184,13 @@ export type Database = {
             columns: ["linked_envelope_id"]
             isOneToOne: false
             referencedRelation: "savings_envelopes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "goals_linked_loan_id_fkey"
+            columns: ["linked_loan_id"]
+            isOneToOne: false
+            referencedRelation: "loans"
             referencedColumns: ["id"]
           },
           {

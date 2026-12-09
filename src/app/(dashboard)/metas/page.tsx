@@ -5,6 +5,7 @@ import { MetasView } from './MetasView'
 import { computeNetWorthTotals } from '@/lib/netWorthTotals'
 import { computeEnvelopeBalances, rollupBalance } from '@/lib/envelopeBalances'
 import { fetchExchangeRate } from '@/lib/exchange-rate'
+import { isExtraLoanPrincipalPayment } from '@/lib/lifestyleExpenses'
 import type { GoalTotalSource } from '@/app/actions/goals'
 
 export default async function MetasPage() {
@@ -20,12 +21,14 @@ export default async function MetasPage() {
     { data: envelopeMovements },
     { data: buckets },
     { data: config },
+    { data: loans },
+    { data: loanPaymentTxs },
     exchangeRate,
     netWorth,
   ] = await Promise.all([
     admin
       .from('goals')
-      .select('id, name, goal_type, target_amount_crc, target_date, manual_current_amount_crc, linked_envelope_id, linked_bucket_id, linked_total_source, reference_envelope_id, is_active, sort_order, serves')
+      .select('id, name, goal_type, target_amount_crc, target_date, manual_current_amount_crc, linked_envelope_id, linked_bucket_id, linked_total_source, linked_loan_id, reference_envelope_id, is_active, sort_order, serves, created_at')
       .eq('user_id', user.id)
       .eq('is_active', true)
       .order('sort_order'),
@@ -48,6 +51,19 @@ export default async function MetasPage() {
       .select('life_vision, life_anti_vision')
       .eq('user_id', user.id)
       .maybeSingle(),
+    admin
+      .from('loans')
+      .select('id, name, lender')
+      .eq('user_id', user.id)
+      .eq('is_active', true),
+    // Only the one category that's ever an extra/discretionary principal
+    // paydown (see isExtraLoanPrincipalPayment) — a regular installment
+    // under this same code isn't progress toward a "pay extra" goal.
+    admin
+      .from('transactions')
+      .select('vendor, concept, category_code, movement_type, amount, date')
+      .eq('user_id', user.id)
+      .eq('category_code', 'LOAN_PAYMENT'),
     fetchExchangeRate(),
     computeNetWorthTotals(admin, user.id),
   ])
@@ -99,6 +115,25 @@ export default async function MetasPage() {
     bucketMap[b.id] = Number(b.current_amount ?? 0)
   }
 
+  // Debt-paydown goals: current_amount = that loan's extra/discretionary
+  // principal payments (never the regular scheduled installment) dated on
+  // or after the goal's own creation — a goal shouldn't retroactively claim
+  // progress that happened before it existed. Matched by lender rather than
+  // loan name/concept text (fragile, varies run to run) — safe today since
+  // no two active loans share a lender; revisit if that changes.
+  const loanIdByLender: Record<string, string> = {}
+  for (const l of loans ?? []) {
+    if (l.lender) loanIdByLender[l.lender] = l.id
+  }
+  const extraPaymentsByLoan: Record<string, { amount: number; date: string }[]> = {}
+  for (const tx of loanPaymentTxs ?? []) {
+    if (tx.movement_type !== 'expense' && tx.movement_type !== 'cash_withdrawal') continue
+    if (!isExtraLoanPrincipalPayment(tx.concept, tx.category_code)) continue
+    const loanId = tx.vendor ? loanIdByLender[tx.vendor] : undefined
+    if (!loanId || !tx.date) continue
+    ;(extraPaymentsByLoan[loanId] ??= []).push({ amount: Number(tx.amount ?? 0), date: tx.date })
+  }
+
   // The three auto-fed totals a goal can point to instead of a specific
   // sobre/bucket — same canonical figures shown on /liquidez, /inversiones
   // and /patrimonio (computeNetWorthTotals is the shared source of truth).
@@ -141,6 +176,12 @@ export default async function MetasPage() {
       currentAmount = bucketMap[g.linked_bucket_id] ?? 0
       // For buckets we don't compute rhythm (no movement history available here)
       monthlyRhythm = 0
+    } else if (g.linked_loan_id) {
+      const createdAtDate = ((g as { created_at?: string }).created_at ?? '').slice(0, 10)
+      const payments = (extraPaymentsByLoan[g.linked_loan_id] ?? []).filter(p => p.date >= createdAtDate)
+      currentAmount = payments.reduce((s, p) => s + p.amount, 0)
+      const recentPayments = payments.filter(p => p.date >= threeMonthsAgo)
+      monthlyRhythm = recentPayments.reduce((s, p) => s + p.amount, 0) / 3
     } else if (totalSource) {
       currentAmount = totalSourceMap[totalSource] ?? 0
       // No single movement stream backs a blended total — rhythm comes from
@@ -185,6 +226,7 @@ export default async function MetasPage() {
       linked_envelope_id: g.linked_envelope_id as string | null,
       linked_bucket_id: g.linked_bucket_id as string | null,
       linked_total_source: totalSource,
+      linked_loan_id: g.linked_loan_id as string | null,
       reference_envelope_id: referenceEnvelopeId,
       reference_envelope_name: referenceEnvelope?.name ?? null,
       reference_envelope_balance: referenceEnvelopeId ? (envelopeBalanceMap[referenceEnvelopeId] ?? 0) : null,
@@ -214,6 +256,7 @@ export default async function MetasPage() {
           currency_code: b.currency_code,
         }))}
         totalSources={totalSourceMap}
+        loans={(loans ?? []).map(l => ({ id: l.id, name: l.name, lender: l.lender ?? '' }))}
         lifeVision={config?.life_vision ?? null}
         lifeAntiVision={config?.life_anti_vision ?? null}
         exchangeRate={exchangeRate}

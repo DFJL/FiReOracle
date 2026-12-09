@@ -21,6 +21,7 @@ type Goal = {
   linked_envelope_id: string | null
   linked_bucket_id: string | null
   linked_total_source: GoalTotalSource | null
+  linked_loan_id: string | null
   reference_envelope_id: string | null
   reference_envelope_name: string | null
   reference_envelope_balance: number | null
@@ -46,11 +47,18 @@ type Bucket = {
   currency_code: string | null
 }
 
+type Loan = {
+  id: string
+  name: string
+  lender: string
+}
+
 type Props = {
   goals: Goal[]
   envelopes: Envelope[]
   buckets: Bucket[]
   totalSources: Record<GoalTotalSource, number>
+  loans: Loan[]
   lifeVision: string | null
   lifeAntiVision: string | null
   exchangeRate: ExchangeRate
@@ -97,7 +105,7 @@ function fmtMonthYear(dateStr: string) {
 
 // ── Empty form state ───────────────────────────────────────────────────────────
 
-type FundingMode = 'envelope' | 'bucket' | 'total_source' | 'manual'
+type FundingMode = 'envelope' | 'bucket' | 'total_source' | 'loan' | 'manual'
 
 type FormState = {
   name: string
@@ -108,6 +116,7 @@ type FormState = {
   linked_envelope_id: string
   linked_bucket_id: string
   linked_total_source: GoalTotalSource
+  linked_loan_id: string
   manual_current_amount_crc: string
   reference_envelope_id: string
   serves: '' | GoalServes
@@ -123,6 +132,7 @@ function emptyForm(): FormState {
     linked_envelope_id: '',
     linked_bucket_id: '',
     linked_total_source: 'liquidez',
+    linked_loan_id: '',
     manual_current_amount_crc: '',
     reference_envelope_id: '',
     serves: '',
@@ -133,6 +143,7 @@ function goalToForm(g: Goal): FormState {
   let funding_mode: FundingMode = 'manual'
   if (g.linked_envelope_id) funding_mode = 'envelope'
   else if (g.linked_bucket_id) funding_mode = 'bucket'
+  else if (g.linked_loan_id) funding_mode = 'loan'
   else if (g.linked_total_source) funding_mode = 'total_source'
 
   return {
@@ -144,6 +155,7 @@ function goalToForm(g: Goal): FormState {
     linked_envelope_id: g.linked_envelope_id ?? '',
     linked_bucket_id: g.linked_bucket_id ?? '',
     linked_total_source: g.linked_total_source ?? 'liquidez',
+    linked_loan_id: g.linked_loan_id ?? '',
     manual_current_amount_crc: g.manual_current_amount_crc != null ? String(g.manual_current_amount_crc) : '',
     reference_envelope_id: g.reference_envelope_id ?? '',
     serves: g.serves ?? '',
@@ -175,7 +187,7 @@ function GoalCard({
   const { currency } = useCurrency()
   const fmt = (v: number) => formatCurrency(v, currency, rate, { compact: false })
 
-  const isManual = !goal.linked_envelope_id && !goal.linked_bucket_id && !goal.linked_total_source
+  const isManual = !goal.linked_envelope_id && !goal.linked_bucket_id && !goal.linked_total_source && !goal.linked_loan_id
   const rawPct = goal.target_amount_crc > 0 ? goal.current_amount / goal.target_amount_crc : 0
   const pct = Math.min(rawPct, 1)
   const pctDisplay = (pct * 100).toFixed(1)
@@ -402,6 +414,7 @@ function GoalForm({
   envelopes,
   buckets,
   totalSources,
+  loans,
   rate,
   onCancel,
   onSubmit,
@@ -412,6 +425,7 @@ function GoalForm({
   envelopes: Envelope[]
   buckets: Bucket[]
   totalSources: Record<GoalTotalSource, number>
+  loans: Loan[]
   rate: number
   onCancel: () => void
   onSubmit: (f: FormState) => void
@@ -577,6 +591,39 @@ function GoalForm({
                   </option>
                 ))}
               </select>
+            </div>
+          )}
+
+          {/* Loan option */}
+          <label className="flex items-center gap-2.5 cursor-pointer group">
+            <input
+              type="radio"
+              name="funding_mode"
+              value="loan"
+              checked={form.funding_mode === 'loan'}
+              onChange={() => set('funding_mode', 'loan')}
+              className="accent-[#a3e635]"
+            />
+            <span className="text-xs text-zinc-300 group-hover:text-white transition-colors">
+              Abonos extra a un préstamo
+            </span>
+          </label>
+          {form.funding_mode === 'loan' && (
+            <div className="ml-5">
+              <select
+                value={form.linked_loan_id}
+                onChange={e => set('linked_loan_id', e.target.value)}
+                required={form.funding_mode === 'loan'}
+                className="w-full bg-white/[0.04] border border-white/[0.08] rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-[#a3e635]/40 transition-colors appearance-none"
+              >
+                <option value="" className="bg-zinc-900">Seleccionar préstamo...</option>
+                {loans.map(l => (
+                  <option key={l.id} value={l.id} className="bg-zinc-900">{l.name} ({l.lender})</option>
+                ))}
+              </select>
+              <p className="text-[9px] text-zinc-600 mt-1">
+                Suma automáticamente los abonos extra (fuera de la cuota regular) de este préstamo, desde que se creó esta meta.
+              </p>
             </div>
           )}
 
@@ -771,7 +818,7 @@ function LifeVisionBanner({ vision, antiVision }: { vision: string | null; antiV
 
 // ── Main View ─────────────────────────────────────────────────────────────────
 
-export function MetasView({ goals, envelopes, buckets, totalSources, lifeVision, lifeAntiVision, exchangeRate }: Props) {
+export function MetasView({ goals, envelopes, buckets, totalSources, loans, lifeVision, lifeAntiVision, exchangeRate }: Props) {
   const [isPending, startTransition] = useTransition()
   const [showCreate, setShowCreate] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -787,6 +834,7 @@ export function MetasView({ goals, envelopes, buckets, totalSources, lifeVision,
       linked_envelope_id: form.funding_mode === 'envelope' ? form.linked_envelope_id || null : null,
       linked_bucket_id: form.funding_mode === 'bucket' ? form.linked_bucket_id || null : null,
       linked_total_source: form.funding_mode === 'total_source' ? form.linked_total_source : null,
+      linked_loan_id: form.funding_mode === 'loan' ? form.linked_loan_id || null : null,
       manual_current_amount_crc:
         form.funding_mode === 'manual'
           ? parseFloat(form.manual_current_amount_crc) || 0
@@ -880,6 +928,7 @@ export function MetasView({ goals, envelopes, buckets, totalSources, lifeVision,
           envelopes={envelopes}
           buckets={buckets}
           totalSources={totalSources}
+          loans={loans}
           rate={rate}
           onCancel={() => setShowCreate(false)}
           onSubmit={handleCreate}
@@ -918,6 +967,7 @@ export function MetasView({ goals, envelopes, buckets, totalSources, lifeVision,
                   envelopes={envelopes}
                   buckets={buckets}
                   totalSources={totalSources}
+                  loans={loans}
                   rate={rate}
                   onCancel={() => setEditingId(null)}
                   onSubmit={form => handleUpdate(goal.id, form)}
