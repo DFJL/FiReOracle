@@ -2752,6 +2752,7 @@ export type Database = {
           savings_rate_yellow: number
           updated_at: string
           user_id: string
+          wealth_day_date: string | null
         }
         ComputedFields: never
         Insert: {
@@ -2783,6 +2784,7 @@ export type Database = {
           savings_rate_yellow?: number
           updated_at?: string
           user_id: string
+          wealth_day_date?: string | null
         }
         Update: {
           allocation_targets?: Json | null
@@ -2813,6 +2815,7 @@ export type Database = {
           savings_rate_yellow?: number
           updated_at?: string
           user_id?: string
+          wealth_day_date?: string | null
         }
         Relationships: []
       }

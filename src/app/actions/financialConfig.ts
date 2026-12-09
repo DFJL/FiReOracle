@@ -21,6 +21,9 @@ export type FinancialConfigData = {
   // worth falls crash_trigger_pct below its tracked peak.
   crash_letter?: string | null
   crash_trigger_pct?: number
+  // The user's own "Wealth Day" — 'MM-DD', year-agnostic. The daily-fact
+  // cron uses it to nudge toward /metas/revision once a year.
+  wealth_day_date?: string | null
 }
 
 export async function upsertFinancialConfig(data: FinancialConfigData) {

@@ -31,6 +31,7 @@ export function FireConfigManager({ existing, avgMonthlyExpenses }: Props) {
     preferred_currency:      (existing?.preferred_currency as 'CRC' | 'USD' | undefined) ?? 'USD',
     crash_letter:            existing?.crash_letter            ?? '',
     crash_trigger_pct:       existing?.crash_trigger_pct       ?? 30,
+    wealth_day_date:         existing?.wealth_day_date         ?? '',
   }
 
   const [withdrawal, setWithdrawal]         = useState(pct(defaults.fire_withdrawal_rate))
@@ -45,6 +46,8 @@ export function FireConfigManager({ existing, avgMonthlyExpenses }: Props) {
   const [currency, setCurrency]             = useState<'CRC' | 'USD'>(defaults.preferred_currency)
   const [crashLetter, setCrashLetter]       = useState(defaults.crash_letter ?? '')
   const [crashTrigger, setCrashTrigger]     = useState(defaults.crash_trigger_pct.toString())
+  // Stored as 'MM-DD' (year-agnostic); the date input needs a dummy year to render.
+  const [wealthDay, setWealthDay]           = useState(defaults.wealth_day_date ? `2000-${defaults.wealth_day_date}` : '')
   const [error, setError]   = useState<string | null>(null)
   const [saved, setSaved]   = useState(false)
   const [isPending, startTransition] = useTransition()
@@ -67,6 +70,7 @@ export function FireConfigManager({ existing, avgMonthlyExpenses }: Props) {
       preferred_currency:      currency,
       crash_letter:            crashLetter.trim() || null,
       crash_trigger_pct:       parseFloat(crashTrigger),
+      wealth_day_date:         wealthDay ? wealthDay.slice(5) : null,
     }
 
     startTransition(async () => {
@@ -196,6 +200,19 @@ export function FireConfigManager({ existing, avgMonthlyExpenses }: Props) {
               {c === 'USD' ? '$ USD' : '₡ CRC'}
             </button>
           ))}
+        </div>
+      </div>
+
+      {/* Wealth Day */}
+      <div className="space-y-3">
+        <p className="text-[9px] font-black text-zinc-600 uppercase tracking-[0.14em]">Tu Wealth Day</p>
+        <p className="text-[10px] text-zinc-600">
+          Un día al año, elegido por vos (no el 1 de enero), para hacer tu revisión en frío en /metas/revision. Te lo recordamos por Telegram.
+        </p>
+        <div className="max-w-[180px]">
+          <label className={labelCls}>Fecha</label>
+          <input type="date" value={wealthDay}
+            onChange={e => setWealthDay(e.target.value)} className={inputCls} />
         </div>
       </div>
 
