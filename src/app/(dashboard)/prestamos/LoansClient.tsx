@@ -463,8 +463,9 @@ function RecordPaymentForm({
           amount,
           vendor: loan.lender,
           concept: txConcept.trim() || conceptDefault,
-          expense_group: 'necesario',
-          category_code: 'LOAN_PAYMENT',
+          expense_group: type === 'extra' ? 'objetivos_financieros' : 'necesario',
+          category_code: type === 'extra' ? 'LOAN_EXTRA_PAYMENT' : 'LOAN_PAYMENT',
+          is_survival_expense: type !== 'extra',
           currency_code: 'CRC',
           notes: notes.trim() || undefined,
         })

@@ -14,7 +14,7 @@ const VALID_CODES = [
   'ENTERTAINMENT', 'TRAVEL', 'SUBSCRIPTIONS',
   'CLOTHING', 'PERSONAL_CARE', 'EDUCATION', 'WORK_EXPENSES',
   'GIFTS', 'TAXES', 'BANK_FEE', 'INTEREST_EXP', 'TECH',
-  'LOAN_PAYMENT',
+  'LOAN_PAYMENT', 'LOAN_EXTRA_PAYMENT',
   'SAVINGS_FUND', 'SAVINGS_CRYPTO', 'SAVINGS_PENSION', 'SAVINGS_GENERAL',
   'INVESTMENT', 'REAL_ESTATE', 'RENTAL_EXPENSE',
   'MISC',
@@ -42,6 +42,7 @@ REGLAS:
 - Responde SOLO con JSON: {"id": "CODIGO", ...} — un objeto con los IDs como claves y códigos como valores
 - Las entradas con movement_type=income son ingresos; las con expense/cash_withdrawal son gastos
 - Entradas con expense_group=objetivos_financieros son ahorros/inversiones (SAVINGS_* o INVESTMENT)
+- Un pago de préstamo es LOAN_EXTRA_PAYMENT (no LOAN_PAYMENT) si el concepto dice "extra", "extraordinario" o "abono extra"; la cuota regular es LOAN_PAYMENT
 - Texto en español costarricense — "sodas", "pulperías" = FOOD_OUT; supermercados = FOOD_SUPER
 - MARIAM, EMMA, SITA son personas específicas de la familia — úsalos solo si aparece el nombre
 - Si no estás seguro, usa MISC

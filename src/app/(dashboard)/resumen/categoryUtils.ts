@@ -178,7 +178,9 @@ export function inferCategory(
   if (/amazon\.com|alibaba|mercado\s*libre|aliexpress|shein/i.test(t)) return 'TECH'
 
   // ── Loan payments ─────────────────────────────────────────────────────────
-  if (/pr[eé]stamo|hipotecario|prendario|cuota\s*pr[eé]st|amortizaci[oó]n/i.test(c)) return 'LOAN_PAYMENT'
+  if (/pr[eé]stamo|hipotecario|prendario|cuota\s*pr[eé]st|amortizaci[oó]n/i.test(c)) {
+    return /extraordinari|abono\s*extra|pago\s*extra\b/i.test(c) ? 'LOAN_EXTRA_PAYMENT' : 'LOAN_PAYMENT'
+  }
 
   return 'MISC'
 }
@@ -226,6 +228,7 @@ const GROUP_LABELS: Record<string, string> = {
   INTEREST_EXP:        'Comisiones y cargos',
   TECH:                'Tecnología',
   LOAN_PAYMENT:        'Préstamos',
+  LOAN_EXTRA_PAYMENT:  'Préstamos',
   MISC:                'Otros',
   // ── Savings / investment ─────────────────────────────────────────────────
   SAVINGS_FUND:        'Fondos de inversión',
@@ -341,6 +344,7 @@ export function displayCategory(code: string): string {
     INTEREST_EXP:        'Intereses y multas',
     TECH:                'Tecnología',
     LOAN_PAYMENT:        'Préstamos',
+    LOAN_EXTRA_PAYMENT:  'Abono extra préstamo',
     MISC:                'Otros',
     SAVINGS_FUND:        'Fondos de inversión',
     SAVINGS_CRYPTO:      'Cripto',

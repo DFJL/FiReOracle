@@ -29,13 +29,16 @@ export function isValuation(concept: string | null): boolean {
 
 // Extra/discretionary loan principal paydowns build equity like any other
 // investment — unlike the regular monthly installment (interest + scheduled
-// principal), which stays a pure obligation for Runway purposes. Matched by
-// concept text, not expense_group, since these get logged under both
-// 'necesario' and 'objetivos_financieros' depending on how the user tagged
-// them. Shared by /progreso (savings rate + runway) and the alert banner.
+// principal), which stays a pure obligation for Runway purposes.
+// LOAN_EXTRA_PAYMENT (transaction_categories, group_gasto=objetivos_financieros)
+// is the real signal going forward. Concept-text match stays as a fallback
+// for rows still carrying the generic LOAN_PAYMENT code (pre-migration
+// history not yet recategorized, or an entry path that hasn't picked the
+// dedicated category) — never the other way around.
 export function isExtraLoanPrincipalPayment(concept: string | null, categoryCode: string | null): boolean {
+  if (categoryCode === 'LOAN_EXTRA_PAYMENT') return true
   if (!categoryCode || !/LOAN|PRESTAM/i.test(categoryCode)) return false
-  return /extraordinari|abono\s*extra/i.test(concept ?? '')
+  return /extraordinari|abono\s*extra|pago\s*extra\b/i.test(concept ?? '')
 }
 
 export function buildRootCodeMap(categories: CategoryRow[]): (code: string) => string {

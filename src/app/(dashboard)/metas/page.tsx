@@ -56,14 +56,14 @@ export default async function MetasPage() {
       .select('id, name, lender')
       .eq('user_id', user.id)
       .eq('is_active', true),
-    // Only the one category that's ever an extra/discretionary principal
-    // paydown (see isExtraLoanPrincipalPayment) — a regular installment
-    // under this same code isn't progress toward a "pay extra" goal.
+    // Both loan-payment categories — isExtraLoanPrincipalPayment below still
+    // filters out the regular installment (it isn't progress toward a
+    // "pay extra" goal), covering any LOAN_PAYMENT row not yet recategorized.
     admin
       .from('transactions')
       .select('vendor, concept, category_code, movement_type, amount, date')
       .eq('user_id', user.id)
-      .eq('category_code', 'LOAN_PAYMENT'),
+      .in('category_code', ['LOAN_PAYMENT', 'LOAN_EXTRA_PAYMENT']),
     fetchExchangeRate(),
     computeNetWorthTotals(admin, user.id),
   ])
