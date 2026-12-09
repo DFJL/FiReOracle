@@ -4,7 +4,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { fetchExchangeRate } from '@/lib/exchange-rate'
-import { matchAccountRefs } from '@/lib/inbox-utils'
+import { matchAccountRefs, extractSenderDomain } from '@/lib/inbox-utils'
 import { transferBetweenEnvelopes } from '@/app/(dashboard)/liquidez/actions'
 import Anthropic from '@anthropic-ai/sdk'
 
@@ -52,6 +52,7 @@ export type InboxItem = {
   email_id: string
   email_date: string | null
   raw_subject: string | null
+  raw_sender: string | null
   raw_snippet: string | null
   extracted: ExtractedFields | null
   status: 'pending' | 'confirmed' | 'discarded'
@@ -179,7 +180,7 @@ export async function getInboxItems(): Promise<InboxItem[]> {
   const admin = createAdminClient()
   const { data } = await admin
     .from('transaction_inbox')
-    .select('id, email_id, email_date, raw_subject, raw_snippet, extracted, status, created_at, duplicate_of_tx_id')
+    .select('id, email_id, email_date, raw_subject, raw_sender, raw_snippet, extracted, status, created_at, duplicate_of_tx_id')
     .eq('user_id', user.id)
     .order('created_at', { ascending: false })
     .limit(100)
@@ -401,7 +402,7 @@ export async function reExtractInboxItem(inboxId: string): Promise<{ error: stri
   const admin = createAdminClient()
   const { data: item } = await admin
     .from('transaction_inbox')
-    .select('raw_subject, raw_snippet')
+    .select('raw_subject, raw_snippet, raw_sender')
     .eq('id', inboxId)
     .eq('user_id', user.id)
     .single()
@@ -444,6 +445,7 @@ export async function reExtractInboxItem(inboxId: string): Promise<{ error: stri
       const { matched_account, matched_counterparty, is_internal_transfer } = matchAccountRefs(
         { account_ref: extracted.account_ref as string | null, counterparty_ref: extracted.counterparty_ref as string | null },
         registeredAccounts,
+        extractSenderDomain(item.raw_sender),
       )
       if (matched_account) {
         extracted.matched_account = matched_account

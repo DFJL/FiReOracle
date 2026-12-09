@@ -2515,6 +2515,7 @@ export type Database = {
           email_id: string
           extracted: Json | null
           id: string
+          raw_sender: string | null
           raw_snippet: string | null
           raw_subject: string | null
           status: string
@@ -2529,6 +2530,7 @@ export type Database = {
           email_id: string
           extracted?: Json | null
           id?: string
+          raw_sender?: string | null
           raw_snippet?: string | null
           raw_subject?: string | null
           status?: string
@@ -2542,6 +2544,7 @@ export type Database = {
           email_id?: string
           extracted?: Json | null
           id?: string
+          raw_sender?: string | null
           raw_snippet?: string | null
           raw_subject?: string | null
           status?: string

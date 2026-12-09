@@ -8,11 +8,11 @@ import {
   reExtractInboxItem, batchConfirmHighConfidence, batchDiscardByAge, suggestCategory,
 } from '@/app/actions/inbox'
 import type { InboxItem, ExtractedFields } from '@/app/actions/inbox'
-import { isCreditCardEmail } from '@/lib/inbox-utils'
+import { isCreditCardEmail, extractSenderDomain } from '@/lib/inbox-utils'
 import {
   CheckCircle, XCircle, Mail, Clock, ChevronDown, ChevronUp, Inbox,
   ClipboardPaste, Loader2, RefreshCw, Plus, Trash2,
-  Sparkles, RotateCcw,
+  Sparkles, RotateCcw, ArrowRight,
 } from 'lucide-react'
 
 type Category = {
@@ -96,12 +96,69 @@ function relativeTime(iso: string | null): string {
   return `hace ${days}d`
 }
 
+// ── EnvelopePicker ───────────────────────────────────────────────────────────
+// When an account has exactly one matching sobre, there's nothing to choose —
+// show it as a settled chip (still correctable via "cambiar") instead of a
+// dropdown that makes the user pick from a list of one. A dropdown only
+// appears when there's real ambiguity (2+ sobres) or nothing matched at all.
+function EnvelopePicker({
+  label, custodio, options, value, onChange,
+}: {
+  label: string
+  custodio: string | null
+  options: Envelope[]
+  value: string
+  onChange: (id: string) => void
+}) {
+  const [editing, setEditing] = useState(options.length !== 1)
+  const sublabel = custodio ? ` (${custodio})` : ''
+
+  if (options.length === 0) {
+    return (
+      <div>
+        <label className="text-[8px] font-black text-zinc-500 uppercase tracking-wider">{label}{sublabel}</label>
+        <p className="mt-1 text-[10px] text-amber-400/80">Sin sobre registrado para {custodio ?? 'esta cuenta'}</p>
+      </div>
+    )
+  }
+
+  if (options.length === 1 && !editing) {
+    return (
+      <div>
+        <label className="text-[8px] font-black text-zinc-500 uppercase tracking-wider">{label}{sublabel}</label>
+        <div className="mt-1 flex items-center justify-between gap-2 bg-white/[0.04] border border-white/[0.08] rounded-lg px-2 py-1.5">
+          <span className="text-[11px] text-white truncate">{options[0].name}</span>
+          <button
+            type="button"
+            onClick={() => setEditing(true)}
+            className="text-[9px] text-zinc-500 hover:text-zinc-300 underline underline-offset-2 shrink-0"
+          >
+            cambiar
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div>
+      <label className="text-[8px] font-black text-zinc-500 uppercase tracking-wider">{label}{sublabel}</label>
+      <select value={value} onChange={e => onChange(e.target.value)}
+        className="mt-1 w-full bg-white/[0.06] border border-white/[0.08] rounded-lg px-2 py-1.5 text-[11px] text-white focus:outline-none focus:border-sky-400/40">
+        <option value="">— elegir —</option>
+        {options.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
+      </select>
+    </div>
+  )
+}
+
 // ── TransferSuggestion ───────────────────────────────────────────────────────
 // Shown when both account_ref and counterparty_ref matched a registered
 // account — likely money moving between the user's own accounts, not real
 // income/expense. Registers it as a sobre-to-sobre transfer (same mechanism
 // /liquidez uses) instead of a transactions row, and marks the inbox item
-// confirmed. Sobre pickers start empty on purpose — no saved default.
+// confirmed. Sobre pickers auto-settle on the only envelope an account has —
+// the user corrects or disambiguates only when there's actually a choice.
 function TransferSuggestion({
   item, envelopes,
 }: {
@@ -109,22 +166,24 @@ function TransferSuggestion({
   envelopes: Envelope[]
 }) {
   const ext = item.extracted
+  const isTransfer = !!ext?.is_internal_transfer && !!ext.matched_account && !!ext.matched_counterparty
+  // account_ref is the origin when outgoing, the destination when incoming.
+  const outgoing = ext?.movement_type !== 'income'
+  const fromAccount = isTransfer ? (outgoing ? ext!.matched_account! : ext!.matched_counterparty!) : null
+  const toAccount   = isTransfer ? (outgoing ? ext!.matched_counterparty! : ext!.matched_account!) : null
+  const fromOptions = fromAccount ? envelopes.filter(e => e.custodio === fromAccount.custodio) : []
+  const toOptions   = toAccount ? envelopes.filter(e => e.custodio === toAccount.custodio) : []
+
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [err, setErr] = useState<string | null>(null)
-  const [fromEnvelopeId, setFromEnvelopeId] = useState('')
-  const [toEnvelopeId, setToEnvelopeId]     = useState('')
+  const [fromEnvelopeId, setFromEnvelopeId] = useState(() => fromOptions.length === 1 ? fromOptions[0].id : '')
+  const [toEnvelopeId, setToEnvelopeId]     = useState(() => toOptions.length === 1 ? toOptions[0].id : '')
 
-  if (!ext?.is_internal_transfer || !ext.matched_account || !ext.matched_counterparty) return null
+  if (!ext || !fromAccount || !toAccount) return null
 
-  // account_ref is the origin when outgoing, the destination when incoming.
-  const outgoing = ext.movement_type !== 'income'
-  const fromAccount = outgoing ? ext.matched_account : ext.matched_counterparty
-  const toAccount   = outgoing ? ext.matched_counterparty : ext.matched_account
-  const { date, amount, concept } = ext
-
-  const fromOptions = envelopes.filter(e => e.custodio === fromAccount.custodio)
-  const toOptions    = envelopes.filter(e => e.custodio === toAccount.custodio)
+  const { date, amount, concept, currency } = ext
+  const senderDomain = extractSenderDomain(item.raw_sender)
 
   function submit() {
     if (!fromEnvelopeId || !toEnvelopeId) { setErr('Elegí sobre origen y destino'); return }
@@ -139,29 +198,38 @@ function TransferSuggestion({
   }
 
   return (
-    <div className="bg-sky-400/5 border border-sky-400/20 rounded-lg px-3 py-2.5 space-y-2">
+    <div className="bg-sky-400/5 border border-sky-400/20 rounded-lg px-3 py-2.5 space-y-2.5">
       <p className="text-[10px] text-sky-300/90 leading-relaxed">
-        <span className="font-bold">Transferencia interna detectada</span> — {fromAccount.name} ({fromAccount.custodio}) → {toAccount.name} ({toAccount.custodio}).
-        No es gasto ni ingreso real; registralo como traslado de sobre en vez de confirmarlo abajo.
+        <span className="font-bold">Transferencia interna detectada</span> — no es gasto ni ingreso real;
+        registralo como traslado de sobre en vez de confirmarlo abajo.
       </p>
-      <div className="grid grid-cols-2 gap-2">
-        <div>
-          <label className="text-[8px] font-black text-zinc-500 uppercase tracking-wider">Sobre origen ({fromAccount.custodio})</label>
-          <select value={fromEnvelopeId} onChange={e => setFromEnvelopeId(e.target.value)}
-            className="mt-1 w-full bg-white/[0.06] border border-white/[0.08] rounded-lg px-2 py-1.5 text-[11px] text-white focus:outline-none focus:border-sky-400/40">
-            <option value="">— elegir —</option>
-            {fromOptions.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
-          </select>
+
+      {/* Visual flow: origin account → amount → destination account */}
+      <div className="flex items-center gap-2 bg-white/[0.03] rounded-lg px-2.5 py-2">
+        <div className="flex-1 min-w-0">
+          <p className="text-[8px] text-zinc-500 uppercase tracking-wider">Origen</p>
+          <p className="text-[11px] font-semibold text-white truncate">{fromAccount.name}</p>
+          <p className="text-[9px] text-zinc-500 truncate">{fromAccount.custodio ?? 'sin banco'}</p>
         </div>
-        <div>
-          <label className="text-[8px] font-black text-zinc-500 uppercase tracking-wider">Sobre destino ({toAccount.custodio})</label>
-          <select value={toEnvelopeId} onChange={e => setToEnvelopeId(e.target.value)}
-            className="mt-1 w-full bg-white/[0.06] border border-white/[0.08] rounded-lg px-2 py-1.5 text-[11px] text-white focus:outline-none focus:border-sky-400/40">
-            <option value="">— elegir —</option>
-            {toOptions.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
-          </select>
+        <div className="flex flex-col items-center shrink-0 px-1">
+          <ArrowRight size={14} className="text-sky-400" />
+          <p className="text-[10px] font-bold text-sky-300 whitespace-nowrap">{fmtAmt(amount, currency)}</p>
+        </div>
+        <div className="flex-1 min-w-0 text-right">
+          <p className="text-[8px] text-zinc-500 uppercase tracking-wider">Destino</p>
+          <p className="text-[11px] font-semibold text-white truncate">{toAccount.name}</p>
+          <p className="text-[9px] text-zinc-500 truncate">{toAccount.custodio ?? 'sin banco'}</p>
         </div>
       </div>
+      {senderDomain && (
+        <p className="text-[9px] text-zinc-600">correo de {senderDomain} · {new Date(date).toLocaleDateString('es-CR', { day: '2-digit', month: 'short' })}</p>
+      )}
+
+      <div className="grid grid-cols-2 gap-2">
+        <EnvelopePicker label="Sobre origen" custodio={fromAccount.custodio} options={fromOptions} value={fromEnvelopeId} onChange={setFromEnvelopeId} />
+        <EnvelopePicker label="Sobre destino" custodio={toAccount.custodio} options={toOptions} value={toEnvelopeId} onChange={setToEnvelopeId} />
+      </div>
+
       {err && <p className="text-[10px] text-rose-400">{err}</p>}
       <button
         onClick={submit}
@@ -361,6 +429,20 @@ function ItemCard({
           {item.raw_snippet && (
             <p className="text-[10px] text-zinc-600 italic bg-white/[0.02] rounded-lg p-2">
               {item.raw_snippet}
+            </p>
+          )}
+
+          {/* Matched-account context — which real account this notification
+              refers to, and which bank sent it. Internal transfers get the
+              fuller flow view below instead, so this is skipped there. */}
+          {!ext?.is_internal_transfer && ext?.matched_account && (
+            <p className="text-[9px] text-zinc-600">
+              Cuenta detectada: <span className="text-zinc-400">{ext.matched_account.name}</span>
+              {ext.matched_account.custodio ? ` (${ext.matched_account.custodio})` : ''}
+              {(() => {
+                const domain = extractSenderDomain(item.raw_sender)
+                return domain ? ` · correo de ${domain}` : ''
+              })()}
             </p>
           )}
 

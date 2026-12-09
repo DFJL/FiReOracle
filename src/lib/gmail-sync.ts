@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { matchAccountRefs } from '@/lib/inbox-utils'
+import { matchAccountRefs, extractSenderDomain } from '@/lib/inbox-utils'
 
 const anthropic = new Anthropic()
 
@@ -251,6 +251,7 @@ export async function syncGmailAccount(
         const { matched_account, matched_counterparty, is_internal_transfer } = matchAccountRefs(
           { account_ref: extracted.account_ref as string | null, counterparty_ref: extracted.counterparty_ref as string | null },
           registeredAccounts,
+          extractSenderDomain(from),
         )
         if (matched_account) {
           extracted.matched_account = matched_account
@@ -266,6 +267,7 @@ export async function syncGmailAccount(
         email_id:    msgId,
         email_date:  emailDate,
         raw_subject: subject.slice(0, 500),
+        raw_sender:  from.slice(0, 500) || null,
         raw_snippet: (pdfBase64 && !body.trim() ? '[datos extraídos del PDF adjunto]' : body.slice(0, 500)),
         extracted:   extracted as never,
         status:      'pending',
