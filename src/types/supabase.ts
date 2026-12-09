@@ -2519,6 +2519,7 @@ export type Database = {
           raw_snippet: string | null
           raw_subject: string | null
           status: string
+          transfer_registered: boolean
           user_id: string
         }
         ComputedFields: never
@@ -2534,6 +2535,7 @@ export type Database = {
           raw_snippet?: string | null
           raw_subject?: string | null
           status?: string
+          transfer_registered?: boolean
           user_id: string
         }
         Update: {
@@ -2548,6 +2550,7 @@ export type Database = {
           raw_snippet?: string | null
           raw_subject?: string | null
           status?: string
+          transfer_registered?: boolean
           user_id?: string
         }
         Relationships: [

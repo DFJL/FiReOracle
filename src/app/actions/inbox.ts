@@ -56,6 +56,7 @@ export type InboxItem = {
   raw_snippet: string | null
   extracted: ExtractedFields | null
   status: 'pending' | 'confirmed' | 'discarded'
+  transfer_registered: boolean
   created_at: string
   duplicate_of_tx_id: string | null
   duplicate_of_tx: { date: string; amount: number; vendor: string | null } | null
@@ -110,6 +111,7 @@ export async function autoDiscardDuplicates(): Promise<{ discarded: number }> {
     .select('id, extracted')
     .eq('user_id', user.id)
     .eq('status', 'pending')
+    .eq('transfer_registered', false)
 
   const candidates = (pending ?? [])
     .map(p => ({ id: p.id, ext: p.extracted as ExtractedFields | null }))
@@ -180,7 +182,7 @@ export async function getInboxItems(): Promise<InboxItem[]> {
   const admin = createAdminClient()
   const { data } = await admin
     .from('transaction_inbox')
-    .select('id, email_id, email_date, raw_subject, raw_sender, raw_snippet, extracted, status, created_at, duplicate_of_tx_id')
+    .select('id, email_id, email_date, raw_subject, raw_sender, raw_snippet, extracted, status, transfer_registered, created_at, duplicate_of_tx_id')
     .eq('user_id', user.id)
     .order('created_at', { ascending: false })
     .limit(100)
@@ -322,6 +324,14 @@ export async function discardInboxItem(inboxId: string): Promise<{ error: string
 // (same mechanism /liquidez uses) instead of a transactions row — money
 // moving between the user's own accounts isn't income or expense, so it
 // shouldn't land in that ledger at all.
+//
+// This is independent of (and doesn't block) confirming the same inbox item
+// as a real transaction below — a single correo can legitimately be both: a
+// transfer between the user's own sobres AND, separately, an actual expense
+// or income tied to it (e.g. the transfer's whole purpose was covering a
+// credit-card statement payment). transfer_registered tracks this action on
+// its own, leaving `status` to mean only "was this confirmed/discarded as a
+// real transaction", same as before.
 export async function confirmInboxItemAsTransfer(
   inboxId: string,
   data: { fromEnvelopeId: string; toEnvelopeId: string; date: string; amount: number; notes?: string },
@@ -332,15 +342,24 @@ export async function confirmInboxItemAsTransfer(
 
   if (data.fromEnvelopeId === data.toEnvelopeId) return { error: 'El sobre origen y destino no pueden ser el mismo' }
 
+  const admin = createAdminClient()
+  const { data: current } = await admin
+    .from('transaction_inbox')
+    .select('transfer_registered')
+    .eq('id', inboxId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (current?.transfer_registered) return { error: 'El traslado ya fue registrado para este correo' }
+
   const res = await transferBetweenEnvelopes(data.fromEnvelopeId, data.toEnvelopeId, {
     date: data.date, amount: data.amount, notes: data.notes,
   })
   if (res?.error) return { error: res.error }
 
-  const admin = createAdminClient()
   const { error } = await admin
     .from('transaction_inbox')
-    .update({ status: 'confirmed' })
+    .update({ transfer_registered: true })
     .eq('id', inboxId)
     .eq('user_id', user.id)
 
@@ -390,6 +409,7 @@ export async function getPendingCount(): Promise<number> {
     .select('id', { count: 'exact', head: true })
     .eq('user_id', user.id)
     .eq('status', 'pending')
+    .eq('transfer_registered', false)
 
   return count ?? 0
 }
@@ -478,6 +498,7 @@ export async function batchConfirmHighConfidence(): Promise<{ confirmed: number;
     .select('id, extracted')
     .eq('user_id', user.id)
     .eq('status', 'pending')
+    .eq('transfer_registered', false)
     .limit(50)
 
   if (!items || items.length === 0) return { confirmed: 0, skipped: 0, error: null }
@@ -520,6 +541,7 @@ export async function batchDiscardByAge(maxAgeDays: number | null): Promise<{ di
     .select('id, email_date, created_at')
     .eq('user_id', user.id)
     .eq('status', 'pending')
+    .eq('transfer_registered', false)
 
   if (!items || items.length === 0) return { discarded: 0, error: null }
 

@@ -511,6 +511,9 @@ function ItemCard({
             {item.status === 'confirmed' && (
               <span className="text-[9px] font-bold text-[#a3e635] bg-[#a3e635]/10 px-1.5 py-0.5 rounded-full">✓ confirmado</span>
             )}
+            {item.transfer_registered && (
+              <span className="text-[9px] font-bold text-sky-300 bg-sky-400/10 px-1.5 py-0.5 rounded-full">✓ traslado registrado</span>
+            )}
             {item.status === 'discarded' && item.duplicate_of_tx_id && (
               <span
                 title={item.duplicate_of_tx ? `Ya existe: ${item.duplicate_of_tx.vendor ?? '?'} · ₡${Math.round(item.duplicate_of_tx.amount).toLocaleString('es-CR')} del ${item.duplicate_of_tx.date}` : undefined}
@@ -562,9 +565,13 @@ function ItemCard({
               just be noise; a plain line is enough. Anything else where only
               one side of a possible SINPE is known gets the interactive
               toggle, since we genuinely can't tell real income/expense from
-              the user's own money apart on our own. */}
-          {!ext?.is_internal_transfer && ext?.matched_account && !isCreditCard &&
-          item.status === 'pending' && (ext.movement_type === 'income' || ext.movement_type === 'expense') ? (
+              the user's own money apart on our own.
+              Gated on transfer_registered (not status) — registering the
+              transfer is independent of confirming/discarding the item as a
+              real transaction below, so this hides once the transfer itself
+              is done regardless of whether the bottom form was ever used. */}
+          {!ext?.is_internal_transfer && ext?.matched_account && !isCreditCard && !item.transfer_registered &&
+          item.status !== 'discarded' && (ext.movement_type === 'income' || ext.movement_type === 'expense') ? (
             <PossibleTransferToggle item={item} envelopes={envelopes} />
           ) : !ext?.is_internal_transfer && ext?.matched_account && (
             <p className="text-[9px] text-zinc-600">
@@ -589,8 +596,9 @@ function ItemCard({
             </div>
           )}
 
-          {/* Internal transfer suggestion */}
-          {item.status === 'pending' && <TransferSuggestion item={item} envelopes={envelopes} />}
+          {/* Internal transfer suggestion — independent of the item's
+              status, same reasoning as PossibleTransferToggle above. */}
+          {item.status !== 'discarded' && !item.transfer_registered && <TransferSuggestion item={item} envelopes={envelopes} />}
 
           {/* Editable fields */}
           <div className="grid grid-cols-2 gap-3">
@@ -1178,8 +1186,12 @@ export function InboxClient({ items, categories, connectedAccounts, envelopes, l
   const [batchPending, setBatchPending] = useState(false)
   const [batchMsg, setBatchMsg] = useState<{ ok: boolean; text: string } | null>(null)
 
-  const pending   = items.filter(i => i.status === 'pending')
-  const processed = items.filter(i => i.status !== 'pending')
+  // transfer_registered is independent of status (both can be optional and
+  // coexist on one item), but once either action is taken there's nothing
+  // left needing the user's attention, so it still counts as "processed"
+  // for the tab split.
+  const pending   = items.filter(i => i.status === 'pending' && !i.transfer_registered)
+  const processed = items.filter(i => i.status !== 'pending' || i.transfer_registered)
   const shown     = tab === 'pending' ? pending : processed
 
   const highConfidenceCount = pending.filter(i => {
