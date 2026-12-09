@@ -370,7 +370,8 @@ function ItemCard({
               <span className="text-amber-400 text-[10px] font-bold shrink-0 mt-0.5">TC</span>
               <p className="text-[10px] text-amber-400/80 leading-relaxed">
                 Tarjeta de crédito — confirmá el gasto ahora para registrarlo en la fecha de compra.
-                El efectivo saldrá de tu cuenta cuando canceles el estado de cuenta (registralo como liquidación de TC en esa fecha).
+                El efectivo saldrá de tu cuenta cuando canceles el estado de cuenta — ese cargo registralo
+                con la categoría &ldquo;Pago estado de cuenta TC&rdquo; (no como un gasto nuevo, ya lo contaste acá).
               </p>
             </div>
           )}
