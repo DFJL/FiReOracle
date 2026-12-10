@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import { ChevronDown, ChevronUp, Trash2, Sparkles } from 'lucide-react'
 import {
   addCreditCardCharge, addCreditCardChargesBulk, deleteCreditCardCharge, payCreditCardChargesBatch,
-  getImportDraft, saveImportDraft, deleteImportDraft, updateChargeClassification,
+  getImportDraft, saveImportDraft, deleteImportDraft, updateChargeClassification, updateChargeExchangeRate,
   type AddCreditCardChargeInput, type AddCreditCardChargeResult, type ImportDraftRow,
 } from '@/app/actions/creditCards'
 import { updateTransactionEnvelopeLink, type DuplicateHit } from '@/app/actions/transactions'
@@ -38,15 +38,22 @@ function ChargeClassificationEditor({
   const [categoryCode, setCategoryCode] = useState(charge.category_code ?? '')
   const [envelopeId, setEnvelopeId] = useState(charge.suggested_envelope_id ?? '')
   const [aguinaldoId, setAguinaldoId] = useState(charge.aguinaldo_allocation_id ?? '')
+  const [fxRate, setFxRate] = useState(charge.exchange_rate_used != null ? String(charge.exchange_rate_used) : '')
   const [isPending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
 
   const rowYear = aguinaldoYearFor(charge.date)
   const yearOptions = aguinaldoOptions.filter(a => a.year === rowYear)
   const inp = 'w-full bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1 text-[10px] text-zinc-200'
+  // Paying a charge books an envelope withdrawal at its current CRC amount —
+  // editing the rate afterward would desync that from the sobre, so this is
+  // only offered while still pending (see updateChargeExchangeRate).
+  const canEditFx = charge.currency_code === 'USD' && charge.status === 'pending'
 
   function save() {
     setError(null)
+    const newRate = parseFloat(fxRate.replace(/,/g, ''))
+    if (canEditFx && (!newRate || newRate <= 0)) { setError('Tipo de cambio inválido'); return }
     startTransition(async () => {
       const res = await updateChargeClassification({
         id: charge.id,
@@ -55,6 +62,10 @@ function ChargeClassificationEditor({
         aguinaldo_allocation_id: aguinaldoId || null,
       })
       if (res.error) { setError(res.error); return }
+      if (canEditFx && newRate !== charge.exchange_rate_used) {
+        const fxRes = await updateChargeExchangeRate([charge.id], newRate)
+        if (fxRes.error) { setError(fxRes.error); return }
+      }
       onSaved()
     })
   }
@@ -76,6 +87,12 @@ function ChargeClassificationEditor({
           <option value="">🎁 Sin aguinaldo</option>
           {yearOptions.map(a => <option key={a.id} value={a.id}>🎁 {a.year} · {a.label}</option>)}
         </select>
+      )}
+      {canEditFx && (
+        <div>
+          <p className="text-[8px] text-zinc-600 uppercase mb-0.5">Tipo de cambio</p>
+          <input type="number" step="any" value={fxRate} onChange={e => setFxRate(e.target.value)} placeholder="530" className={inp} />
+        </div>
       )}
       {error && <p className="text-[9px] text-rose-400">{error}</p>}
       <div className="flex gap-2">
@@ -650,6 +667,9 @@ function SobrePayGroup({
   const [error, setError] = useState<string | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [groupFxRate, setGroupFxRate] = useState('')
+  const [fxPending, startFxTransition] = useTransition()
+  const [fxError, setFxError] = useState<string | null>(null)
   const allCheckRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -677,6 +697,18 @@ function SobrePayGroup({
   }
   function toggleAll() {
     setChecked(checked.size === group.charges.length ? new Set() : new Set(group.charges.map(c => c.id)))
+  }
+
+  function applyGroupFx() {
+    const rate = parseFloat(groupFxRate.replace(/,/g, ''))
+    if (!rate || rate <= 0) { setFxError('Tipo de cambio inválido'); return }
+    setFxError(null)
+    startFxTransition(async () => {
+      const res = await updateChargeExchangeRate(group.charges.map(c => c.id), rate)
+      if (res.error) { setFxError(res.error); return }
+      setGroupFxRate('')
+      onChanged()
+    })
   }
 
   const fmtAmt = group.currency === 'USD' ? fmtUSD : fmtCRC
@@ -716,6 +748,22 @@ function SobrePayGroup({
         </td>
         <td className="px-3 py-1.5 text-right text-[10px] font-bold text-amber-400 whitespace-nowrap">{fmtAmt(groupTotal)}</td>
       </tr>
+      {group.currency === 'USD' && (
+        <tr className="bg-white/[0.015]">
+          <td colSpan={4} className="px-3 py-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[9px] text-zinc-600">Tipo de cambio para los {group.charges.length} cargos:</span>
+              <input type="number" step="any" value={groupFxRate} onChange={e => setGroupFxRate(e.target.value)}
+                placeholder="530" className="w-20 bg-white/[0.06] border border-white/[0.08] rounded px-2 py-1 text-[10px] text-zinc-300 focus:outline-none focus:border-[#a3e635]/40" />
+              <button onClick={applyGroupFx} disabled={fxPending || !groupFxRate}
+                className="px-2.5 py-1 rounded bg-[#a3e635]/15 text-[#a3e635] text-[9px] font-black disabled:opacity-50 transition-colors">
+                {fxPending ? '...' : 'Aplicar a todo el grupo'}
+              </button>
+              {fxError && <span className="text-[9px] text-rose-400">{fxError}</span>}
+            </div>
+          </td>
+        </tr>
+      )}
       {group.charges.map(c => (
         <Fragment key={c.id}>
           <tr className={`border-t border-white/[0.03] transition-opacity ${checked.has(c.id) ? '' : 'opacity-50'}`}>

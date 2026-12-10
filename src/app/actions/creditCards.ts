@@ -256,6 +256,50 @@ export async function updateChargeClassification(input: UpdateChargeClassificati
   return { error: null }
 }
 
+// Lets the user correct the tipo de cambio used for one or more USD charges
+// after the fact (e.g. the rate typed at import time was off, or wasn't
+// filled in yet) — amount_usd is the source of truth, so the CRC amount is
+// always recomputed from it rather than nudged directly. Skips charges that
+// are already paid: paying one books an envelope_movements withdrawal at the
+// OLD crc amount, and changing the transaction's amount afterward would
+// desync the sobre's balance from what was actually withdrawn.
+export async function updateChargeExchangeRate(ids: string[], rate: number): Promise<{ error: string | null }> {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'No autenticado' }
+  if (!rate || rate <= 0) return { error: 'Tipo de cambio inválido' }
+  if (ids.length === 0) return { error: null }
+
+  const admin = createAdminClient()
+  const { data: rows } = await admin
+    .from('transactions')
+    .select('id, currency_code, amount_usd')
+    .eq('user_id', user.id)
+    .in('id', ids)
+  if (!rows || rows.length === 0) return { error: 'No encontrado' }
+
+  const { data: paidLinks } = await admin
+    .from('envelope_movements')
+    .select('source_tx_id')
+    .in('source_tx_id', ids)
+  const paidIds = new Set((paidLinks ?? []).map(m => m.source_tx_id as string))
+
+  for (const row of rows) {
+    if (row.currency_code !== 'USD') continue
+    if (paidIds.has(row.id)) continue
+    const newAmount = Number(row.amount_usd) * rate
+    const { error } = await admin
+      .from('transactions')
+      .update({ amount: newAmount, exchange_rate_used: rate })
+      .eq('id', row.id)
+      .eq('user_id', user.id)
+    if (error) return { error: error.message }
+  }
+
+  revalidatePath('/tarjetas')
+  return { error: null }
+}
+
 // Server-persisted draft of an in-progress statement import — one per card.
 // Survives a refresh, a re-run of the AI parse, or coming back days later
 // to finish classifying the rest. Also the landing spot a future "Bandeja

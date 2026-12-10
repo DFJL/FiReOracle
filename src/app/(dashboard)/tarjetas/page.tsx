@@ -16,6 +16,7 @@ export type CardCharge = {
   amount: number           // always CRC (same convention as /transactions)
   currency_code: string
   amount_usd: number | null
+  exchange_rate_used: number | null
   notes: string | null
   status: 'pending' | 'paid'
   paid_envelope_id: string | null
@@ -72,7 +73,7 @@ export default async function TarjetasPage() {
 
   const { data: txRows } = cardIds.length > 0
     ? await admin.from('transactions')
-        .select('id, date, vendor, concept, category_code, amount, currency_code, amount_usd, account_id, notes, suggested_envelope_id')
+        .select('id, date, vendor, concept, category_code, amount, currency_code, amount_usd, exchange_rate_used, account_id, notes, suggested_envelope_id')
         .eq('user_id', user.id)
         .in('account_id', cardIds)
         .eq('movement_type', 'expense')
@@ -123,6 +124,7 @@ export default async function TarjetasPage() {
       amount: Number(tx.amount),
       currency_code: tx.currency_code ?? 'CRC',
       amount_usd: tx.amount_usd !== null ? Number(tx.amount_usd) : null,
+      exchange_rate_used: tx.exchange_rate_used !== null && tx.exchange_rate_used !== undefined ? Number(tx.exchange_rate_used) : null,
       notes: tx.notes,
       status: paidEnvelopeId ? 'paid' : 'pending',
       paid_envelope_id: paidEnvelopeId,
