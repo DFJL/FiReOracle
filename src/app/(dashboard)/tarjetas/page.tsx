@@ -20,6 +20,7 @@ export type CardCharge = {
   paid_envelope_id: string | null
   paid_envelope_name: string | null
   aguinaldo_label: string | null
+  aguinaldo_allocation_id: string | null
   suggested_envelope_id: string | null
   suggested_envelope_name: string | null
 }
@@ -91,11 +92,14 @@ export default async function TarjetasPage() {
     : [{ data: [] as never[] }, { data: [] as never[] }]
 
   const aguinaldoLabelByTx: Record<string, string> = {}
+  const aguinaldoAllocationIdByTx: Record<string, string> = {}
   for (const it of aguItems ?? []) {
     const txId = (it as { linked_transaction_id?: string | null }).linked_transaction_id
+    const allocationId = (it as { allocation_id?: string | null }).allocation_id
     const alloc = (it as { aguinaldo_allocations?: { label?: string } | { label?: string }[] | null }).aguinaldo_allocations
     const label = Array.isArray(alloc) ? alloc[0]?.label : alloc?.label
     if (txId && label) aguinaldoLabelByTx[txId] = label
+    if (txId && allocationId) aguinaldoAllocationIdByTx[txId] = allocationId
   }
 
   const envelopeNameById: Record<string, string> = {}
@@ -123,6 +127,7 @@ export default async function TarjetasPage() {
       paid_envelope_id: paidEnvelopeId,
       paid_envelope_name: paidEnvelopeId ? (envelopeNameById[paidEnvelopeId] ?? null) : null,
       aguinaldo_label: aguinaldoLabelByTx[tx.id] ?? null,
+      aguinaldo_allocation_id: aguinaldoAllocationIdByTx[tx.id] ?? null,
       suggested_envelope_id: suggestedEnvelopeId,
       suggested_envelope_name: suggestedEnvelopeId ? (envelopeNameById[suggestedEnvelopeId] ?? null) : null,
     }

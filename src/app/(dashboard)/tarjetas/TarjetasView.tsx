@@ -1,11 +1,11 @@
 'use client'
 
-import { useState, useTransition, useRef, useEffect } from 'react'
+import { useState, useTransition, useRef, useEffect, Fragment } from 'react'
 import { useRouter } from 'next/navigation'
 import { ChevronDown, ChevronUp, Trash2, Sparkles } from 'lucide-react'
 import {
   addCreditCardCharge, addCreditCardChargesBulk, deleteCreditCardCharge, payCreditCardChargesBatch,
-  getImportDraft, saveImportDraft, deleteImportDraft,
+  getImportDraft, saveImportDraft, deleteImportDraft, updateChargeClassification,
   type AddCreditCardChargeInput, type AddCreditCardChargeResult, type ImportDraftRow,
 } from '@/app/actions/creditCards'
 import { updateTransactionEnvelopeLink, type DuplicateHit } from '@/app/actions/transactions'
@@ -23,13 +23,16 @@ function today() {
 }
 
 function ChargeRow({
-  charge, leafEnvelopes, onChanged,
+  charge, leafEnvelopes, categories, aguinaldoOptions, onChanged,
 }: {
   charge: CardCharge
   leafEnvelopes: LeafEnvelope[]
+  categories: CategoryOption[]
+  aguinaldoOptions: AguinaldoAllocationOption[]
   onChanged: () => void
 }) {
   const [payOpen, setPayOpen] = useState(false)
+  const [editOpen, setEditOpen] = useState(false)
   // Pre-fill from the "sobre sugerido" hint set during entry/import — still
   // just a suggestion, the user can change it before confirming the pay.
   const [envelopeId, setEnvelopeId] = useState(charge.suggested_envelope_id ?? '')
@@ -90,6 +93,9 @@ function ChargeRow({
               Pendiente · Pagar
             </button>
           )}
+          <button onClick={() => setEditOpen(o => !o)} className="block mt-1 ml-auto text-[8px] text-zinc-600 hover:text-zinc-300">
+            ✏️ editar
+          </button>
         </div>
       </div>
 
@@ -112,7 +118,85 @@ function ChargeRow({
           </button>
         </div>
       )}
+      {editOpen && (
+        <div className="mt-2 pt-2 border-t border-white/[0.04]">
+          <ChargeClassificationEditor
+            charge={charge} categories={categories} aguinaldoOptions={aguinaldoOptions} leafEnvelopes={leafEnvelopes}
+            onSaved={() => { setEditOpen(false); onChanged() }}
+            onCancel={() => setEditOpen(false)}
+          />
+        </div>
+      )}
       {error && <p className="text-[9px] text-rose-400 mt-1">{error}</p>}
+    </div>
+  )
+}
+
+// Fixes a single charge's categoría / sobre sugerido / aguinaldo after the
+// fact — an AI-assisted import can mislabel a row, and re-running the whole
+// statement import just to fix one line would be worse than a quick edit.
+function ChargeClassificationEditor({
+  charge, categories, aguinaldoOptions, leafEnvelopes, onSaved, onCancel,
+}: {
+  charge: CardCharge
+  categories: CategoryOption[]
+  aguinaldoOptions: AguinaldoAllocationOption[]
+  leafEnvelopes: LeafEnvelope[]
+  onSaved: () => void
+  onCancel: () => void
+}) {
+  const [categoryCode, setCategoryCode] = useState(charge.category_code ?? '')
+  const [envelopeId, setEnvelopeId] = useState(charge.suggested_envelope_id ?? '')
+  const [aguinaldoId, setAguinaldoId] = useState(charge.aguinaldo_allocation_id ?? '')
+  const [isPending, startTransition] = useTransition()
+  const [error, setError] = useState<string | null>(null)
+
+  const rowYear = aguinaldoYearFor(charge.date)
+  const yearOptions = aguinaldoOptions.filter(a => a.year === rowYear)
+  const inp = 'w-full bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1 text-[10px] text-zinc-200'
+
+  function save() {
+    setError(null)
+    startTransition(async () => {
+      const res = await updateChargeClassification({
+        id: charge.id,
+        category_code: categoryCode,
+        suggested_envelope_id: envelopeId,
+        aguinaldo_allocation_id: aguinaldoId || null,
+      })
+      if (res.error) { setError(res.error); return }
+      onSaved()
+    })
+  }
+
+  return (
+    <div className="space-y-1.5 p-2 bg-white/[0.03] rounded-lg border border-white/[0.08]">
+      <select value={categoryCode} onChange={e => setCategoryCode(e.target.value)} className={inp}>
+        <option value="">Categoría…</option>
+        {categories.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
+      </select>
+      <select value={envelopeId} onChange={e => setEnvelopeId(e.target.value)} className={inp}>
+        <option value="">💭 Sobre sugerido (opcional)</option>
+        {leafEnvelopes.map(e => (
+          <option key={e.id} value={e.id}>{e.displayName}{e.custodio ? ` (${e.custodio})` : ''}</option>
+        ))}
+      </select>
+      {(yearOptions.length > 0 || charge.aguinaldo_allocation_id) && (
+        <select value={aguinaldoId} onChange={e => setAguinaldoId(e.target.value)} className={inp}>
+          <option value="">🎁 Sin aguinaldo</option>
+          {yearOptions.map(a => <option key={a.id} value={a.id}>🎁 {a.year} · {a.label}</option>)}
+        </select>
+      )}
+      {error && <p className="text-[9px] text-rose-400">{error}</p>}
+      <div className="flex gap-2">
+        <button onClick={save} disabled={isPending}
+          className="flex-1 py-1 rounded bg-[#a3e635]/15 text-[#a3e635] text-[10px] font-black disabled:opacity-50">
+          {isPending ? '...' : 'Guardar'}
+        </button>
+        <button onClick={onCancel} className="px-3 py-1 rounded bg-white/[0.06] text-zinc-400 text-[10px]">
+          Cancelar
+        </button>
+      </div>
     </div>
   )
 }
@@ -662,16 +746,19 @@ type PendingGroup = {
 // before hitting "Pagar" is the individual case — same idea as /presupuesto's
 // plan de transferencias, where batch and individual share one mechanism.
 function SobrePayGroup({
-  group, leafEnvelopes, onChanged,
+  group, leafEnvelopes, categories, aguinaldoOptions, onChanged,
 }: {
   group: PendingGroup
   leafEnvelopes: LeafEnvelope[]
+  categories: CategoryOption[]
+  aguinaldoOptions: AguinaldoAllocationOption[]
   onChanged: () => void
 }) {
   const [checked, setChecked] = useState<Set<string>>(new Set())
   const [payEnvelopeId, setPayEnvelopeId] = useState(group.envelopeId ?? '')
   const [isPending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
+  const [editingId, setEditingId] = useState<string | null>(null)
   const allCheckRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -729,19 +816,38 @@ function SobrePayGroup({
         <td className="px-3 py-1.5 text-right text-[10px] font-bold text-amber-400 whitespace-nowrap">{fmtAmt(groupTotal)}</td>
       </tr>
       {group.charges.map(c => (
-        <tr key={c.id} className={`border-t border-white/[0.03] transition-opacity ${checked.has(c.id) ? '' : 'opacity-50'}`}>
-          <td className="px-3 py-1 w-7">
-            <input type="checkbox" checked={checked.has(c.id)} onChange={() => toggle(c.id)} className="accent-[#a3e635] w-3 h-3 cursor-pointer" />
-          </td>
-          <td className="px-2 py-1 text-[9px] text-zinc-500 whitespace-nowrap">{c.date}</td>
-          <td className="px-2 py-1 text-[10px] text-zinc-300">
-            <span className="truncate block max-w-[180px]">{c.vendor || c.concept || '—'}</span>
-            <span className="text-[8px] text-zinc-600">
-              {c.category_code ?? 'sin categoría'}{c.aguinaldo_label && <span className="text-[#a3e635]/70"> · 🎁 {c.aguinaldo_label}</span>}
-            </span>
-          </td>
-          <td className="px-3 py-1 text-right tabular-nums text-[10px] text-zinc-200 whitespace-nowrap">{fmtAmt(displayAmt(c))}</td>
-        </tr>
+        <Fragment key={c.id}>
+          <tr className={`border-t border-white/[0.03] transition-opacity ${checked.has(c.id) ? '' : 'opacity-50'}`}>
+            <td className="px-3 py-1 w-7">
+              <input type="checkbox" checked={checked.has(c.id)} onChange={() => toggle(c.id)} className="accent-[#a3e635] w-3 h-3 cursor-pointer" />
+            </td>
+            <td className="px-2 py-1 text-[9px] text-zinc-500 whitespace-nowrap">{c.date}</td>
+            <td className="px-2 py-1 text-[10px] text-zinc-300">
+              <span className="truncate block max-w-[180px]">{c.vendor || c.concept || '—'}</span>
+              <span className="text-[8px] text-zinc-600">
+                {c.category_code ?? 'sin categoría'}{c.aguinaldo_label && <span className="text-[#a3e635]/70"> · 🎁 {c.aguinaldo_label}</span>}
+              </span>
+            </td>
+            <td className="px-3 py-1 text-right tabular-nums text-[10px] text-zinc-200 whitespace-nowrap">
+              {fmtAmt(displayAmt(c))}
+              <button onClick={() => setEditingId(id => id === c.id ? null : c.id)} title="Editar clasificación"
+                className="block ml-auto text-[8px] text-zinc-600 hover:text-zinc-300">
+                ✏️
+              </button>
+            </td>
+          </tr>
+          {editingId === c.id && (
+            <tr className="border-t border-white/[0.03]">
+              <td colSpan={4} className="px-3 py-2">
+                <ChargeClassificationEditor
+                  charge={c} categories={categories} aguinaldoOptions={aguinaldoOptions} leafEnvelopes={leafEnvelopes}
+                  onSaved={() => { setEditingId(null); onChanged() }}
+                  onCancel={() => setEditingId(null)}
+                />
+              </td>
+            </tr>
+          )}
+        </Fragment>
       ))}
       <tr className="border-t border-white/[0.04] bg-white/[0.01]">
         <td colSpan={4} className="px-3 py-2">
@@ -766,10 +872,12 @@ function SobrePayGroup({
 }
 
 function PendingChargesTable({
-  pending, leafEnvelopes, onChanged,
+  pending, leafEnvelopes, categories, aguinaldoOptions, onChanged,
 }: {
   pending: CardCharge[]
   leafEnvelopes: LeafEnvelope[]
+  categories: CategoryOption[]
+  aguinaldoOptions: AguinaldoAllocationOption[]
   onChanged: () => void
 }) {
   const groups: PendingGroup[] = []
@@ -791,7 +899,9 @@ function PendingChargesTable({
     <div className="rounded-xl border border-white/[0.06] overflow-x-auto">
       <table className="w-full">
         <tbody>
-          {groups.map(g => <SobrePayGroup key={g.key} group={g} leafEnvelopes={leafEnvelopes} onChanged={onChanged} />)}
+          {groups.map(g => (
+            <SobrePayGroup key={g.key} group={g} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} onChanged={onChanged} />
+          ))}
         </tbody>
       </table>
     </div>
@@ -833,14 +943,16 @@ function CardSection({ card, leafEnvelopes, categories, aguinaldoOptions }: { ca
           {pending.length > 0 && (
             <div className="space-y-2">
               <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em]">Pendientes de pagar ({pending.length})</p>
-              <PendingChargesTable pending={pending} leafEnvelopes={leafEnvelopes} onChanged={router.refresh} />
+              <PendingChargesTable pending={pending} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} onChanged={router.refresh} />
             </div>
           )}
 
           {paid.length > 0 && (
             <div className="space-y-2">
               <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em]">Ya pagados ({paid.length})</p>
-              {paid.map(c => <ChargeRow key={c.id} charge={c} leafEnvelopes={leafEnvelopes} onChanged={router.refresh} />)}
+              {paid.map(c => (
+                <ChargeRow key={c.id} charge={c} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} onChanged={router.refresh} />
+              ))}
             </div>
           )}
 

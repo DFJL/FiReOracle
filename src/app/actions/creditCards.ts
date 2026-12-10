@@ -51,6 +51,52 @@ export type AddCreditCardChargeResult = {
   duplicates?: DuplicateHit[]  // non-empty + no id/error means: "looks like a dupe, confirm with force:true to save anyway"
 }
 
+// Shared by the initial import and by later individual edits: if an
+// unlinked bitácora item already matches this allocation/currency/amount
+// (e.g. tagged by hand while planning, before the statement existed), link
+// this transaction to it instead of inserting a second row for the same
+// spend. `amount` is in the item's OWN currency (USD stays USD) — never the
+// CRC-converted figure, which would bake the day's exchange rate into what
+// should be a stable USD amount and break the match on the next import.
+async function linkOrCreateAguinaldoItem(
+  admin: ReturnType<typeof createAdminClient>,
+  userId: string,
+  allocationId: string,
+  date: string,
+  description: string,
+  amount: number,
+  currencyCode: 'CRC' | 'USD',
+  txId: string,
+): Promise<{ error: string | null }> {
+  const { data: existingItem } = await admin
+    .from('aguinaldo_allocation_items')
+    .select('id')
+    .eq('user_id', userId)
+    .eq('allocation_id', allocationId)
+    .eq('currency_code', currencyCode)
+    .is('linked_transaction_id', null)
+    .gte('amount', amount - 0.01)
+    .lte('amount', amount + 0.01)
+    .limit(1)
+    .maybeSingle()
+
+  if (existingItem) {
+    const { error } = await admin.from('aguinaldo_allocation_items').update({ linked_transaction_id: txId }).eq('id', existingItem.id)
+    return { error: error?.message ?? null }
+  }
+  const { error } = await admin.from('aguinaldo_allocation_items').insert({
+    user_id: userId,
+    allocation_id: allocationId,
+    item_date: date,
+    description,
+    amount,
+    currency_code: currencyCode,
+    executed: false,
+    linked_transaction_id: txId,
+  })
+  return { error: error?.message ?? null }
+}
+
 // A credit card charge is booked as a real expense the moment it happens
 // (same as any other gasto) but deliberately WITHOUT a debit_envelope_id —
 // the cash hasn't left any sobre yet, it's a liability until the statement
@@ -122,17 +168,12 @@ export async function addCreditCardCharge(input: AddCreditCardChargeInput): Prom
       }
     }
 
-    const { error: aguErr } = await admin.from('aguinaldo_allocation_items').insert({
-      user_id: user.id,
-      allocation_id: input.aguinaldo_allocation_id,
-      item_date: input.date,
-      description: input.concept || input.vendor,
-      amount: crcAmount,
-      currency_code: input.currency_code,
-      executed: false,
-      linked_transaction_id: result.id,
-    })
-    if (aguErr) return { error: `Transacción creada, pero falló el registro en bitácora de aguinaldo: ${aguErr.message}`, id: result.id }
+    const nativeAmount = isUSD ? input.amount : crcAmount
+    const { error: aguErr } = await linkOrCreateAguinaldoItem(
+      admin, user.id, input.aguinaldo_allocation_id, input.date,
+      input.concept || input.vendor, nativeAmount, input.currency_code, result.id,
+    )
+    if (aguErr) return { error: `Transacción creada, pero falló el registro en bitácora de aguinaldo: ${aguErr}`, id: result.id }
   }
 
   revalidatePath('/tarjetas')
@@ -151,6 +192,68 @@ export async function addCreditCardChargesBulk(
   }
   revalidatePath('/tarjetas')
   return results
+}
+
+export type UpdateChargeClassificationInput = {
+  id: string
+  category_code?: string | null              // '' / null clears it
+  suggested_envelope_id?: string | null       // '' / null clears it
+  aguinaldo_allocation_id?: string | null     // '' / null removes the bitácora link entirely
+}
+
+// Fixes a charge's category/sobre-sugerido/aguinaldo tag after the fact —
+// an import (manual or AI-assisted) can mislabel a row, and the user needs
+// a way to correct just that one charge without re-importing the whole
+// statement. Each field is only touched when present in the input.
+export async function updateChargeClassification(input: UpdateChargeClassificationInput): Promise<{ error: string | null }> {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'No autenticado' }
+
+  const admin = createAdminClient()
+  const { data: tx } = await admin
+    .from('transactions')
+    .select('date, amount, currency_code, amount_usd, concept, vendor')
+    .eq('id', input.id)
+    .eq('user_id', user.id)
+    .maybeSingle()
+  if (!tx) return { error: 'Transacción no encontrada' }
+
+  if (input.category_code !== undefined || input.suggested_envelope_id !== undefined) {
+    const patch: { category_code?: string | null; suggested_envelope_id?: string | null } = {}
+    if (input.category_code !== undefined) patch.category_code = input.category_code || null
+    if (input.suggested_envelope_id !== undefined) patch.suggested_envelope_id = input.suggested_envelope_id || null
+    const { error } = await admin.from('transactions').update(patch as never).eq('id', input.id).eq('user_id', user.id)
+    if (error) return { error: error.message }
+  }
+
+  if (input.aguinaldo_allocation_id !== undefined) {
+    // Always clear the old link first — whether we're removing the tag or
+    // moving it to a different allocation, the stale row shouldn't linger.
+    await admin.from('aguinaldo_allocation_items').delete().eq('user_id', user.id).eq('linked_transaction_id', input.id)
+
+    if (input.aguinaldo_allocation_id) {
+      const { data: allocation } = await admin
+        .from('aguinaldo_allocations')
+        .select('year')
+        .eq('id', input.aguinaldo_allocation_id)
+        .maybeSingle()
+      const date = tx.date as string
+      if (allocation && allocation.year !== aguinaldoYearFor(date)) {
+        return { error: `La fecha ${date} pertenece al ciclo ${aguinaldoYearFor(date)}, no al ${allocation.year} de esa asignación.` }
+      }
+      const isUSD = tx.currency_code === 'USD'
+      const nativeAmount = isUSD ? Number(tx.amount_usd) : Number(tx.amount)
+      const { error: aguErr } = await linkOrCreateAguinaldoItem(
+        admin, user.id, input.aguinaldo_allocation_id, date,
+        (tx.concept as string) || (tx.vendor as string), nativeAmount, tx.currency_code as 'CRC' | 'USD', input.id,
+      )
+      if (aguErr) return { error: aguErr }
+    }
+  }
+
+  revalidatePath('/tarjetas')
+  return { error: null }
 }
 
 // Server-persisted draft of an in-progress statement import — one per card.
