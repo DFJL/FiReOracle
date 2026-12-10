@@ -395,6 +395,9 @@ function StatementBanner({ item, creditCardAccounts }: { item: InboxItem; credit
         <Mail size={14} className="mt-0.5 shrink-0 text-amber-400" />
         <div className="flex-1 min-w-0">
           <p className="text-xs font-semibold text-zinc-200 truncate">{item.raw_subject ?? '(sin asunto)'}</p>
+          {item.raw_sender && (
+            <p className="text-[10px] text-zinc-500 truncate mt-0.5">De: {item.raw_sender}</p>
+          )}
           <p className="text-[10px] text-amber-400/90 mt-0.5">📋 Estado de cuenta detectado</p>
         </div>
       </div>

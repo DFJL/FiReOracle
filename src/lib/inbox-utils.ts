@@ -9,18 +9,20 @@ export type MatchedAccountRef = { id: string; name: string; account_type: string
 // registered accounts happen to share the same last4, never to reject a
 // match outright (an unmapped domain or missing custodio just means "can't
 // confirm", not "wrong").
-const BANK_DOMAIN_ALIASES: { domain: string; aliases: string[] }[] = [
-  { domain: 'baccredomatic.com', aliases: ['bac'] },
-  { domain: 'bncr.fi.cr',        aliases: ['banco nacional', 'bncr', 'bn'] },
-  { domain: 'banconal.fi.cr',    aliases: ['banco nacional', 'bncr', 'bn'] },
-  { domain: 'bancobcr.com',      aliases: ['bcr', 'banco de costa rica'] },
-  { domain: 'bcr.fi.cr',         aliases: ['bcr', 'banco de costa rica'] },
-  { domain: 'scotiabankcr.com',  aliases: ['scotia'] },
-  { domain: 'popular.fi.cr',     aliases: ['popular'] },
-  { domain: 'bpdc.fi.cr',        aliases: ['popular'] },
-  { domain: 'davivienda.com',    aliases: ['davivienda', 'davi'] },
-  { domain: 'promerica.fi.cr',   aliases: ['promerica'] },
-  { domain: 'cathay.fi.cr',      aliases: ['cathay'] },
+const BANK_DOMAIN_ALIASES: { domains: string[]; aliases: string[] }[] = [
+  // Banks send from more than one TLD/subdomain (.com, .cr, .fi.cr) — list
+  // every variant actually seen, rather than assuming one.
+  { domains: ['baccredomatic.com', 'baccredomatic.cr'], aliases: ['bac'] },
+  { domains: ['bncr.fi.cr'],        aliases: ['banco nacional', 'bncr', 'bn'] },
+  { domains: ['banconal.fi.cr'],    aliases: ['banco nacional', 'bncr', 'bn'] },
+  { domains: ['bancobcr.com'],      aliases: ['bcr', 'banco de costa rica'] },
+  { domains: ['bcr.fi.cr'],         aliases: ['bcr', 'banco de costa rica'] },
+  { domains: ['scotiabankcr.com'],  aliases: ['scotia'] },
+  { domains: ['popular.fi.cr'],     aliases: ['popular'] },
+  { domains: ['bpdc.fi.cr'],        aliases: ['popular'] },
+  { domains: ['davivienda.com'],    aliases: ['davivienda', 'davi'] },
+  { domains: ['promerica.fi.cr'],   aliases: ['promerica'] },
+  { domains: ['cathay.fi.cr'],      aliases: ['cathay'] },
 ]
 
 export function extractSenderDomain(rawSender: string | null | undefined): string | null {
@@ -31,7 +33,7 @@ export function extractSenderDomain(rawSender: string | null | undefined): strin
 
 function custodioMatchesDomain(custodio: string | null, domain: string | null | undefined): boolean {
   if (!custodio || !domain) return true
-  const bank = BANK_DOMAIN_ALIASES.find(b => domain.endsWith(b.domain))
+  const bank = BANK_DOMAIN_ALIASES.find(b => b.domains.some(d => domain.endsWith(d)))
   if (!bank) return true
   const c = custodio.toLowerCase()
   return bank.aliases.some(a => c.includes(a))
@@ -118,7 +120,7 @@ export function matchCreditCardAccountByDomain(
 // pass — so it only returns true on an actual alias hit.
 function custodioMatchesDomainStrict(custodio: string | null, domain: string | null | undefined): boolean {
   if (!custodio || !domain) return false
-  const bank = BANK_DOMAIN_ALIASES.find(b => domain.endsWith(b.domain))
+  const bank = BANK_DOMAIN_ALIASES.find(b => b.domains.some(d => domain.endsWith(d)))
   if (!bank) return false
   const c = custodio.toLowerCase()
   return bank.aliases.some(a => c.includes(a))
