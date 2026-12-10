@@ -41,6 +41,7 @@ export type AddCreditCardChargeInput = {
   category_code?: string
   notes?: string
   aguinaldo_allocation_id?: string  // optional: also logs this charge in the aguinaldo bitácora, linked back to the tx (no double-booking on re-import)
+  suggested_envelope_id?: string    // optional: which sobre/subsobre this will likely be paid from — a hint only, doesn't move money
   force?: boolean           // skip the duplicate check (user already confirmed it's not a dupe)
 }
 
@@ -100,6 +101,7 @@ export async function addCreditCardCharge(input: AddCreditCardChargeInput): Prom
     expense_group: groupGasto,
     category_code: input.category_code || undefined,
     account_id: input.account_id,
+    suggested_envelope_id: input.suggested_envelope_id || undefined,
     notes: input.notes,
   })
   if (result.error) return { error: result.error }
@@ -149,6 +151,72 @@ export async function addCreditCardChargesBulk(
   }
   revalidatePath('/tarjetas')
   return results
+}
+
+// Server-persisted draft of an in-progress statement import — one per card.
+// Survives a refresh, a re-run of the AI parse, or coming back days later
+// to finish classifying the rest. Also the landing spot a future "Bandeja
+// detected a statement email" flow would write into, so this same draft +
+// review UI handles both entry points instead of two separate mechanisms.
+export type ImportDraftRow = {
+  date: string
+  vendor: string
+  concept: string
+  amount: number
+  currency: 'CRC' | 'USD'
+  category_code: string
+  aguinaldo_id: string
+  suggested_envelope_id: string
+  excluded: boolean
+  is_credit: boolean
+}
+
+export async function getImportDraft(accountId: string): Promise<{ rows: ImportDraftRow[]; updated_at: string } | null> {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return null
+
+  const admin = createAdminClient()
+  const { data } = await admin
+    .from('credit_card_import_drafts')
+    .select('rows, updated_at')
+    .eq('user_id', user.id)
+    .eq('account_id', accountId)
+    .maybeSingle()
+
+  if (!data) return null
+  return { rows: data.rows as ImportDraftRow[], updated_at: data.updated_at }
+}
+
+export async function saveImportDraft(accountId: string, rows: ImportDraftRow[]): Promise<{ error: string | null }> {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'No autenticado' }
+
+  const admin = createAdminClient()
+  if (rows.length === 0) {
+    await admin.from('credit_card_import_drafts').delete().eq('user_id', user.id).eq('account_id', accountId)
+    return { error: null }
+  }
+
+  const { error } = await admin.from('credit_card_import_drafts').upsert({
+    user_id: user.id,
+    account_id: accountId,
+    rows,
+    updated_at: new Date().toISOString(),
+  }, { onConflict: 'user_id,account_id' })
+
+  return { error: error?.message ?? null }
+}
+
+export async function deleteImportDraft(accountId: string): Promise<{ error: string | null }> {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'No autenticado' }
+
+  const admin = createAdminClient()
+  const { error } = await admin.from('credit_card_import_drafts').delete().eq('user_id', user.id).eq('account_id', accountId)
+  return { error: error?.message ?? null }
 }
 
 export async function deleteCreditCardCharge(id: string): Promise<{ error: string | null }> {

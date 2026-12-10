@@ -86,6 +86,7 @@ export type CreateTransactionInput =
       is_survival_expense?: boolean
       investment_bucket_id?: string  // optional: paid straight from this bucket (e.g. a crypto debit card) — debits it like a liquidación
       account_id?: string  // optional: tag to a financial_accounts row (e.g. which credit card this was charged to)
+      suggested_envelope_id?: string  // optional: hint for which sobre will likely cover this once paid — does NOT debit anything (debit_envelope_id does that); just pre-fills the picker at pay time
       notes?: string
     } & CurrencyFields & SideEffects)
   | ({
@@ -303,6 +304,7 @@ export async function createTransaction(input: CreateTransactionInput) {
       category_code: input.category_code ?? null,
       investment_bucket_id: input.investment_bucket_id ?? null,
       account_id: input.account_id ?? null,
+      suggested_envelope_id: input.suggested_envelope_id ?? null,
       movement_type: 'expense',
       is_passive_income: false,
       is_settlement: input.is_settlement ?? false,

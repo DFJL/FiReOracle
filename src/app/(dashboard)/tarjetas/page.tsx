@@ -20,6 +20,8 @@ export type CardCharge = {
   paid_envelope_id: string | null
   paid_envelope_name: string | null
   aguinaldo_label: string | null
+  suggested_envelope_id: string | null
+  suggested_envelope_name: string | null
 }
 
 export type CardOverview = {
@@ -68,7 +70,7 @@ export default async function TarjetasPage() {
 
   const { data: txRows } = cardIds.length > 0
     ? await admin.from('transactions')
-        .select('id, date, vendor, concept, category_code, amount, currency_code, amount_usd, account_id, notes')
+        .select('id, date, vendor, concept, category_code, amount, currency_code, amount_usd, account_id, notes, suggested_envelope_id')
         .eq('user_id', user.id)
         .in('account_id', cardIds)
         .eq('movement_type', 'expense')
@@ -106,6 +108,7 @@ export default async function TarjetasPage() {
   const chargesByCard: Record<string, CardCharge[]> = {}
   for (const tx of txRows ?? []) {
     const paidEnvelopeId = envelopeIdByTx[tx.id] ?? null
+    const suggestedEnvelopeId = (tx as { suggested_envelope_id?: string | null }).suggested_envelope_id ?? null
     const charge: CardCharge = {
       id: tx.id,
       date: tx.date as string,
@@ -120,6 +123,8 @@ export default async function TarjetasPage() {
       paid_envelope_id: paidEnvelopeId,
       paid_envelope_name: paidEnvelopeId ? (envelopeNameById[paidEnvelopeId] ?? null) : null,
       aguinaldo_label: aguinaldoLabelByTx[tx.id] ?? null,
+      suggested_envelope_id: suggestedEnvelopeId,
+      suggested_envelope_name: suggestedEnvelopeId ? (envelopeNameById[suggestedEnvelopeId] ?? null) : null,
     }
     const accId = tx.account_id as string
     ;(chargesByCard[accId] ??= []).push(charge)

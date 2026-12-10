@@ -1,9 +1,11 @@
-// The app's aguinaldo cycle runs Dec of (year-1) through Nov of (year) —
-// the bonus itself lands in December of `year`. Mirrors the same math
-// /presupuesto uses (aguinaldoPeriodStart = `${year-1}-12-01`, end =
-// `${year}-11-30`), so a December charge always belongs to NEXT year's
-// cycle even though the calendar year hasn't turned yet.
+// NOTE: this is plain calendar year, NOT /presupuesto's Dec-rollover accrual
+// period (aguinaldoPeriodStart = `${year-1}-12-01`..`${year}-11-30`) — that
+// formula estimates which payout a given salary date's withholding counts
+// toward. aguinaldo_allocations.year, as actually used by the spending
+// bitácora (navidad/regalos/etc.), is the calendar year you receive AND
+// spend that bonus in — e.g. every allocation row created this session for
+// Christmas 2026 spending is tagged year=2026, December charges included.
+// Do not reintroduce the +1 rollover here without re-checking real data.
 export function aguinaldoYearFor(dateStr: string): number {
-  const [y, m] = dateStr.split('-').map(Number)
-  return m === 12 ? y + 1 : y
+  return parseInt(dateStr.slice(0, 4), 10)
 }

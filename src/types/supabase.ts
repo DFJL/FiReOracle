@@ -841,6 +841,45 @@ export type Database = {
         }
         Relationships: []
       }
+      credit_card_import_drafts: {
+        Row: {
+          account_id: string
+          created_at: string
+          id: string
+          rows: NonNullable<Json>
+          source: string
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          account_id: string
+          created_at?: string
+          id?: string
+          rows: NonNullable<Json>
+          source?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          account_id?: string
+          created_at?: string
+          id?: string
+          rows?: NonNullable<Json>
+          source?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "credit_card_import_drafts_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "financial_accounts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       crypto_portfolio_links: {
         Row: {
           bucket_id: string
@@ -2612,6 +2651,7 @@ export type Database = {
           period_cut: string | null
           raw_label: string | null
           source: string
+          suggested_envelope_id: string | null
           updated_at: string
           user_id: string | null
           vendor: string | null
@@ -2650,6 +2690,7 @@ export type Database = {
           period_cut?: string | null
           raw_label?: string | null
           source?: string
+          suggested_envelope_id?: string | null
           updated_at?: string
           user_id?: string | null
           vendor?: string | null
@@ -2687,6 +2728,7 @@ export type Database = {
           period_cut?: string | null
           raw_label?: string | null
           source?: string
+          suggested_envelope_id?: string | null
           updated_at?: string
           user_id?: string | null
           vendor?: string | null
@@ -2698,7 +2740,7 @@ export type Database = {
             foreignKeyName: "transactions_account_id_fkey"
             columns: ["account_id"]
             isOneToOne: false
-            referencedRelation: "accounts"
+            referencedRelation: "financial_accounts"
             referencedColumns: ["id"]
           },
           {
@@ -2734,6 +2776,13 @@ export type Database = {
             columns: ["parent_transaction_id"]
             isOneToOne: false
             referencedRelation: "transactions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "transactions_suggested_envelope_id_fkey"
+            columns: ["suggested_envelope_id"]
+            isOneToOne: false
+            referencedRelation: "savings_envelopes"
             referencedColumns: ["id"]
           },
         ]

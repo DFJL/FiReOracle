@@ -5,7 +5,8 @@ import { useRouter } from 'next/navigation'
 import { ChevronDown, ChevronUp, Trash2, Sparkles } from 'lucide-react'
 import {
   addCreditCardCharge, addCreditCardChargesBulk, deleteCreditCardCharge,
-  type AddCreditCardChargeInput, type AddCreditCardChargeResult,
+  getImportDraft, saveImportDraft, deleteImportDraft,
+  type AddCreditCardChargeInput, type AddCreditCardChargeResult, type ImportDraftRow,
 } from '@/app/actions/creditCards'
 import { updateTransactionEnvelopeLink, type DuplicateHit } from '@/app/actions/transactions'
 import { aguinaldoYearFor } from '@/lib/aguinaldoYear'
@@ -29,7 +30,9 @@ function ChargeRow({
   onChanged: () => void
 }) {
   const [payOpen, setPayOpen] = useState(false)
-  const [envelopeId, setEnvelopeId] = useState('')
+  // Pre-fill from the "sobre sugerido" hint set during entry/import — still
+  // just a suggestion, the user can change it before confirming the pay.
+  const [envelopeId, setEnvelopeId] = useState(charge.suggested_envelope_id ?? '')
   const [isPending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
 
@@ -70,6 +73,9 @@ function ChargeRow({
             {charge.date} · {charge.category_code ?? 'sin categoría'}
             {charge.aguinaldo_label && <span className="text-[#a3e635]/70"> · 🎁 {charge.aguinaldo_label}</span>}
           </p>
+          {charge.status === 'pending' && charge.suggested_envelope_name && (
+            <p className="text-[8px] text-zinc-600 mt-0.5">💭 sugerido: {charge.suggested_envelope_name}</p>
+          )}
         </div>
         <div className="text-right shrink-0">
           <p className="text-[13px] font-black tabular-nums text-zinc-200">{displayAmount}</p>
@@ -112,11 +118,12 @@ function ChargeRow({
 }
 
 function AddChargeForm({
-  accountId, categories, aguinaldoOptions, onAdded,
+  accountId, categories, aguinaldoOptions, leafEnvelopes, onAdded,
 }: {
   accountId: string
   categories: CategoryOption[]
   aguinaldoOptions: AguinaldoAllocationOption[]
+  leafEnvelopes: LeafEnvelope[]
   onAdded: () => void
 }) {
   const [open, setOpen] = useState(false)
@@ -127,12 +134,13 @@ function AddChargeForm({
   const [fxRate, setFxRate] = useState('')
   const [categoryCode, setCategoryCode] = useState('')
   const [aguinaldoId, setAguinaldoId] = useState('')
+  const [suggestedEnvelopeId, setSuggestedEnvelopeId] = useState('')
   const [isPending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
   const [duplicates, setDuplicates] = useState<DuplicateHit[] | null>(null)
 
   function reset() {
-    setVendor(''); setAmount(''); setFxRate(''); setCategoryCode(''); setAguinaldoId(''); setDate(today()); setDuplicates(null)
+    setVendor(''); setAmount(''); setFxRate(''); setCategoryCode(''); setAguinaldoId(''); setSuggestedEnvelopeId(''); setDate(today()); setDuplicates(null)
   }
 
   function doSave(force: boolean) {
@@ -144,6 +152,7 @@ function AddChargeForm({
         exchange_rate: currency === 'USD' ? parseFloat(fxRate) : undefined,
         category_code: categoryCode || undefined,
         aguinaldo_allocation_id: aguinaldoId || undefined,
+        suggested_envelope_id: suggestedEnvelopeId || undefined,
         force,
       })
       if (res.error) { setError(res.error); return }
@@ -205,6 +214,12 @@ function AddChargeForm({
           {yearOptions.map(a => <option key={a.id} value={a.id}>🎁 {a.year} · {a.group_name} · {a.label}</option>)}
         </select>
       )}
+      <select value={suggestedEnvelopeId} onChange={e => setSuggestedEnvelopeId(e.target.value)} className={`w-full ${inp}`}>
+        <option value="">💭 Sobre sugerido (opcional, no retira nada aún)</option>
+        {leafEnvelopes.map(e => (
+          <option key={e.id} value={e.id}>{e.displayName}{e.custodio ? ` (${e.custodio})` : ''}</option>
+        ))}
+      </select>
       {error && <p className="text-[9px] text-rose-400">{error}</p>}
 
       {duplicates && duplicates.length > 0 && (
@@ -250,8 +265,18 @@ type ImportRow = {
   currency: 'CRC' | 'USD'
   category_code: string
   aguinaldo_id: string
+  suggested_envelope_id: string
   excluded: boolean
   is_credit: boolean
+}
+
+function timeAgo(iso: string): string {
+  const mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000))
+  if (mins < 1) return 'hace un momento'
+  if (mins < 60) return `hace ${mins} min`
+  const hrs = Math.round(mins / 60)
+  if (hrs < 24) return `hace ${hrs} h`
+  return `hace ${Math.round(hrs / 24)} d`
 }
 
 // Reuses the same Claude-powered extraction endpoint the general FAB uses
@@ -260,11 +285,12 @@ type ImportRow = {
 // default, since those need manual judgment (reembolsos, pass-throughs, etc.)
 // rather than being booked as a card charge.
 function ImportStatementPanel({
-  accountId, categories, aguinaldoOptions, onImported,
+  accountId, categories, aguinaldoOptions, leafEnvelopes, onImported,
 }: {
   accountId: string
   categories: CategoryOption[]
   aguinaldoOptions: AguinaldoAllocationOption[]
+  leafEnvelopes: LeafEnvelope[]
   onImported: () => void
 }) {
   const [open, setOpen] = useState(false)
@@ -278,6 +304,51 @@ function ImportStatementPanel({
   const [results, setResults] = useState<{ index: number; result: AddCreditCardChargeResult }[] | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [, startTransition] = useTransition()
+
+  // Draft (server-persisted, one per card) so in-progress review/classification
+  // survives a refresh, a re-analyze, or coming back later to finish the rest.
+  const [draftChecked, setDraftChecked] = useState(false)
+  const [draftBanner, setDraftBanner] = useState<{ rows: ImportRow[]; updatedAt: string } | null>(null)
+  const draftSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const skipNextAutosave = useRef(false)
+
+  function checkDraft() {
+    if (draftChecked) return
+    setDraftChecked(true)
+    getImportDraft(accountId).then(draft => {
+      if (draft && draft.rows.length > 0) {
+        setDraftBanner({ rows: draft.rows as ImportRow[], updatedAt: draft.updated_at })
+      }
+    })
+  }
+
+  function resumeDraft() {
+    if (!draftBanner) return
+    skipNextAutosave.current = true
+    setRows(draftBanner.rows)
+    setDraftBanner(null)
+  }
+
+  function discardDraft() {
+    setDraftBanner(null)
+    startTransition(async () => { await deleteImportDraft(accountId) })
+  }
+
+  function scheduleAutosave(nextRows: ImportRow[] | null) {
+    if (draftSaveTimer.current) clearTimeout(draftSaveTimer.current)
+    if (!nextRows) return
+    draftSaveTimer.current = setTimeout(() => {
+      saveImportDraft(accountId, nextRows as unknown as ImportDraftRow[])
+    }, 800)
+  }
+
+  function updateRows(updater: (rs: ImportRow[] | null) => ImportRow[] | null) {
+    setRows(rs => {
+      const next = updater(rs)
+      if (skipNextAutosave.current) { skipNextAutosave.current = false } else { scheduleAutosave(next) }
+      return next
+    })
+  }
 
   function handleFile(f: File | undefined | null) {
     if (!f) return
@@ -334,12 +405,13 @@ function ImportStatementPanel({
             currency: t.currency === 'USD' ? 'USD' : 'CRC',
             category_code: typeof t.category_code === 'string' ? t.category_code : '',
             aguinaldo_id: '',
+            suggested_envelope_id: '',
             is_credit: t.type === 'ingreso',
             excluded: t.type === 'ingreso',
           }))
           .filter(r => r.amount > 0)
         if (parsed.length === 0) { setParseError('No se detectaron líneas. Probá con más texto o revisá el archivo.'); setParsing(false); return }
-        setRows(parsed)
+        updateRows(() => parsed)
       } else {
         setParseError(data.message ?? 'No se detectaron varias transacciones — probá con más texto o revisá el archivo.')
       }
@@ -350,7 +422,7 @@ function ImportStatementPanel({
   }
 
   function updateRow(i: number, patch: Partial<ImportRow>) {
-    setRows(rs => rs ? rs.map((r, idx) => idx === i ? { ...r, ...patch } : r) : rs)
+    updateRows(rs => rs ? rs.map((r, idx) => idx === i ? { ...r, ...patch } : r) : rs)
   }
 
   const includedRows = (rows ?? []).filter(r => !r.excluded)
@@ -370,12 +442,16 @@ function ImportStatementPanel({
         exchange_rate: r.currency === 'USD' ? parseFloat(fxRate) : undefined,
         category_code: r.category_code || undefined,
         aguinaldo_allocation_id: r.aguinaldo_id || undefined,
+        suggested_envelope_id: r.suggested_envelope_id || undefined,
         force,
       }))
       const res = await addCreditCardChargesBulk(charges)
       setResults(res)
       setSaving(false)
-      if (res.every(r => !r.result.error && !r.result.duplicates?.length)) onImported()
+      if (res.every(r => !r.result.error && !r.result.duplicates?.length)) {
+        await deleteImportDraft(accountId)
+        onImported()
+      }
     })
   }
 
@@ -388,6 +464,7 @@ function ImportStatementPanel({
         amount: row.amount, currency_code: row.currency,
         exchange_rate: row.currency === 'USD' ? parseFloat(fxRate) : undefined,
         category_code: row.category_code || undefined, aguinaldo_allocation_id: row.aguinaldo_id || undefined,
+        suggested_envelope_id: row.suggested_envelope_id || undefined,
         force: true,
       })
       setResults(rs => rs ? rs.map(r => r.index === index ? { index, result } : r) : rs)
@@ -397,13 +474,14 @@ function ImportStatementPanel({
 
   function reset() {
     setText(''); setFile(null); setRows(null); setResults(null); setFxRate(''); setParseError(null)
+    setDraftBanner(null); setDraftChecked(false)
   }
 
   const inp = 'bg-white/[0.04] border border-white/[0.08] rounded-lg px-2 py-1.5 text-[11px] text-zinc-200'
 
   if (!open) {
     return (
-      <button onClick={() => setOpen(true)}
+      <button onClick={() => { setOpen(true); checkDraft() }}
         className="w-full py-2 rounded-xl border border-dashed border-white/[0.12] text-zinc-500 text-[11px] font-bold hover:text-[#a3e635] hover:border-[#a3e635]/30 transition-colors flex items-center justify-center gap-1.5">
         <Sparkles size={12} /> Importar estado de cuenta
       </button>
@@ -412,7 +490,23 @@ function ImportStatementPanel({
 
   return (
     <div className="bg-white/[0.03] rounded-xl border border-white/[0.06] p-3 space-y-2">
-      {!rows && (
+      {!rows && draftBanner && (
+        <div className="bg-amber-500/10 border border-amber-500/20 rounded-lg p-2 space-y-1.5">
+          <p className="text-[10px] font-black text-amber-400">
+            Tenés un borrador sin terminar · {draftBanner.rows.length} líneas · guardado {timeAgo(draftBanner.updatedAt)}
+          </p>
+          <div className="flex gap-2">
+            <button onClick={resumeDraft} className="flex-1 py-1 rounded-lg bg-amber-500/15 text-amber-400 text-[10px] font-black">
+              Continuar
+            </button>
+            <button onClick={discardDraft} className="px-3 py-1 rounded-lg bg-white/[0.06] text-zinc-400 text-[10px]">
+              Descartar
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!rows && !draftBanner && (
         <>
           <textarea value={text} onChange={e => setText(e.target.value)} rows={4}
             placeholder="Pegá el texto del estado de cuenta (o subí el PDF/imagen abajo)…"
@@ -479,6 +573,13 @@ function ImportStatementPanel({
                     )
                   })()}
                 </div>
+                <select value={r.suggested_envelope_id} onChange={e => updateRow(i, { suggested_envelope_id: e.target.value })}
+                  className="w-full bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200">
+                  <option value="">💭 Sobre sugerido (opcional)</option>
+                  {leafEnvelopes.map(e => (
+                    <option key={e.id} value={e.id}>{e.displayName}{e.custodio ? ` (${e.custodio})` : ''}</option>
+                  ))}
+                </select>
                 {r.is_credit && (
                   <p className="text-[8px] text-amber-400">Detectado como abono/crédito — excluido por defecto, revisalo manualmente.</p>
                 )}
@@ -554,8 +655,8 @@ function CardSection({ card, leafEnvelopes, categories, aguinaldoOptions }: { ca
 
       {expanded && (
         <div className="px-4 pb-4 space-y-3">
-          <AddChargeForm accountId={card.id} categories={categories} aguinaldoOptions={aguinaldoOptions} onAdded={router.refresh} />
-          <ImportStatementPanel accountId={card.id} categories={categories} aguinaldoOptions={aguinaldoOptions} onImported={router.refresh} />
+          <AddChargeForm accountId={card.id} categories={categories} aguinaldoOptions={aguinaldoOptions} leafEnvelopes={leafEnvelopes} onAdded={router.refresh} />
+          <ImportStatementPanel accountId={card.id} categories={categories} aguinaldoOptions={aguinaldoOptions} leafEnvelopes={leafEnvelopes} onImported={router.refresh} />
 
           {pending.length > 0 && (
             <div className="space-y-2">
