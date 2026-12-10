@@ -57,6 +57,17 @@ function fmtMoney(amount: number, currencyCode: string, tcRate: number) {
   return fmtCRC(amount)
 }
 
+// Same "is this line done" rule the row's checkbox uses — shared so
+// computeCoverage can treat an executed line's funding consistently, instead
+// of recomputing an equivalent check with slightly different wiring.
+function isFullyExecuted(alloc: AguinaldoAllocation, items: AguinaldoAllocationItem[], tcRate: number): boolean {
+  const amountCRC = effectiveBudgetCRC(alloc.amount, alloc.currency_code, items, tcRate)
+  const real = alloc.real_amount ?? 0
+  const realCRC = items.length > 0 ? real : toCRC(real, alloc.currency_code, tcRate)
+  const allItemsExecuted = items.length > 0 && items.every(i => i.executed)
+  return items.length > 0 ? allItemsExecuted : (amountCRC > 0 && realCRC >= amountCRC - 0.5)
+}
+
 // A line linked to a sobre that already holds savings counts that money as
 // available toward its budgeted amount — NOT as "real/ejecutado" (that stays
 // a manual figure, tracking what's actually been spent). When the same sobre
@@ -64,9 +75,18 @@ function fmtMoney(amount: number, currencyCode: string, tcRate: number) {
 // each line's own budgeted amount (converted to CRC first, so a USD line
 // doesn't under/overclaim relative to CRC siblings), so the money isn't
 // claimed in full by every line that points to it.
+//
+// Once a line is fully executed, though, it already drew the sobre down to
+// pay itself — using its *current* (now-drained) balance here would make the
+// pot look smaller the instant a planned sobre-funded payment goes through,
+// even though nothing was lost, it was spent exactly as budgeted. So an
+// executed line keeps crediting its own budgeted amount as "covered" (the
+// money it was always going to use), and only the lines still pending split
+// whatever's actually left in the sobre.
 function computeCoverage(
   allocations: AguinaldoAllocation[],
   envelopeBalanceMap: Record<string, number>,
+  itemsByAllocation: Record<string, AguinaldoAllocationItem[]>,
   tcRate: number,
 ): Record<string, number> {
   const byEnvelope: Record<string, AguinaldoAllocation[]> = {}
@@ -78,9 +98,20 @@ function computeCoverage(
   for (const lines of Object.values(byEnvelope)) {
     const envId = lines[0].envelope_id as string
     const balance = envelopeBalanceMap[envId] ?? 0
-    const totalWeight = lines.reduce((s, l) => s + toCRC(l.amount, l.currency_code, tcRate), 0)
+
+    const pendingLines: AguinaldoAllocation[] = []
+    for (const l of lines) {
+      const items = itemsByAllocation[l.id] ?? []
+      if (isFullyExecuted(l, items, tcRate)) {
+        coverage[l.id] = effectiveBudgetCRC(l.amount, l.currency_code, items, tcRate)
+      } else {
+        pendingLines.push(l)
+      }
+    }
+
+    const totalWeight = pendingLines.reduce((s, l) => s + toCRC(l.amount, l.currency_code, tcRate), 0)
     if (totalWeight <= 0) continue
-    for (const l of lines) coverage[l.id] = balance * (toCRC(l.amount, l.currency_code, tcRate) / totalWeight)
+    for (const l of pendingLines) coverage[l.id] = balance * (toCRC(l.amount, l.currency_code, tcRate) / totalWeight)
   }
   return coverage
 }
@@ -314,7 +345,7 @@ function AllocationRow({
   // overwrite a direct write on the next item change anyway).
   const allItemsExecuted  = items.length > 0 && items.every(i => i.executed)
   const someItemsExecuted = items.some(i => i.executed)
-  const fullyExecuted = items.length > 0 ? allItemsExecuted : (amountCRC > 0 && realCRC >= amountCRC - 0.5)
+  const fullyExecuted = isFullyExecuted(alloc, items, tcRate)
 
   function move(direction: 'up' | 'down') {
     startMove(async () => { await moveAguinaldoAllocation(alloc.id, year, direction) })
@@ -719,7 +750,7 @@ export function AguinaldoSection({
   // the Presupuestado bar measures against it (otherwise linking a sobre
   // that already covers part of a línea would never move "excede por" /
   // "sin presupuestar" at all).
-  const coverageMap = computeCoverage(allocations, envelopeBalanceMap, tcRate)
+  const coverageMap = computeCoverage(allocations, envelopeBalanceMap, itemsByAllocation, tcRate)
   const totalCovered = allocations.reduce((s, a) => s + (coverageMap[a.id] ?? 0), 0)
   const totalDisponible = totalAmount + totalCovered
 
