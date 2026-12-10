@@ -33,7 +33,10 @@ export async function addMovement(
       .eq('envelope_id', envelopeId)
 
     if (sumErr) return { error: sumErr.message }
-    const current = (rows ?? []).reduce((s, r) => s + Number(r.amount), 0)
+    // Round to cents — summing many floating-point movements can drift by a
+    // fraction of a cent and fail this check even when the real decimal
+    // balance covers the withdrawal exactly.
+    const current = Math.round((rows ?? []).reduce((s, r) => s + Number(r.amount), 0) * 100) / 100
     if (current + signed < 0) {
       return { error: `Saldo insuficiente — el sobre tiene ₡${Math.round(current).toLocaleString('es-CR')} y el retiro es ₡${Math.round(data.amount).toLocaleString('es-CR')}` }
     }
@@ -69,7 +72,7 @@ export async function transferBetweenEnvelopes(
     .eq('envelope_id', fromId)
 
   if (sumErr) return { error: sumErr.message }
-  const current = (rows ?? []).reduce((s, r) => s + Number(r.amount), 0)
+  const current = Math.round((rows ?? []).reduce((s, r) => s + Number(r.amount), 0) * 100) / 100
   if (current - data.amount < 0) {
     return { error: `Saldo insuficiente — el sobre origen tiene ₡${Math.round(current).toLocaleString('es-CR')}` }
   }

@@ -131,8 +131,14 @@ async function getEnvelopeBalance(
     .select('amount, movement_type')
     .eq('user_id', userId)
     .eq('envelope_id', envelopeId)
-  return (data ?? [])
+  const total = (data ?? [])
     .reduce((sum: number, m: { amount: string | number }) => sum + Number(m.amount), 0)
+  // Summing hundreds of floating-point colón/cent amounts can drift by a
+  // fraction of a cent (e.g. land on 316929.99999999994 instead of an exact
+  // 316930), which then fails a strict balance < debit check even though the
+  // envelope's real decimal balance covers the charge exactly. Round to cents
+  // so that drift can't manufacture a false "saldo insuficiente".
+  return Math.round(total * 100) / 100
 }
 
 async function applySideEffects(
