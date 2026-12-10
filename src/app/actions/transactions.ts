@@ -5,6 +5,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { revalidatePath } from 'next/cache'
 import { GENERIC_PASSIVE_CATEGORIES } from '@/lib/passiveIncomeCategory'
 import { toggleAguinaldoAllocationItemExecuted } from '@/app/actions/aguinaldo'
+import { reverseLoanDraw } from '@/app/actions/selfLoans'
 
 export type DuplicateHit = {
   id: string
@@ -825,6 +826,21 @@ export async function updateTransactionEnvelopeLink(
   if (!user) return { error: 'No autenticado' }
 
   const admin = createAdminClient()
+
+  // If the movement about to be replaced/removed was tagged as a self-loan
+  // draw (paid "via autopréstamo" in /tarjetas), reverse that loan's
+  // bookkeeping first — otherwise deleting it here would silently shrink
+  // the money owed without anyone touching the loan.
+  const { data: oldMovement } = await admin
+    .from('envelope_movements')
+    .select('self_loan_id, envelope_id, amount')
+    .eq('user_id', user.id)
+    .eq('source_tx_id' as never, txId)
+    .maybeSingle()
+  if (oldMovement?.self_loan_id) {
+    const revRes = await reverseLoanDraw(admin, oldMovement.self_loan_id, oldMovement.envelope_id, Math.abs(Number(oldMovement.amount)))
+    if (revRes.error) return { error: revRes.error }
+  }
 
   const { error: delErr } = await admin
     .from('envelope_movements')

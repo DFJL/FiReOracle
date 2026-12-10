@@ -3,6 +3,7 @@
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { createTransaction, checkDuplicateTransaction, updateTransactionEnvelopeLink, type DuplicateHit } from '@/app/actions/transactions'
+import { createLoanForMovement, attachMovementToLoan, reverseLoanDraw } from '@/app/actions/selfLoans'
 import { aguinaldoYearFor } from '@/lib/aguinaldoYear'
 import { revalidatePath } from 'next/cache'
 
@@ -403,12 +404,75 @@ export async function payCreditCardChargesBatch(
   return results
 }
 
+// Pays a pending charge exactly like payCreditCardChargesBatch/
+// updateTransactionEnvelopeLink (same retiro, same balance check, same
+// aguinaldo sync) but then tags that one movement as a self-loan draw
+// instead of leaving it a plain sobre payment — so the charge shows as paid
+// while the money comes back out as a debt to repay later (createLoanForMovement),
+// rather than a sunk expense against that sobre.
+export async function payCreditCardChargeWithNewLoan(
+  chargeId: string, envelopeId: string, date: string, amount: number, concept: string | null, vendor: string | null,
+  description: string,
+): Promise<{ error: string | null }> {
+  const payRes = await updateTransactionEnvelopeLink(chargeId, envelopeId, date, amount, concept, vendor)
+  if (payRes.error) return payRes
+
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'No autenticado' }
+  const admin = createAdminClient()
+  const { data: mov } = await admin.from('envelope_movements').select('id').eq('source_tx_id', chargeId).eq('user_id', user.id).maybeSingle()
+  if (!mov) return { error: 'Cargo pagado, pero no se encontró el movimiento para vincularlo al autopréstamo' }
+
+  const res = await createLoanForMovement(mov.id, { description, amount, date, envelope_id: envelopeId, linked_transaction_id: chargeId })
+  if (res.error) return { error: `Cargo pagado, pero falló el autopréstamo: ${res.error}` }
+
+  revalidatePath('/tarjetas')
+  return { error: null }
+}
+
+// Same idea, folding the payment into an already-open autopréstamo instead
+// of starting a new one (attachMovementToLoan).
+export async function payCreditCardChargeWithExistingLoan(
+  chargeId: string, envelopeId: string, date: string, amount: number, concept: string | null, vendor: string | null,
+  loanId: string,
+): Promise<{ error: string | null }> {
+  const payRes = await updateTransactionEnvelopeLink(chargeId, envelopeId, date, amount, concept, vendor)
+  if (payRes.error) return payRes
+
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'No autenticado' }
+  const admin = createAdminClient()
+  const { data: mov } = await admin.from('envelope_movements').select('id').eq('source_tx_id', chargeId).eq('user_id', user.id).maybeSingle()
+  if (!mov) return { error: 'Cargo pagado, pero no se encontró el movimiento para vincularlo al autopréstamo' }
+
+  const res = await attachMovementToLoan(mov.id, loanId, envelopeId, amount)
+  if (res.error) return { error: `Cargo pagado, pero falló el autopréstamo: ${res.error}` }
+
+  revalidatePath('/tarjetas')
+  return { error: null }
+}
+
 export async function deleteCreditCardCharge(id: string): Promise<{ error: string | null }> {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { error: 'No autenticado' }
 
   const admin = createAdminClient()
+  // If this charge was paid "via autopréstamo", its retiro also carries a
+  // self_loan_id — reverse that loan's bookkeeping before the row disappears,
+  // same guard as updateTransactionEnvelopeLink's own delete path.
+  const { data: oldMovement } = await admin
+    .from('envelope_movements')
+    .select('self_loan_id, envelope_id, amount')
+    .eq('user_id', user.id)
+    .eq('source_tx_id', id)
+    .maybeSingle()
+  if (oldMovement?.self_loan_id) {
+    const revRes = await reverseLoanDraw(admin, oldMovement.self_loan_id, oldMovement.envelope_id, Math.abs(Number(oldMovement.amount)))
+    if (revRes.error) return { error: revRes.error }
+  }
   // Clear any envelope link first (paid charges shouldn't leave an orphan retiro)
   await admin.from('envelope_movements').delete().eq('user_id', user.id).eq('source_tx_id', id)
   // Clear any aguinaldo bitácora link too, so it doesn't point at a deleted tx

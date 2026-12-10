@@ -123,6 +123,191 @@ export async function createSelfLoan(data: SelfLoanFormData) {
   return { ok: true }
 }
 
+// ── Linking a loan draw to a payment made elsewhere (e.g. a credit-card
+// charge marked paid in /tarjetas) ──────────────────────────────────────────
+//
+// A normal autopréstamo draw is its own envelope_movements retiro (see
+// createAutoprestamo/increaseSelfLoan above) — but when the draw IS the
+// payment of some other transaction (a card charge), inserting a second
+// withdrawal would double-debit the envelope for one real expense. These
+// instead tag the ONE retiro that transactions.ts's updateTransactionEnvelopeLink
+// already created (source_tx_id = that charge) with self_loan_id, so it
+// serves both roles: it pays the charge AND it's the money now owed back.
+
+// Creates a brand-new autopréstamo whose genesis draw is an EXISTING
+// envelope_movements row rather than one this function inserts — used when
+// paying a charge "via nuevo autopréstamo" instead of straight from a sobre.
+export async function createLoanForMovement(
+  movementId: string,
+  data: { description: string; amount: number; date: string; envelope_id: string; linked_transaction_id?: string; notes?: string },
+): Promise<{ error: string | null; loanId?: string }> {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'No autorizado' }
+
+  const admin = createAdminClient()
+  const { data: acct } = await admin
+    .from('financial_accounts')
+    .select('id')
+    .eq('user_id', user.id)
+    .limit(1)
+    .maybeSingle()
+  if (!acct) return { error: 'No hay cuentas financieras configuradas' }
+
+  const { data: loanRow, error: loanErr } = await admin.from('self_loans').insert({
+    user_id: user.id,
+    description: data.description,
+    original_amount: Math.abs(data.amount),
+    loan_date: data.date,
+    source_account_id: acct.id,
+    source_envelope_id: data.envelope_id,
+    currency_code: 'CRC',
+    status: 'pending',
+    notes: data.notes || null,
+    linked_transaction_id: data.linked_transaction_id ?? null,
+  } as never).select('id').single()
+  if (loanErr || !loanRow) return { error: loanErr?.message ?? 'Error al crear autopréstamo' }
+
+  const { error: tagErr } = await admin.from('envelope_movements')
+    .update({ self_loan_id: loanRow.id } as never)
+    .eq('id', movementId)
+    .eq('user_id', user.id)
+  if (tagErr) return { error: tagErr.message }
+
+  revalidatePath('/liquidez')
+  return { error: null, loanId: loanRow.id }
+}
+
+// Folds an EXISTING movement into an already-open autopréstamo — same merge
+// logic as increaseSelfLoan's envelope_id branch, but skips inserting a
+// second withdrawal since the caller's movement already debited the sobre.
+export async function attachMovementToLoan(
+  movementId: string,
+  loanId: string,
+  envelopeId: string,
+  amount: number,
+): Promise<{ error: string | null }> {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'No autorizado' }
+
+  const admin = createAdminClient()
+  const { data: loan } = await admin
+    .from('self_loans')
+    .select('id, source_envelope_id, envelope_split, original_amount, amount_repaid, status, linked_transaction_id')
+    .eq('id', loanId)
+    .eq('user_id', user.id)
+    .single()
+  if (!loan) return { error: 'Préstamo no encontrado' }
+  if (loan.status === 'paid') return { error: 'Este préstamo ya está saldado' }
+
+  const rawSplit = loan.envelope_split
+  const split: { envelope_id: string; amount: number }[] | null = Array.isArray(rawSplit)
+    ? (rawSplit as { envelope_id: string; amount: number }[])
+    : null
+  const mergedSplit: { envelope_id: string; amount: number }[] = split && split.length > 0
+    ? [...split]
+    : loan.source_envelope_id
+      ? [{ envelope_id: loan.source_envelope_id, amount: Number(loan.original_amount) }]
+      : []
+  const idx = mergedSplit.findIndex(e => e.envelope_id === envelopeId)
+  if (idx >= 0) mergedSplit[idx] = { ...mergedSplit[idx], amount: mergedSplit[idx].amount + amount }
+  else mergedSplit.push({ envelope_id: envelopeId, amount })
+
+  const newOriginal = Number(loan.original_amount) + amount
+  const newStatus = Number(loan.amount_repaid) === 0 ? 'pending' : Number(loan.amount_repaid) >= newOriginal ? 'paid' : 'partial'
+
+  const { error } = await admin.from('self_loans').update({
+    original_amount: newOriginal,
+    source_envelope_id: null,
+    envelope_split: mergedSplit,
+    status: newStatus,
+  } as never).eq('id', loanId)
+  if (error) return { error: error.message }
+
+  const { error: tagErr } = await admin.from('envelope_movements')
+    .update({ self_loan_id: loanId } as never)
+    .eq('id', movementId)
+    .eq('user_id', user.id)
+  if (tagErr) return { error: tagErr.message }
+
+  revalidatePath('/liquidez')
+  return { error: null }
+}
+
+// Mirror image of attachMovementToLoan/createLoanForMovement's bookkeeping —
+// called by transactions.ts's updateTransactionEnvelopeLink right before it
+// deletes/replaces a charge's envelope_movements row, when that row turns out
+// to carry a self_loan_id. Without this, unpaying or re-paying a charge that
+// was financed via autopréstamo would silently delete the retiro and leave
+// the loan's original_amount/envelope_split pointing at money that was never
+// actually reversed — an inflated balance nobody asked to forgive.
+export async function reverseLoanDraw(
+  admin: ReturnType<typeof createAdminClient>,
+  loanId: string,
+  envelopeId: string,
+  amount: number,
+): Promise<{ error: string | null }> {
+  const { data: loan } = await admin
+    .from('self_loans')
+    .select('source_envelope_id, envelope_split, original_amount, amount_repaid')
+    .eq('id', loanId)
+    .maybeSingle()
+  if (!loan) return { error: null } // loan already gone — nothing left to reverse
+
+  const rawSplit = loan.envelope_split
+  const split: { envelope_id: string; amount: number }[] | null = Array.isArray(rawSplit)
+    ? (rawSplit as { envelope_id: string; amount: number }[])
+    : null
+
+  let newSplit: { envelope_id: string; amount: number }[] | null = null
+  let newSourceEnvelopeId: string | null = loan.source_envelope_id
+  if (split && split.length > 0) {
+    newSplit = split
+      .map(e => e.envelope_id === envelopeId ? { ...e, amount: e.amount - amount } : e)
+      .filter(e => e.amount > 0.5)
+    if (newSplit.length === 1) { newSourceEnvelopeId = newSplit[0].envelope_id; newSplit = null }
+    else if (newSplit.length === 0) { newSourceEnvelopeId = null }
+  } else if (loan.source_envelope_id === envelopeId) {
+    newSourceEnvelopeId = null
+  }
+
+  const newOriginal = Math.max(0, Number(loan.original_amount) - amount)
+  const newStatus = Number(loan.amount_repaid) === 0 ? 'pending' : Number(loan.amount_repaid) >= newOriginal ? 'paid' : 'partial'
+
+  const { error } = await admin.from('self_loans').update({
+    original_amount: newOriginal,
+    source_envelope_id: newSplit ? null : newSourceEnvelopeId,
+    envelope_split: newSplit,
+    status: newStatus,
+  } as never).eq('id', loanId)
+  return { error: error?.message ?? null }
+}
+
+export type SelfLoanOption = { id: string; description: string; balance: number }
+
+// For pickers elsewhere (e.g. /tarjetas' "sumar a autopréstamo existente") —
+// just the open loans with their outstanding balance, nothing status='paid'.
+export async function getActiveSelfLoanOptions(): Promise<SelfLoanOption[]> {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return []
+
+  const admin = createAdminClient()
+  const { data } = await admin
+    .from('self_loans')
+    .select('id, description, original_amount, amount_repaid')
+    .eq('user_id', user.id)
+    .neq('status', 'paid')
+    .order('loan_date', { ascending: false })
+
+  return (data ?? []).map(l => ({
+    id: l.id,
+    description: l.description,
+    balance: Number(l.original_amount) - Number(l.amount_repaid),
+  }))
+}
+
 export type SelfLoanPayment = {
   id: string
   amount: number

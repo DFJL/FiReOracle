@@ -6,11 +6,12 @@ import { ChevronDown, ChevronUp, Trash2, Sparkles } from 'lucide-react'
 import {
   addCreditCardCharge, addCreditCardChargesBulk, deleteCreditCardCharge, payCreditCardChargesBatch,
   getImportDraft, saveImportDraft, deleteImportDraft, updateChargeClassification, updateChargeExchangeRate,
+  payCreditCardChargeWithNewLoan, payCreditCardChargeWithExistingLoan,
   type AddCreditCardChargeInput, type AddCreditCardChargeResult, type ImportDraftRow,
 } from '@/app/actions/creditCards'
 import { updateTransactionEnvelopeLink, type DuplicateHit } from '@/app/actions/transactions'
 import { aguinaldoYearFor } from '@/lib/aguinaldoYear'
-import type { CardOverview, LeafEnvelope, CategoryOption, CardCharge, AguinaldoAllocationOption } from './page'
+import type { CardOverview, LeafEnvelope, CategoryOption, CardCharge, AguinaldoAllocationOption, SelfLoanOption } from './page'
 
 function fmtCRC(n: number) {
   return new Intl.NumberFormat('es-CR', { style: 'currency', currency: 'CRC', maximumFractionDigits: 2 }).format(n)
@@ -651,13 +652,95 @@ type PendingGroup = {
 // forces a batch payment to mix CRC and USD debits. Checking just one row
 // before hitting "Pagar" is the individual case — same idea as /presupuesto's
 // plan de transferencias, where batch and individual share one mechanism.
+// Pays a pending charge like usual (same balance check, same retiro) but tags
+// that retiro as a self-loan draw instead of a plain sobre expense — so the
+// money owed stays tracked as a debt in /liquidez's Autopréstamos section
+// rather than a sunk cost against whichever sobre funded it.
+function LoanPayForm({
+  charge, leafEnvelopes, selfLoanOptions, defaultEnvelopeId, onDone, onCancel,
+}: {
+  charge: CardCharge
+  leafEnvelopes: LeafEnvelope[]
+  selfLoanOptions: SelfLoanOption[]
+  defaultEnvelopeId: string
+  onDone: () => void
+  onCancel: () => void
+}) {
+  const [mode, setMode] = useState<'new' | 'existing'>(selfLoanOptions.length > 0 ? 'existing' : 'new')
+  const [envelopeId, setEnvelopeId] = useState(defaultEnvelopeId)
+  const [description, setDescription] = useState(charge.vendor ?? charge.concept ?? '')
+  const [loanId, setLoanId] = useState(selfLoanOptions[0]?.id ?? '')
+  const [isPending, startTransition] = useTransition()
+  const [error, setError] = useState<string | null>(null)
+
+  function submit() {
+    if (!envelopeId) { setError('Elegí el sobre de origen'); return }
+    if (mode === 'new' && !description.trim()) { setError('Descripción requerida'); return }
+    if (mode === 'existing' && !loanId) { setError('Elegí un autopréstamo'); return }
+    setError(null)
+    startTransition(async () => {
+      const res = mode === 'new'
+        ? await payCreditCardChargeWithNewLoan(charge.id, envelopeId, charge.date, charge.amount, charge.concept, charge.vendor, description.trim())
+        : await payCreditCardChargeWithExistingLoan(charge.id, envelopeId, charge.date, charge.amount, charge.concept, charge.vendor, loanId)
+      if (res.error) { setError(res.error); return }
+      onDone()
+    })
+  }
+
+  const inp = 'w-full bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1 text-[10px] text-zinc-200'
+
+  return (
+    <div className="space-y-1.5 p-2 bg-white/[0.03] rounded-lg border border-white/[0.08]">
+      <div className="flex items-center gap-1 rounded-lg bg-white/[0.04] p-0.5 w-fit">
+        <button type="button" onClick={() => setMode('new')}
+          className={`px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-wider transition-colors ${mode === 'new' ? 'bg-[#a3e635]/15 text-[#a3e635]' : 'text-zinc-500'}`}>
+          Nuevo
+        </button>
+        {selfLoanOptions.length > 0 && (
+          <button type="button" onClick={() => setMode('existing')}
+            className={`px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-wider transition-colors ${mode === 'existing' ? 'bg-[#a3e635]/15 text-[#a3e635]' : 'text-zinc-500'}`}>
+            Existente
+          </button>
+        )}
+      </div>
+      <select value={envelopeId} onChange={e => setEnvelopeId(e.target.value)} className={inp}>
+        <option value="">Sobre de origen…</option>
+        {leafEnvelopes.map(e => (
+          <option key={e.id} value={e.id}>{e.displayName}{e.custodio ? ` (${e.custodio})` : ''}</option>
+        ))}
+      </select>
+      {mode === 'new' ? (
+        <input type="text" value={description} onChange={e => setDescription(e.target.value)} placeholder="Descripción del autopréstamo" className={inp} />
+      ) : (
+        <select value={loanId} onChange={e => setLoanId(e.target.value)} className={inp}>
+          <option value="">— autopréstamo —</option>
+          {selfLoanOptions.map(l => (
+            <option key={l.id} value={l.id}>{l.description} · saldo {fmtCRC(l.balance)}</option>
+          ))}
+        </select>
+      )}
+      {error && <p className="text-[9px] text-rose-400">{error}</p>}
+      <div className="flex gap-2">
+        <button onClick={submit} disabled={isPending}
+          className="flex-1 py-1 rounded bg-[#a3e635]/15 text-[#a3e635] text-[10px] font-black disabled:opacity-50">
+          {isPending ? '...' : 'Pagar con préstamo'}
+        </button>
+        <button onClick={onCancel} className="px-3 py-1 rounded bg-white/[0.06] text-zinc-400 text-[10px]">
+          Cancelar
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function SobrePayGroup({
-  group, leafEnvelopes, categories, aguinaldoOptions, onChanged,
+  group, leafEnvelopes, categories, aguinaldoOptions, selfLoanOptions, onChanged,
 }: {
   group: PendingGroup
   leafEnvelopes: LeafEnvelope[]
   categories: CategoryOption[]
   aguinaldoOptions: AguinaldoAllocationOption[]
+  selfLoanOptions: SelfLoanOption[]
   onChanged: () => void
 }) {
   const [checked, setChecked] = useState<Set<string>>(new Set())
@@ -666,6 +749,7 @@ function SobrePayGroup({
   const [error, setError] = useState<string | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [loanPayId, setLoanPayId] = useState<string | null>(null)
   const [groupFxRate, setGroupFxRate] = useState('')
   const [fxPending, startFxTransition] = useTransition()
   const [fxError, setFxError] = useState<string | null>(null)
@@ -784,6 +868,10 @@ function SobrePayGroup({
                   className="text-[8px] text-zinc-600 hover:text-zinc-300">
                   ✏️
                 </button>
+                <button onClick={() => setLoanPayId(id => id === c.id ? null : c.id)} title="Pagar con autopréstamo"
+                  className="text-[8px] text-zinc-600 hover:text-zinc-300">
+                  🏦
+                </button>
                 <button onClick={() => remove(c)} disabled={isPending && deletingId === c.id} title="Eliminar cargo"
                   className="text-[8px] text-zinc-600 hover:text-rose-400 disabled:opacity-50">
                   <Trash2 size={10} />
@@ -798,6 +886,17 @@ function SobrePayGroup({
                   charge={c} categories={categories} aguinaldoOptions={aguinaldoOptions} leafEnvelopes={leafEnvelopes}
                   onSaved={() => { setEditingId(null); onChanged() }}
                   onCancel={() => setEditingId(null)}
+                />
+              </td>
+            </tr>
+          )}
+          {loanPayId === c.id && (
+            <tr className="border-t border-white/[0.03]">
+              <td colSpan={4} className="px-3 py-2">
+                <LoanPayForm
+                  charge={c} leafEnvelopes={leafEnvelopes} selfLoanOptions={selfLoanOptions} defaultEnvelopeId={payEnvelopeId}
+                  onDone={() => { setLoanPayId(null); onChanged() }}
+                  onCancel={() => setLoanPayId(null)}
                 />
               </td>
             </tr>
@@ -827,12 +926,13 @@ function SobrePayGroup({
 }
 
 function PendingChargesTable({
-  pending, leafEnvelopes, categories, aguinaldoOptions, onChanged,
+  pending, leafEnvelopes, categories, aguinaldoOptions, selfLoanOptions, onChanged,
 }: {
   pending: CardCharge[]
   leafEnvelopes: LeafEnvelope[]
   categories: CategoryOption[]
   aguinaldoOptions: AguinaldoAllocationOption[]
+  selfLoanOptions: SelfLoanOption[]
   onChanged: () => void
 }) {
   const groups: PendingGroup[] = []
@@ -855,7 +955,7 @@ function PendingChargesTable({
       <table className="w-full">
         <tbody>
           {groups.map(g => (
-            <SobrePayGroup key={g.key} group={g} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} onChanged={onChanged} />
+            <SobrePayGroup key={g.key} group={g} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} selfLoanOptions={selfLoanOptions} onChanged={onChanged} />
           ))}
         </tbody>
       </table>
@@ -1021,7 +1121,7 @@ function PaidChargesTable({
   )
 }
 
-function CardSection({ card, leafEnvelopes, categories, aguinaldoOptions }: { card: CardOverview; leafEnvelopes: LeafEnvelope[]; categories: CategoryOption[]; aguinaldoOptions: AguinaldoAllocationOption[] }) {
+function CardSection({ card, leafEnvelopes, categories, aguinaldoOptions, selfLoanOptions }: { card: CardOverview; leafEnvelopes: LeafEnvelope[]; categories: CategoryOption[]; aguinaldoOptions: AguinaldoAllocationOption[]; selfLoanOptions: SelfLoanOption[] }) {
   const [expanded, setExpanded] = useState(true)
   // Independent from the card's own expand/collapse — a card with many
   // charges still means a lot of scroll once opened, so "pendientes" and
@@ -1066,7 +1166,7 @@ function CardSection({ card, leafEnvelopes, categories, aguinaldoOptions }: { ca
                 Pendientes de pagar ({pending.length})
               </button>
               {pendingOpen && (
-                <PendingChargesTable pending={pending} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} onChanged={router.refresh} />
+                <PendingChargesTable pending={pending} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} selfLoanOptions={selfLoanOptions} onChanged={router.refresh} />
               )}
             </div>
           )}
@@ -1092,7 +1192,7 @@ function CardSection({ card, leafEnvelopes, categories, aguinaldoOptions }: { ca
   )
 }
 
-export function TarjetasView({ cards, leafEnvelopes, categories, aguinaldoOptions }: { cards: CardOverview[]; leafEnvelopes: LeafEnvelope[]; categories: CategoryOption[]; aguinaldoOptions: AguinaldoAllocationOption[] }) {
+export function TarjetasView({ cards, leafEnvelopes, categories, aguinaldoOptions, selfLoanOptions }: { cards: CardOverview[]; leafEnvelopes: LeafEnvelope[]; categories: CategoryOption[]; aguinaldoOptions: AguinaldoAllocationOption[]; selfLoanOptions: SelfLoanOption[] }) {
   return (
     <div className="p-4 md:p-8 max-w-3xl mx-auto space-y-5">
       <div>
@@ -1110,7 +1210,7 @@ export function TarjetasView({ cards, leafEnvelopes, categories, aguinaldoOption
       )}
 
       {cards.map(card => (
-        <CardSection key={card.id} card={card} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} />
+        <CardSection key={card.id} card={card} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} selfLoanOptions={selfLoanOptions} />
       ))}
     </div>
   )

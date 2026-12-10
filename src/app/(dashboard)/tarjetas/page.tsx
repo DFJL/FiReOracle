@@ -3,9 +3,10 @@ import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import { TarjetasView } from './TarjetasView'
 import { getAguinaldoAllocationOptions, type AguinaldoAllocationOption } from '@/app/actions/creditCards'
+import { getActiveSelfLoanOptions, type SelfLoanOption } from '@/app/actions/selfLoans'
 import { ModuleTabs } from '@/components/ModuleTabs'
 
-export type { AguinaldoAllocationOption }
+export type { AguinaldoAllocationOption, SelfLoanOption }
 
 export type CardCharge = {
   id: string
@@ -49,7 +50,7 @@ export default async function TarjetasPage() {
 
   const admin = createAdminClient()
 
-  const [{ data: cardAccounts }, { data: envelopes }, { data: categories }, aguinaldoOptions] = await Promise.all([
+  const [{ data: cardAccounts }, { data: envelopes }, { data: categories }, aguinaldoOptions, selfLoanOptions] = await Promise.all([
     admin.from('financial_accounts')
       .select('id, name, custodio, last4')
       .eq('user_id', user.id)
@@ -67,6 +68,7 @@ export default async function TarjetasPage() {
       .eq('category_type', 'expense')
       .order('sort_order'),
     getAguinaldoAllocationOptions(),
+    getActiveSelfLoanOptions(),
   ])
 
   const cardIds = (cardAccounts ?? []).map(c => c.id)
@@ -182,7 +184,7 @@ export default async function TarjetasPage() {
       <div className="px-4 md:px-8 pt-4 md:pt-8 max-w-3xl mx-auto">
         <ModuleTabs active="tarjetas" />
       </div>
-      <TarjetasView cards={cards} leafEnvelopes={leafEnvelopes} categories={categoryOptions} aguinaldoOptions={aguinaldoOptions} />
+      <TarjetasView cards={cards} leafEnvelopes={leafEnvelopes} categories={categoryOptions} aguinaldoOptions={aguinaldoOptions} selfLoanOptions={selfLoanOptions} />
     </>
   )
 }
