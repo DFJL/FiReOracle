@@ -1242,18 +1242,23 @@ export function EnvelopeSection({
           Fire Oracle · {monthLabel}
         </p>
         <p className="text-3xl font-black text-white tracking-tight leading-none">Liquidez</p>
+        {stablecoinExtra > 0.5 && (
+          <p className="text-[10px] text-zinc-500 mt-1 tabular-nums">Total: {fmtCRC(total)}</p>
+        )}
       </div>
 
-      <div className="grid grid-cols-2 gap-px bg-[#a3e635]/[0.06] rounded-2xl overflow-hidden border border-[#a3e635]/[0.08]">
+      <div className={`grid gap-px bg-[#a3e635]/[0.06] rounded-2xl overflow-hidden border border-[#a3e635]/[0.08] ${stablecoinExtra > 0.5 ? 'grid-cols-3' : 'grid-cols-2'}`}>
         <div className="bg-[#0d120d] px-4 py-4 flex flex-col gap-1.5">
-          <p className="text-2xl font-black tabular-nums leading-none text-[#a3e635]">{fmtCRC(total)}</p>
-          <p className="text-[9px] font-bold text-zinc-500 uppercase tracking-[0.16em]">Total líquido</p>
-          {stablecoinExtra > 0.5 && (
-            <p className="text-[9px] text-zinc-600 tabular-nums">
-              {fmtCRC(fiatTotal)} sobres + {fmtCRC(stablecoinExtra)} stablecoins/cash
-            </p>
-          )}
+          <p className="text-2xl font-black tabular-nums leading-none text-[#a3e635]">{fmtCRC(fiatTotal)}</p>
+          <p className="text-[9px] font-bold text-zinc-500 uppercase tracking-[0.16em]">Sobres</p>
         </div>
+        {stablecoinExtra > 0.5 && (
+          <div className="bg-[#0d120d] px-4 py-4 flex flex-col gap-1.5">
+            <p className="text-2xl font-black tabular-nums leading-none text-cyan-400">{fmtCRC(stablecoinExtra)}</p>
+            <p className="text-[9px] font-bold text-zinc-500 uppercase tracking-[0.16em]">Otros (no-sobres)</p>
+            <p className="text-[9px] text-zinc-600 tabular-nums">Cash idle broker + cripto/cash</p>
+          </div>
+        )}
         <div className="bg-[#0d120d] px-4 py-4 flex flex-col gap-1.5">
           <p className="text-2xl font-black tabular-nums leading-none text-zinc-300">{envelopes.length}</p>
           <p className="text-[9px] font-bold text-zinc-500 uppercase tracking-[0.16em]">
