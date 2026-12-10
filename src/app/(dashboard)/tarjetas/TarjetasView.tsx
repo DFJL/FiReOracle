@@ -22,116 +22,6 @@ function today() {
   return new Date().toISOString().slice(0, 10)
 }
 
-function ChargeRow({
-  charge, leafEnvelopes, categories, aguinaldoOptions, onChanged,
-}: {
-  charge: CardCharge
-  leafEnvelopes: LeafEnvelope[]
-  categories: CategoryOption[]
-  aguinaldoOptions: AguinaldoAllocationOption[]
-  onChanged: () => void
-}) {
-  const [payOpen, setPayOpen] = useState(false)
-  const [editOpen, setEditOpen] = useState(false)
-  // Pre-fill from the "sobre sugerido" hint set during entry/import — still
-  // just a suggestion, the user can change it before confirming the pay.
-  const [envelopeId, setEnvelopeId] = useState(charge.suggested_envelope_id ?? '')
-  const [isPending, startTransition] = useTransition()
-  const [error, setError] = useState<string | null>(null)
-
-  function pay() {
-    if (!envelopeId) { setError('Elegí un sobre'); return }
-    setError(null)
-    startTransition(async () => {
-      const res = await updateTransactionEnvelopeLink(charge.id, envelopeId, charge.date, charge.amount, charge.concept, charge.vendor)
-      if (res.error) { setError(res.error); return }
-      setPayOpen(false)
-      onChanged()
-    })
-  }
-
-  function unpay() {
-    startTransition(async () => {
-      await updateTransactionEnvelopeLink(charge.id, null, charge.date, charge.amount, charge.concept, charge.vendor)
-      onChanged()
-    })
-  }
-
-  function remove() {
-    if (!confirm(`¿Eliminar "${charge.vendor ?? charge.concept}"?`)) return
-    startTransition(async () => {
-      await deleteCreditCardCharge(charge.id)
-      onChanged()
-    })
-  }
-
-  const displayAmount = charge.currency_code === 'USD' ? fmtUSD(charge.amount_usd ?? 0) : fmtCRC(charge.amount)
-
-  return (
-    <div className="bg-white/[0.02] rounded-xl border border-white/[0.04] p-3">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="text-[12px] font-bold text-zinc-200 truncate">{charge.vendor || charge.concept || '—'}</p>
-          <p className="text-[9px] text-zinc-600 mt-0.5">
-            {charge.date} · {charge.category_code ?? 'sin categoría'}
-            {charge.aguinaldo_label && <span className="text-[#a3e635]/70"> · 🎁 {charge.aguinaldo_label}</span>}
-          </p>
-          {charge.status === 'pending' && charge.suggested_envelope_name && (
-            <p className="text-[8px] text-zinc-600 mt-0.5">💭 sugerido: {charge.suggested_envelope_name}</p>
-          )}
-        </div>
-        <div className="text-right shrink-0">
-          <p className="text-[13px] font-black tabular-nums text-zinc-200">{displayAmount}</p>
-          {charge.status === 'paid' ? (
-            <button onClick={unpay} disabled={isPending}
-              className="text-[9px] font-black text-[#a3e635] hover:text-[#a3e635]/70">
-              Pagado · {charge.paid_envelope_name}
-            </button>
-          ) : (
-            <button onClick={() => setPayOpen(o => !o)} disabled={isPending}
-              className="text-[9px] font-black text-amber-400 hover:text-amber-300">
-              Pendiente · Pagar
-            </button>
-          )}
-          <button onClick={() => setEditOpen(o => !o)} className="block mt-1 ml-auto text-[8px] text-zinc-600 hover:text-zinc-300">
-            ✏️ editar
-          </button>
-        </div>
-      </div>
-
-      {payOpen && charge.status === 'pending' && (
-        <div className="mt-2 pt-2 border-t border-white/[0.04] flex items-center gap-2">
-          <select value={envelopeId} onChange={e => setEnvelopeId(e.target.value)}
-            className="flex-1 bg-white/[0.04] border border-white/[0.08] rounded-lg px-2 py-1.5 text-[11px] text-zinc-200">
-            <option value="">Sobre de origen…</option>
-            {leafEnvelopes.map(e => (
-              <option key={e.id} value={e.id}>{e.displayName}{e.custodio ? ` (${e.custodio})` : ''}</option>
-            ))}
-          </select>
-          <button onClick={pay} disabled={isPending}
-            className="px-3 py-1.5 rounded-lg bg-[#a3e635]/15 text-[#a3e635] text-[10px] font-black disabled:opacity-50">
-            {isPending ? '...' : 'Confirmar'}
-          </button>
-          <button onClick={remove} disabled={isPending} title="Eliminar cargo"
-            className="p-1.5 rounded-lg text-zinc-600 hover:text-rose-400">
-            <Trash2 size={13} />
-          </button>
-        </div>
-      )}
-      {editOpen && (
-        <div className="mt-2 pt-2 border-t border-white/[0.04]">
-          <ChargeClassificationEditor
-            charge={charge} categories={categories} aguinaldoOptions={aguinaldoOptions} leafEnvelopes={leafEnvelopes}
-            onSaved={() => { setEditOpen(false); onChanged() }}
-            onCancel={() => setEditOpen(false)}
-          />
-        </div>
-      )}
-      {error && <p className="text-[9px] text-rose-400 mt-1">{error}</p>}
-    </div>
-  )
-}
-
 // Fixes a single charge's categoría / sobre sugerido / aguinaldo after the
 // fact — an AI-assisted import can mislabel a row, and re-running the whole
 // statement import just to fix one line would be worse than a quick edit.
@@ -759,6 +649,7 @@ function SobrePayGroup({
   const [isPending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
   const allCheckRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -766,6 +657,16 @@ function SobrePayGroup({
       allCheckRef.current.indeterminate = checked.size > 0 && checked.size < group.charges.length
     }
   }, [checked.size, group.charges.length])
+
+  function remove(c: CardCharge) {
+    if (!confirm(`¿Eliminar "${c.vendor ?? c.concept}"?`)) return
+    setDeletingId(c.id)
+    startTransition(async () => {
+      await deleteCreditCardCharge(c.id)
+      setDeletingId(null)
+      onChanged()
+    })
+  }
 
   function toggle(id: string) {
     setChecked(prev => {
@@ -830,10 +731,16 @@ function SobrePayGroup({
             </td>
             <td className="px-3 py-1 text-right tabular-nums text-[10px] text-zinc-200 whitespace-nowrap">
               {fmtAmt(displayAmt(c))}
-              <button onClick={() => setEditingId(id => id === c.id ? null : c.id)} title="Editar clasificación"
-                className="block ml-auto text-[8px] text-zinc-600 hover:text-zinc-300">
-                ✏️
-              </button>
+              <div className="flex items-center justify-end gap-1.5 mt-0.5">
+                <button onClick={() => setEditingId(id => id === c.id ? null : c.id)} title="Editar clasificación"
+                  className="text-[8px] text-zinc-600 hover:text-zinc-300">
+                  ✏️
+                </button>
+                <button onClick={() => remove(c)} disabled={isPending && deletingId === c.id} title="Eliminar cargo"
+                  className="text-[8px] text-zinc-600 hover:text-rose-400 disabled:opacity-50">
+                  <Trash2 size={10} />
+                </button>
+              </div>
             </td>
           </tr>
           {editingId === c.id && (
@@ -908,8 +815,140 @@ function PendingChargesTable({
   )
 }
 
+type PaidGroup = {
+  key: string
+  envelopeName: string | null
+  currency: 'CRC' | 'USD'
+  charges: CardCharge[]
+}
+
+// Mirrors SobrePayGroup's grouped/tabular layout — same "many items, one
+// sobre+moneda bucket" shape, just read-only (already paid) with a per-row
+// "deshacer" instead of a batch pay action.
+function SobrePaidGroup({
+  group, leafEnvelopes, categories, aguinaldoOptions, onChanged,
+}: {
+  group: PaidGroup
+  leafEnvelopes: LeafEnvelope[]
+  categories: CategoryOption[]
+  aguinaldoOptions: AguinaldoAllocationOption[]
+  onChanged: () => void
+}) {
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [undoingId, setUndoingId] = useState<string | null>(null)
+  const [isPending, startTransition] = useTransition()
+
+  const fmtAmt = group.currency === 'USD' ? fmtUSD : fmtCRC
+  const displayAmt = (c: CardCharge) => group.currency === 'USD' ? (c.amount_usd ?? 0) : c.amount
+  const groupTotal = group.charges.reduce((s, c) => s + displayAmt(c), 0)
+
+  function undo(c: CardCharge) {
+    setUndoingId(c.id)
+    startTransition(async () => {
+      await updateTransactionEnvelopeLink(c.id, null, c.date, c.amount, c.concept, c.vendor)
+      setUndoingId(null)
+      onChanged()
+    })
+  }
+
+  return (
+    <>
+      <tr className="bg-white/[0.03] border-t border-white/[0.06]">
+        <td colSpan={3} className="px-3 py-1.5">
+          <span className="text-[10px] font-bold text-zinc-300">{group.envelopeName ?? '—'}</span>
+          <span className="text-[9px] text-zinc-600 ml-1.5">
+            {group.currency === 'USD' ? '$ Dólares' : '₡ Colones'} · {group.charges.length} cargo{group.charges.length !== 1 ? 's' : ''}
+          </span>
+        </td>
+        <td className="px-3 py-1.5 text-right text-[10px] font-bold text-[#a3e635] whitespace-nowrap">{fmtAmt(groupTotal)}</td>
+      </tr>
+      {group.charges.map(c => (
+        <Fragment key={c.id}>
+          <tr className="border-t border-white/[0.03]">
+            <td className="px-2 py-1 text-[9px] text-zinc-500 whitespace-nowrap">{c.date}</td>
+            <td colSpan={2} className="px-2 py-1 text-[10px] text-zinc-300">
+              <span className="truncate block max-w-[200px]">{c.vendor || c.concept || '—'}</span>
+              <span className="text-[8px] text-zinc-600">
+                {c.category_code ?? 'sin categoría'}{c.aguinaldo_label && <span className="text-[#a3e635]/70"> · 🎁 {c.aguinaldo_label}</span>}
+              </span>
+            </td>
+            <td className="px-3 py-1 text-right tabular-nums text-[10px] text-zinc-200 whitespace-nowrap">
+              {fmtAmt(displayAmt(c))}
+              <div className="flex items-center justify-end gap-1.5 mt-0.5">
+                <button onClick={() => setEditingId(id => id === c.id ? null : c.id)} title="Editar clasificación"
+                  className="text-[8px] text-zinc-600 hover:text-zinc-300">
+                  ✏️
+                </button>
+                <button onClick={() => undo(c)} disabled={isPending && undoingId === c.id} title="Deshacer pago"
+                  className="text-[8px] text-zinc-600 hover:text-amber-400 disabled:opacity-50">
+                  {isPending && undoingId === c.id ? '...' : '↩'}
+                </button>
+              </div>
+            </td>
+          </tr>
+          {editingId === c.id && (
+            <tr className="border-t border-white/[0.03]">
+              <td colSpan={4} className="px-3 py-2">
+                <ChargeClassificationEditor
+                  charge={c} categories={categories} aguinaldoOptions={aguinaldoOptions} leafEnvelopes={leafEnvelopes}
+                  onSaved={() => { setEditingId(null); onChanged() }}
+                  onCancel={() => setEditingId(null)}
+                />
+              </td>
+            </tr>
+          )}
+        </Fragment>
+      ))}
+    </>
+  )
+}
+
+function PaidChargesTable({
+  paid, leafEnvelopes, categories, aguinaldoOptions, onChanged,
+}: {
+  paid: CardCharge[]
+  leafEnvelopes: LeafEnvelope[]
+  categories: CategoryOption[]
+  aguinaldoOptions: AguinaldoAllocationOption[]
+  onChanged: () => void
+}) {
+  const groups: PaidGroup[] = []
+  const byKey = new Map<string, PaidGroup>()
+  for (const c of paid) {
+    const currency: 'CRC' | 'USD' = c.currency_code === 'USD' ? 'USD' : 'CRC'
+    const key = `${c.paid_envelope_id ?? 'none'}_${currency}`
+    let g = byKey.get(key)
+    if (!g) {
+      g = { key, envelopeName: c.paid_envelope_name, currency, charges: [] }
+      byKey.set(key, g)
+      groups.push(g)
+    }
+    g.charges.push(c)
+  }
+  for (const g of groups) g.charges.sort((a, b) => b.date.localeCompare(a.date))
+  groups.sort((a, b) => (a.envelopeName ?? '￿').localeCompare(b.envelopeName ?? '￿') || a.currency.localeCompare(b.currency))
+
+  return (
+    <div className="rounded-xl border border-white/[0.06] overflow-x-auto">
+      <table className="w-full">
+        <tbody>
+          {groups.map(g => (
+            <SobrePaidGroup key={g.key} group={g} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} onChanged={onChanged} />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 function CardSection({ card, leafEnvelopes, categories, aguinaldoOptions }: { card: CardOverview; leafEnvelopes: LeafEnvelope[]; categories: CategoryOption[]; aguinaldoOptions: AguinaldoAllocationOption[] }) {
   const [expanded, setExpanded] = useState(true)
+  // Independent from the card's own expand/collapse — a card with many
+  // charges still means a lot of scroll once opened, so "pendientes" and
+  // "pagados" can each be closed on their own. Pagados starts collapsed
+  // since it only grows over time and rarely needs a second look.
+  const [pendingOpen, setPendingOpen] = useState(true)
+  const [paidOpen, setPaidOpen] = useState(false)
   const router = useRouter()
   const pending = card.charges.filter(c => c.status === 'pending')
   const paid = card.charges.filter(c => c.status === 'paid')
@@ -942,17 +981,25 @@ function CardSection({ card, leafEnvelopes, categories, aguinaldoOptions }: { ca
 
           {pending.length > 0 && (
             <div className="space-y-2">
-              <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em]">Pendientes de pagar ({pending.length})</p>
-              <PendingChargesTable pending={pending} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} onChanged={router.refresh} />
+              <button onClick={() => setPendingOpen(o => !o)} className="flex items-center gap-1.5 text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em] hover:text-zinc-300">
+                {pendingOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+                Pendientes de pagar ({pending.length})
+              </button>
+              {pendingOpen && (
+                <PendingChargesTable pending={pending} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} onChanged={router.refresh} />
+              )}
             </div>
           )}
 
           {paid.length > 0 && (
             <div className="space-y-2">
-              <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em]">Ya pagados ({paid.length})</p>
-              {paid.map(c => (
-                <ChargeRow key={c.id} charge={c} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} onChanged={router.refresh} />
-              ))}
+              <button onClick={() => setPaidOpen(o => !o)} className="flex items-center gap-1.5 text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em] hover:text-zinc-300">
+                {paidOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+                Ya pagados ({paid.length})
+              </button>
+              {paidOpen && (
+                <PaidChargesTable paid={paid} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} onChanged={router.refresh} />
+              )}
             </div>
           )}
 
