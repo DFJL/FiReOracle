@@ -4,10 +4,11 @@ import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   confirmInboxItem, discardInboxItem, insertManualInboxItem, restoreInboxItem,
-  confirmInboxItemAsTransfer,
+  confirmInboxItemAsTransfer, assignStatementAccount,
   reExtractInboxItem, batchConfirmHighConfidence, batchDiscardByAge, suggestCategory,
 } from '@/app/actions/inbox'
 import type { InboxItem, ExtractedFields } from '@/app/actions/inbox'
+import Link from 'next/link'
 import { isCreditCardEmail, extractSenderDomain } from '@/lib/inbox-utils'
 import {
   CheckCircle, XCircle, Mail, Clock, ChevronDown, ChevronUp, Inbox,
@@ -58,12 +59,15 @@ type Loan = {
   current_balance: number | null
 }
 
+type CreditCardAccount = { id: string; name: string; custodio: string | null; last4: string | null }
+
 type Props = {
   items: InboxItem[]
   categories: Category[]
   connectedAccounts: ConnectedAccount[]
   envelopes: Envelope[]
   loans: Loan[]
+  creditCardAccounts: CreditCardAccount[]
   gmailStatus: string | null
 }
 
@@ -357,9 +361,95 @@ function PossibleTransferToggle({
   )
 }
 
+// ── StatementBanner ──────────────────────────────────────────────────────────
+
+// A statement email never becomes a single transactions row the way the
+// rest of this inbox does — it's many line items, and /tarjetas's own
+// import panel already handles batch review, drafts, and resume. This
+// banner's only job is: route to the right card, or let the user pick one
+// when the sender's bank has more than one card registered.
+function StatementBanner({ item, creditCardAccounts }: { item: InboxItem; creditCardAccounts: CreditCardAccount[] }) {
+  const router = useRouter()
+  const ext = item.extracted
+  const [accountId, setAccountId] = useState(ext?.matched_account_id ?? '')
+  const [isPending, startTransition] = useTransition()
+
+  function assign() {
+    if (!accountId) return
+    startTransition(async () => {
+      await assignStatementAccount(item.id, accountId)
+      router.refresh()
+    })
+  }
+
+  function discard() {
+    startTransition(async () => {
+      await discardInboxItem(item.id)
+      router.refresh()
+    })
+  }
+
+  return (
+    <div className="bg-white/[0.03] rounded-xl border border-white/[0.08] p-4 space-y-2">
+      <div className="flex items-start gap-3">
+        <Mail size={14} className="mt-0.5 shrink-0 text-amber-400" />
+        <div className="flex-1 min-w-0">
+          <p className="text-xs font-semibold text-zinc-200 truncate">{item.raw_subject ?? '(sin asunto)'}</p>
+          <p className="text-[10px] text-amber-400/90 mt-0.5">📋 Estado de cuenta detectado</p>
+        </div>
+      </div>
+
+      {ext?.matched_account_name ? (
+        <div className="flex items-center justify-between gap-2 pt-1">
+          <p className="text-[11px] text-zinc-400">Tarjeta: <span className="font-semibold text-zinc-200">{ext.matched_account_name}</span></p>
+          <Link href="/tarjetas" className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#a3e635]/15 text-[#a3e635] text-[10px] font-black">
+            Revisar en Tarjetas <ArrowRight size={11} />
+          </Link>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <select value={accountId} onChange={e => setAccountId(e.target.value)}
+            className="bg-white/[0.06] border border-white/[0.08] rounded-lg px-2 py-1.5 text-[11px] text-zinc-300">
+            <option value="">¿De qué tarjeta es?</option>
+            {creditCardAccounts.map(a => (
+              <option key={a.id} value={a.id}>{a.name}{a.last4 ? ` ****${a.last4}` : ''}</option>
+            ))}
+          </select>
+          <button onClick={assign} disabled={isPending || !accountId}
+            className="px-3 py-1.5 rounded-lg bg-[#a3e635]/15 text-[#a3e635] text-[10px] font-black disabled:opacity-50">
+            {isPending ? '...' : 'Confirmar'}
+          </button>
+        </div>
+      )}
+      <button onClick={discard} disabled={isPending} className="text-[9px] text-zinc-600 hover:text-rose-400">
+        No es un estado de cuenta — descartar
+      </button>
+    </div>
+  )
+}
+
 // ── ItemCard ─────────────────────────────────────────────────────────────────
 
 function ItemCard({
+  item,
+  categories,
+  envelopes,
+  loans,
+  creditCardAccounts,
+}: {
+  item: InboxItem
+  categories: Category[]
+  envelopes: Envelope[]
+  loans: Loan[]
+  creditCardAccounts: CreditCardAccount[]
+}) {
+  if (item.extracted?.is_statement) {
+    return <StatementBanner item={item} creditCardAccounts={creditCardAccounts} />
+  }
+  return <ItemCardBody item={item} categories={categories} envelopes={envelopes} loans={loans} />
+}
+
+function ItemCardBody({
   item,
   categories,
   envelopes,
@@ -1180,7 +1270,7 @@ function BatchDiscardPanel({ onDone }: { onDone: () => void }) {
 
 // ── InboxClient (main) ────────────────────────────────────────────────────────
 
-export function InboxClient({ items, categories, connectedAccounts, envelopes, loans, gmailStatus }: Props) {
+export function InboxClient({ items, categories, connectedAccounts, envelopes, loans, creditCardAccounts, gmailStatus }: Props) {
   const router = useRouter()
   const [tab, setTab] = useState<'pending' | 'processed'>('pending')
   const [batchPending, setBatchPending] = useState(false)
@@ -1308,7 +1398,7 @@ export function InboxClient({ items, categories, connectedAccounts, envelopes, l
       {/* Items */}
       <div className="space-y-3">
         {shown.map(item => (
-          <ItemCard key={item.id} item={item} categories={categories} envelopes={envelopes} loans={loans} />
+          <ItemCard key={item.id} item={item} categories={categories} envelopes={envelopes} loans={loans} creditCardAccounts={creditCardAccounts} />
         ))}
       </div>
     </div>

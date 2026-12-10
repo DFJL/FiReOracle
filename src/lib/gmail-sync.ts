@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { matchAccountRefs, extractSenderDomain } from '@/lib/inbox-utils'
+import { matchAccountRefs, extractSenderDomain, looksLikeStatement, matchCreditCardAccountByDomain } from '@/lib/inbox-utils'
 
 const anthropic = new Anthropic()
 
@@ -208,6 +208,31 @@ export async function syncGmailAccount(
         if (pdfPart?.body?.attachmentId) {
           pdfBase64 = await fetchPdfAttachment(msgId, pdfPart.body.attachmentId, accessToken)
         }
+      }
+
+      // A statement is one email with many line items — routing it through
+      // the one-email-one-transaction extraction below would either fail or
+      // silently keep just one line. Flag it instead (no AI call — cheap)
+      // and let /tarjetas's own batch import handle the actual extraction
+      // once the user opens it from the Bandeja banner.
+      if (looksLikeStatement(subject, body, !!pdfBase64)) {
+        const matched = registeredAccounts
+          ? matchCreditCardAccountByDomain(registeredAccounts, extractSenderDomain(from))
+          : null
+        const { error: stmtErr } = await admin.from('transaction_inbox').insert({
+          user_id:     userId,
+          account_id:  accountId,
+          email_id:    msgId,
+          email_date:  emailDate,
+          raw_subject: subject.slice(0, 500),
+          raw_sender:  from.slice(0, 500) || null,
+          raw_snippet: '[estado de cuenta detectado — revisar en Tarjetas]',
+          extracted:   { is_statement: true, matched_account_id: matched?.id ?? null, matched_account_name: matched?.name ?? null } as never,
+          status:      'pending',
+        })
+        if (stmtErr) console.error(`Error flagging statement email ${msgId}:`, stmtErr)
+        else inserted++
+        continue
       }
 
       const textContent = [

@@ -83,6 +83,47 @@ export function matchAccountRefs(
   return { matched_account, matched_counterparty, is_internal_transfer }
 }
 
+// A statement email is fundamentally different from a transaction notice —
+// one email, many line items — so it needs routing to /tarjetas's batch
+// import instead of being forced through the one-email-one-transaction
+// extraction. Subject wording is the strongest signal; a PDF attached with
+// no single amount sitting in the body text is the fallback for statements
+// that only say "your statement is ready" with everything in the PDF.
+export function looksLikeStatement(subject: string | null, body: string | null, hasPdfAttachment: boolean): boolean {
+  const text = `${subject ?? ''} ${body ?? ''}`.toLowerCase()
+  if (/estado\s+de\s+cuenta|resumen\s+de\s+cuenta|corte\s+de\s+cuenta|su\s+factura\s+mensual/.test(text)) return true
+  if (!hasPdfAttachment) return false
+  const bodyHasAmount = /(₡|\$|colones?|crc|usd|monto)\s*[\d,.]+/i.test(body ?? '')
+  const looksLikeSingleTxNotice = /aviso\s+de\s+transacci[oó]n|comprobante\s+de\s+transacci[oó]n|notificaci[oó]n/.test(text)
+  return !bodyHasAmount && !looksLikeSingleTxNotice
+}
+
+// For a statement email there's no account_ref digits to go on (the subject
+// rarely spells out the card's last 4) — the sender's bank domain is the
+// only signal, so this only resolves when the user has exactly one credit
+// card at that bank. Two cards at the same bank is a genuine ambiguity the
+// UI has to ask about, not something worth guessing at.
+export function matchCreditCardAccountByDomain(
+  accounts: AccountRegistryEntry[],
+  senderDomain: string | null | undefined,
+): MatchedAccountRef | null {
+  const cards = accounts.filter(a => a.account_type === 'credit_card')
+  const matches = cards.filter(a => custodioMatchesDomainStrict(a.custodio, senderDomain))
+  return matches.length === 1 ? { id: matches[0].id, name: matches[0].name, account_type: matches[0].account_type, custodio: matches[0].custodio } : null
+}
+
+// custodioMatchesDomain treats an unmapped domain/missing custodio as "can't
+// rule it out" (used to break ties, never to reject a match). Statement
+// detection needs the opposite default — no evidence means no match, not a
+// pass — so it only returns true on an actual alias hit.
+function custodioMatchesDomainStrict(custodio: string | null, domain: string | null | undefined): boolean {
+  if (!custodio || !domain) return false
+  const bank = BANK_DOMAIN_ALIASES.find(b => domain.endsWith(b.domain))
+  if (!bank) return false
+  const c = custodio.toLowerCase()
+  return bank.aliases.some(a => c.includes(a))
+}
+
 export function isCreditCardEmail(subject: string | null, snippet: string | null): boolean {
   const text = `${subject ?? ''} ${snippet ?? ''}`.toLowerCase()
   // Explicit debit / non-credit signals → not a TC

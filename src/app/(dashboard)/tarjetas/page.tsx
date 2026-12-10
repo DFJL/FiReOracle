@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import { TarjetasView } from './TarjetasView'
 import { getAguinaldoAllocationOptions, type AguinaldoAllocationOption } from '@/app/actions/creditCards'
+import { ModuleTabs } from '@/components/ModuleTabs'
 
 export type { AguinaldoAllocationOption }
 
@@ -174,5 +175,12 @@ export default async function TarjetasPage() {
     code: c.code, name: c.name, group_gasto: c.group_gasto ?? 'personal',
   }))
 
-  return <TarjetasView cards={cards} leafEnvelopes={leafEnvelopes} categories={categoryOptions} aguinaldoOptions={aguinaldoOptions} />
+  return (
+    <>
+      <div className="px-4 md:px-8 pt-4 md:pt-8 max-w-3xl mx-auto">
+        <ModuleTabs active="tarjetas" />
+      </div>
+      <TarjetasView cards={cards} leafEnvelopes={leafEnvelopes} categories={categoryOptions} aguinaldoOptions={aguinaldoOptions} />
+    </>
+  )
 }

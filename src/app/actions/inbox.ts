@@ -45,6 +45,13 @@ export type ExtractedFields = {
   expense_group?: string
   is_passive_income?: boolean
   confidence: 'high' | 'medium' | 'low'
+  // Set instead of every other field when gmail-sync flags this email as a
+  // credit-card statement rather than a single transaction notice — the
+  // inbox item is then rendered as a banner pointing at /tarjetas, not the
+  // normal confirm/discard form.
+  is_statement?: boolean
+  matched_account_id?: string | null
+  matched_account_name?: string | null
 }
 
 export type InboxItem = {
@@ -300,6 +307,33 @@ export async function confirmInboxItem(
 
   revalidatePath('/movimientos')
   revalidatePath('/resumen')
+  return { error: null }
+}
+
+// A statement email with 2+ credit cards at the same bank can't be
+// auto-matched (matchCreditCardAccountByDomain only resolves a single
+// candidate) — this lets the user pick the right card from the Bandeja
+// banner instead of silently guessing.
+export async function assignStatementAccount(inboxId: string, accountId: string): Promise<{ error: string | null }> {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'No autenticado' }
+
+  const admin = createAdminClient()
+  const { data: account } = await admin.from('financial_accounts').select('name').eq('id', accountId).eq('user_id', user.id).maybeSingle()
+  if (!account) return { error: 'Tarjeta no encontrada' }
+
+  const { data: item } = await admin.from('transaction_inbox').select('extracted').eq('id', inboxId).eq('user_id', user.id).maybeSingle()
+  if (!item) return { error: 'No encontrado' }
+
+  const { error } = await admin
+    .from('transaction_inbox')
+    .update({ extracted: { ...(item.extracted as object ?? {}), matched_account_id: accountId, matched_account_name: account.name } as never })
+    .eq('id', inboxId)
+    .eq('user_id', user.id)
+  if (error) return { error: error.message }
+
+  revalidatePath('/movimientos')
   return { error: null }
 }
 

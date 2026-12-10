@@ -3,6 +3,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { redirect } from 'next/navigation'
 import { getInboxItems } from '@/app/actions/inbox'
 import { InboxClient } from './InboxClient'
+import { ModuleTabs } from '@/components/ModuleTabs'
 
 export default async function MovimientosPage({
   searchParams,
@@ -16,7 +17,7 @@ export default async function MovimientosPage({
   const params = await searchParams
   const admin  = createAdminClient()
 
-  const [items, { data: categories }, { data: connectedAccounts }, { data: envelopes }, { data: loans }] = await Promise.all([
+  const [items, { data: categories }, { data: connectedAccounts }, { data: envelopes }, { data: loans }, { data: creditCardAccounts }] = await Promise.all([
     getInboxItems(),
     admin
       .from('transaction_categories')
@@ -41,16 +42,25 @@ export default async function MovimientosPage({
       .eq('is_active', true)
       .order('sort_order', { ascending: true })
       .order('name'),
+    admin
+      .from('financial_accounts')
+      .select('id, name, custodio, last4')
+      .eq('user_id', user.id)
+      .eq('account_type', 'credit_card')
+      .eq('is_active', true)
+      .order('name'),
   ])
 
   return (
-    <div className="p-4 md:p-8 max-w-2xl mx-auto">
+    <div className="p-4 md:p-8 max-w-2xl mx-auto space-y-4">
+      <ModuleTabs active="bandeja" />
       <InboxClient
         items={items}
         categories={categories ?? []}
         connectedAccounts={connectedAccounts ?? []}
         envelopes={envelopes ?? []}
         loans={loans ?? []}
+        creditCardAccounts={creditCardAccounts ?? []}
         gmailStatus={params.gmail ?? params.yahoo ?? null}
       />
     </div>
