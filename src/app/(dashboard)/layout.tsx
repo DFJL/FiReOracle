@@ -23,7 +23,6 @@ import {
   Flag,
   FileText,
   Gift,
-  CreditCard,
 } from 'lucide-react'
 import { getPendingCount } from '@/app/actions/inbox'
 import { AlertsServer } from './AlertsServer'
@@ -42,7 +41,6 @@ function buildNavGroups(pendingCount: number): NavGroup[] {
         { href: '/resumen',     label: 'Resumen',       icon: <LayoutDashboard size={16} /> },
         { href: '/flujo',       label: 'Flujo de Caja', icon: <BarChart2 size={16} /> },
         { href: '/presupuesto', label: 'Presupuesto',   icon: <PiggyBank size={16} /> },
-        { href: '/tarjetas',    label: 'Tarjetas TC',   icon: <CreditCard size={16} /> },
         { href: '/movimientos', label: 'Bandeja',        icon: <Inbox size={16} />, badge: pendingCount },
       ],
     },
