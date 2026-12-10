@@ -8,6 +8,7 @@ import {
   type AddCreditCardChargeInput, type AddCreditCardChargeResult,
 } from '@/app/actions/creditCards'
 import { updateTransactionEnvelopeLink, type DuplicateHit } from '@/app/actions/transactions'
+import { aguinaldoYearFor } from '@/lib/aguinaldoYear'
 import type { CardOverview, LeafEnvelope, CategoryOption, CardCharge, AguinaldoAllocationOption } from './page'
 
 function fmtCRC(n: number) {
@@ -163,6 +164,12 @@ function AddChargeForm({
 
   const inp = 'bg-white/[0.04] border border-white/[0.08] rounded-lg px-2 py-1.5 text-[11px] text-zinc-200'
 
+  // Only this charge's own aguinaldo cycle (Dec-cutoff-aware) is selectable —
+  // never "whatever year happens to be current" — so a charge dated across
+  // the Dec 1 boundary can't land in the wrong year's bitácora.
+  const chargeAguinaldoYear = aguinaldoYearFor(date)
+  const yearOptions = aguinaldoOptions.filter(a => a.year === chargeAguinaldoYear)
+
   if (!open) {
     return (
       <button onClick={() => setOpen(true)}
@@ -175,7 +182,7 @@ function AddChargeForm({
   return (
     <div className="bg-white/[0.03] rounded-xl border border-white/[0.06] p-3 space-y-2">
       <div className="grid grid-cols-2 gap-2">
-        <input type="date" value={date} onChange={e => setDate(e.target.value)} className={inp} />
+        <input type="date" value={date} onChange={e => { setDate(e.target.value); setAguinaldoId('') }} className={inp} />
         <select value={currency} onChange={e => setCurrency(e.target.value as 'CRC' | 'USD')} className={inp}>
           <option value="CRC">₡ Colones</option>
           <option value="USD">$ Dólares</option>
@@ -192,10 +199,10 @@ function AddChargeForm({
         <option value="">Categoría…</option>
         {categories.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
       </select>
-      {aguinaldoOptions.length > 0 && (
+      {yearOptions.length > 0 && (
         <select value={aguinaldoId} onChange={e => setAguinaldoId(e.target.value)} className={`w-full ${inp}`}>
           <option value="">🎁 Sin aguinaldo (gasto normal)</option>
-          {aguinaldoOptions.map(a => <option key={a.id} value={a.id}>🎁 {a.group_name} · {a.label}</option>)}
+          {yearOptions.map(a => <option key={a.id} value={a.id}>🎁 {a.year} · {a.group_name} · {a.label}</option>)}
         </select>
       )}
       {error && <p className="text-[9px] text-rose-400">{error}</p>}
@@ -293,12 +300,12 @@ function ImportStatementPanel({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          // ONE user message — the API builds a single Anthropic turn per
+          // array entry, and two "user" entries in a row violates the
+          // strict user/assistant alternation the Messages API requires.
           messages: [{
             role: 'user',
-            content: text.trim() || 'Analizá este estado de cuenta de tarjeta de crédito.',
-          }, {
-            role: 'user',
-            content: 'Extraé TODAS las líneas de cargo/compra como transacciones independientes (type: "gasto"). Si hay líneas de abono/crédito/devolución, marcalas con type: "ingreso" en vez de descartarlas.',
+            content: `${text.trim() || 'Analizá este estado de cuenta de tarjeta de crédito.'}\n\nExtraé TODAS las líneas de cargo/compra como transacciones independientes (type: "gasto"). Si hay líneas de abono/crédito/devolución, marcalas con type: "ingreso" en vez de descartarlas.`,
           }],
           fileData: file?.data,
           fileType: file?.type,
@@ -446,7 +453,7 @@ function ImportStatementPanel({
               <div key={i} className={`rounded-lg border p-2 space-y-1 ${r.excluded ? 'border-white/[0.04] opacity-40' : 'border-white/[0.08] bg-white/[0.02]'}`}>
                 <div className="flex items-center gap-1.5">
                   <input type="checkbox" checked={!r.excluded} onChange={e => updateRow(i, { excluded: !e.target.checked })} />
-                  <input type="date" value={r.date} onChange={e => updateRow(i, { date: e.target.value })}
+                  <input type="date" value={r.date} onChange={e => updateRow(i, { date: e.target.value, aguinaldo_id: '' })}
                     className="w-[108px] shrink-0 bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200" />
                   <input type="text" value={r.vendor} onChange={e => updateRow(i, { vendor: e.target.value })}
                     placeholder="Comercio" className="flex-1 min-w-0 bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200" />
@@ -460,13 +467,17 @@ function ImportStatementPanel({
                     <option value="">Categoría…</option>
                     {categories.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
                   </select>
-                  {aguinaldoOptions.length > 0 && (
-                    <select value={r.aguinaldo_id} onChange={e => updateRow(i, { aguinaldo_id: e.target.value })}
-                      className="flex-1 bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200">
-                      <option value="">Sin aguinaldo</option>
-                      {aguinaldoOptions.map(a => <option key={a.id} value={a.id}>🎁 {a.label}</option>)}
-                    </select>
-                  )}
+                  {(() => {
+                    const rowYear = aguinaldoYearFor(r.date)
+                    const rowOptions = aguinaldoOptions.filter(a => a.year === rowYear)
+                    return rowOptions.length > 0 && (
+                      <select value={r.aguinaldo_id} onChange={e => updateRow(i, { aguinaldo_id: e.target.value })}
+                        className="flex-1 bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200">
+                        <option value="">Sin aguinaldo</option>
+                        {rowOptions.map(a => <option key={a.id} value={a.id}>🎁 {a.year} · {a.label}</option>)}
+                      </select>
+                    )
+                  })()}
                 </div>
                 {r.is_credit && (
                   <p className="text-[8px] text-amber-400">Detectado como abono/crédito — excluido por defecto, revisalo manualmente.</p>

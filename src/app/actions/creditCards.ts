@@ -3,9 +3,15 @@
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { createTransaction, checkDuplicateTransaction, type DuplicateHit } from '@/app/actions/transactions'
+import { aguinaldoYearFor } from '@/lib/aguinaldoYear'
 import { revalidatePath } from 'next/cache'
 
-export type AguinaldoAllocationOption = { id: string; label: string; group_name: string }
+// `year` is each allocation's own aguinaldo cycle (see aguinaldoYearFor) —
+// returned for every cycle that isn't done yet, not just "this year", so a
+// statement with charges spanning the Dec 1 cutoff (one cycle's charges,
+// next cycle's charges) can tag each row correctly. The caller filters the
+// picker per-row by matching aguinaldoYearFor(charge.date) === option.year.
+export type AguinaldoAllocationOption = { id: string; label: string; group_name: string; year: number }
 
 export async function getAguinaldoAllocationOptions(): Promise<AguinaldoAllocationOption[]> {
   const supabase = await createClient()
@@ -13,15 +19,15 @@ export async function getAguinaldoAllocationOptions(): Promise<AguinaldoAllocati
   if (!user) return []
 
   const admin = createAdminClient()
-  const year = new Date().getFullYear()
   const { data } = await admin
     .from('aguinaldo_allocations')
-    .select('id, label, group_name')
+    .select('id, label, group_name, year, is_done')
     .eq('user_id', user.id)
-    .eq('year', year)
+    .eq('is_done', false)
+    .order('year', { ascending: false })
     .order('sort_order')
 
-  return (data ?? []).map(a => ({ id: a.id, label: a.label, group_name: a.group_name ?? '' }))
+  return (data ?? []).map(a => ({ id: a.id, label: a.label, group_name: a.group_name ?? '', year: a.year }))
 }
 
 export type AddCreditCardChargeInput = {
@@ -99,6 +105,21 @@ export async function addCreditCardCharge(input: AddCreditCardChargeInput): Prom
   if (result.error) return { error: result.error }
 
   if (input.aguinaldo_allocation_id && result.id) {
+    // Guard against a stale picker (page left open across the Dec 1 cutoff,
+    // or a row whose date got edited after the aguinaldo tag was picked):
+    // refuse the tag rather than silently filing it under the wrong cycle.
+    const { data: allocation } = await admin
+      .from('aguinaldo_allocations')
+      .select('year')
+      .eq('id', input.aguinaldo_allocation_id)
+      .maybeSingle()
+    if (allocation && allocation.year !== aguinaldoYearFor(input.date)) {
+      return {
+        error: `Transacción creada (₡${crcAmount.toLocaleString('es-CR')}), pero NO se etiquetó en aguinaldo: la fecha ${input.date} pertenece al ciclo ${aguinaldoYearFor(input.date)}, no al ${allocation.year} de esa asignación.`,
+        id: result.id,
+      }
+    }
+
     const { error: aguErr } = await admin.from('aguinaldo_allocation_items').insert({
       user_id: user.id,
       allocation_id: input.aguinaldo_allocation_id,

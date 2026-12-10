@@ -207,7 +207,10 @@ Cuando necesitás UNA aclaración:
 
   const response = await anthropic.messages.create({
     model: 'claude-sonnet-4-6',
-    max_tokens: 2048,
+    // A full credit-card statement in "batch" mode can run 40+ line items —
+    // 2048 was enough for a handful of pasted transactions but truncates
+    // mid-JSON on a real statement, which fails the parse below silently.
+    max_tokens: 8192,
     system: systemPrompt,
     messages: anthropicMessages,
   })
