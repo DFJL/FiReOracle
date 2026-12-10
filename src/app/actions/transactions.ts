@@ -4,6 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { revalidatePath } from 'next/cache'
 import { GENERIC_PASSIVE_CATEGORIES } from '@/lib/passiveIncomeCategory'
+import { toggleAguinaldoAllocationItemExecuted } from '@/app/actions/aguinaldo'
 
 export type DuplicateHit = {
   id: string
@@ -844,6 +845,20 @@ export async function updateTransactionEnvelopeLink(
       source_tx_id:  txId,
     } as never)
     if (insErr) return { error: insErr.message }
+  }
+
+  // A charge paid from a sobre is "pagado"; the same charge's aguinaldo
+  // bitácora entry (if any) should flip to executed/pagado right along
+  // with it, and back to planned if the pay is undone — so the two
+  // statuses never drift apart for the user to reconcile by hand.
+  const { data: aguItem } = await admin
+    .from('aguinaldo_allocation_items')
+    .select('id, allocation_id')
+    .eq('user_id', user.id)
+    .eq('linked_transaction_id', txId)
+    .maybeSingle()
+  if (aguItem) {
+    await toggleAguinaldoAllocationItemExecuted(aguItem.id, aguItem.allocation_id, !!envelopeId)
   }
 
   revalidatePath('/liquidez')
