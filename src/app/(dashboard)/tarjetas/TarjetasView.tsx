@@ -1,0 +1,594 @@
+'use client'
+
+import { useState, useTransition, useRef } from 'react'
+import { useRouter } from 'next/navigation'
+import { ChevronDown, ChevronUp, Trash2, Sparkles } from 'lucide-react'
+import {
+  addCreditCardCharge, addCreditCardChargesBulk, deleteCreditCardCharge,
+  type AddCreditCardChargeInput, type AddCreditCardChargeResult,
+} from '@/app/actions/creditCards'
+import { updateTransactionEnvelopeLink, type DuplicateHit } from '@/app/actions/transactions'
+import type { CardOverview, LeafEnvelope, CategoryOption, CardCharge, AguinaldoAllocationOption } from './page'
+
+function fmtCRC(n: number) {
+  return new Intl.NumberFormat('es-CR', { style: 'currency', currency: 'CRC', maximumFractionDigits: 2 }).format(n)
+}
+function fmtUSD(n: number) {
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n)
+}
+function today() {
+  return new Date().toISOString().slice(0, 10)
+}
+
+function ChargeRow({
+  charge, leafEnvelopes, onChanged,
+}: {
+  charge: CardCharge
+  leafEnvelopes: LeafEnvelope[]
+  onChanged: () => void
+}) {
+  const [payOpen, setPayOpen] = useState(false)
+  const [envelopeId, setEnvelopeId] = useState('')
+  const [isPending, startTransition] = useTransition()
+  const [error, setError] = useState<string | null>(null)
+
+  function pay() {
+    if (!envelopeId) { setError('Elegí un sobre'); return }
+    setError(null)
+    startTransition(async () => {
+      const res = await updateTransactionEnvelopeLink(charge.id, envelopeId, charge.date, charge.amount, charge.concept, charge.vendor)
+      if (res.error) { setError(res.error); return }
+      setPayOpen(false)
+      onChanged()
+    })
+  }
+
+  function unpay() {
+    startTransition(async () => {
+      await updateTransactionEnvelopeLink(charge.id, null, charge.date, charge.amount, charge.concept, charge.vendor)
+      onChanged()
+    })
+  }
+
+  function remove() {
+    if (!confirm(`¿Eliminar "${charge.vendor ?? charge.concept}"?`)) return
+    startTransition(async () => {
+      await deleteCreditCardCharge(charge.id)
+      onChanged()
+    })
+  }
+
+  const displayAmount = charge.currency_code === 'USD' ? fmtUSD(charge.amount_usd ?? 0) : fmtCRC(charge.amount)
+
+  return (
+    <div className="bg-white/[0.02] rounded-xl border border-white/[0.04] p-3">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-[12px] font-bold text-zinc-200 truncate">{charge.vendor || charge.concept || '—'}</p>
+          <p className="text-[9px] text-zinc-600 mt-0.5">
+            {charge.date} · {charge.category_code ?? 'sin categoría'}
+            {charge.aguinaldo_label && <span className="text-[#a3e635]/70"> · 🎁 {charge.aguinaldo_label}</span>}
+          </p>
+        </div>
+        <div className="text-right shrink-0">
+          <p className="text-[13px] font-black tabular-nums text-zinc-200">{displayAmount}</p>
+          {charge.status === 'paid' ? (
+            <button onClick={unpay} disabled={isPending}
+              className="text-[9px] font-black text-[#a3e635] hover:text-[#a3e635]/70">
+              Pagado · {charge.paid_envelope_name}
+            </button>
+          ) : (
+            <button onClick={() => setPayOpen(o => !o)} disabled={isPending}
+              className="text-[9px] font-black text-amber-400 hover:text-amber-300">
+              Pendiente · Pagar
+            </button>
+          )}
+        </div>
+      </div>
+
+      {payOpen && charge.status === 'pending' && (
+        <div className="mt-2 pt-2 border-t border-white/[0.04] flex items-center gap-2">
+          <select value={envelopeId} onChange={e => setEnvelopeId(e.target.value)}
+            className="flex-1 bg-white/[0.04] border border-white/[0.08] rounded-lg px-2 py-1.5 text-[11px] text-zinc-200">
+            <option value="">Sobre de origen…</option>
+            {leafEnvelopes.map(e => (
+              <option key={e.id} value={e.id}>{e.displayName}{e.custodio ? ` (${e.custodio})` : ''}</option>
+            ))}
+          </select>
+          <button onClick={pay} disabled={isPending}
+            className="px-3 py-1.5 rounded-lg bg-[#a3e635]/15 text-[#a3e635] text-[10px] font-black disabled:opacity-50">
+            {isPending ? '...' : 'Confirmar'}
+          </button>
+          <button onClick={remove} disabled={isPending} title="Eliminar cargo"
+            className="p-1.5 rounded-lg text-zinc-600 hover:text-rose-400">
+            <Trash2 size={13} />
+          </button>
+        </div>
+      )}
+      {error && <p className="text-[9px] text-rose-400 mt-1">{error}</p>}
+    </div>
+  )
+}
+
+function AddChargeForm({
+  accountId, categories, aguinaldoOptions, onAdded,
+}: {
+  accountId: string
+  categories: CategoryOption[]
+  aguinaldoOptions: AguinaldoAllocationOption[]
+  onAdded: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [date, setDate] = useState(today())
+  const [vendor, setVendor] = useState('')
+  const [amount, setAmount] = useState('')
+  const [currency, setCurrency] = useState<'CRC' | 'USD'>('CRC')
+  const [fxRate, setFxRate] = useState('')
+  const [categoryCode, setCategoryCode] = useState('')
+  const [aguinaldoId, setAguinaldoId] = useState('')
+  const [isPending, startTransition] = useTransition()
+  const [error, setError] = useState<string | null>(null)
+  const [duplicates, setDuplicates] = useState<DuplicateHit[] | null>(null)
+
+  function reset() {
+    setVendor(''); setAmount(''); setFxRate(''); setCategoryCode(''); setAguinaldoId(''); setDate(today()); setDuplicates(null)
+  }
+
+  function doSave(force: boolean) {
+    const amt = parseFloat(amount)
+    startTransition(async () => {
+      const res = await addCreditCardCharge({
+        account_id: accountId,
+        date, vendor: vendor.trim(), amount: amt, currency_code: currency,
+        exchange_rate: currency === 'USD' ? parseFloat(fxRate) : undefined,
+        category_code: categoryCode || undefined,
+        aguinaldo_allocation_id: aguinaldoId || undefined,
+        force,
+      })
+      if (res.error) { setError(res.error); return }
+      if (res.duplicates?.length) { setDuplicates(res.duplicates); return }
+      reset(); setOpen(false); onAdded()
+    })
+  }
+
+  function submit() {
+    const amt = parseFloat(amount)
+    if (!vendor.trim()) { setError('Falta el comercio'); return }
+    if (!amt || amt <= 0) { setError('Monto inválido'); return }
+    if (currency === 'USD' && !parseFloat(fxRate)) { setError('Falta el tipo de cambio'); return }
+    setError(null)
+    setDuplicates(null)
+    doSave(false)
+  }
+
+  const inp = 'bg-white/[0.04] border border-white/[0.08] rounded-lg px-2 py-1.5 text-[11px] text-zinc-200'
+
+  if (!open) {
+    return (
+      <button onClick={() => setOpen(true)}
+        className="w-full py-2 rounded-xl border border-dashed border-white/[0.12] text-zinc-500 text-[11px] font-bold hover:text-[#a3e635] hover:border-[#a3e635]/30 transition-colors">
+        + Agregar cargo
+      </button>
+    )
+  }
+
+  return (
+    <div className="bg-white/[0.03] rounded-xl border border-white/[0.06] p-3 space-y-2">
+      <div className="grid grid-cols-2 gap-2">
+        <input type="date" value={date} onChange={e => setDate(e.target.value)} className={inp} />
+        <select value={currency} onChange={e => setCurrency(e.target.value as 'CRC' | 'USD')} className={inp}>
+          <option value="CRC">₡ Colones</option>
+          <option value="USD">$ Dólares</option>
+        </select>
+      </div>
+      <input type="text" placeholder="Comercio / vendor" value={vendor} onChange={e => setVendor(e.target.value)} className={`w-full ${inp}`} />
+      <div className="grid grid-cols-2 gap-2">
+        <input type="number" step="any" placeholder={currency === 'USD' ? 'Monto $' : 'Monto ₡'} value={amount} onChange={e => setAmount(e.target.value)} className={inp} />
+        {currency === 'USD' && (
+          <input type="number" step="any" placeholder="Tipo de cambio" value={fxRate} onChange={e => setFxRate(e.target.value)} className={inp} />
+        )}
+      </div>
+      <select value={categoryCode} onChange={e => setCategoryCode(e.target.value)} className={`w-full ${inp}`}>
+        <option value="">Categoría…</option>
+        {categories.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
+      </select>
+      {aguinaldoOptions.length > 0 && (
+        <select value={aguinaldoId} onChange={e => setAguinaldoId(e.target.value)} className={`w-full ${inp}`}>
+          <option value="">🎁 Sin aguinaldo (gasto normal)</option>
+          {aguinaldoOptions.map(a => <option key={a.id} value={a.id}>🎁 {a.group_name} · {a.label}</option>)}
+        </select>
+      )}
+      {error && <p className="text-[9px] text-rose-400">{error}</p>}
+
+      {duplicates && duplicates.length > 0 && (
+        <div className="bg-amber-500/10 border border-amber-500/20 rounded-lg p-2 space-y-1.5">
+          <p className="text-[9px] font-black text-amber-400">
+            Ya existe algo parecido en el ledger — ¿seguro que no está duplicado?
+          </p>
+          {duplicates.map(d => (
+            <p key={d.id} className="text-[9px] text-zinc-500">
+              {d.date} · {d.vendor || d.concept} · {d.amount}
+            </p>
+          ))}
+          <div className="flex gap-2 pt-1">
+            <button onClick={() => doSave(true)} disabled={isPending}
+              className="flex-1 py-1 rounded-lg bg-amber-500/15 text-amber-400 text-[10px] font-black disabled:opacity-50">
+              {isPending ? '...' : 'Guardar de todas formas'}
+            </button>
+            <button onClick={() => setDuplicates(null)} className="px-3 py-1 rounded-lg bg-white/[0.06] text-zinc-400 text-[10px]">
+              Cancelar
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="flex gap-2">
+        <button onClick={submit} disabled={isPending}
+          className="flex-1 py-1.5 rounded-lg bg-[#a3e635]/15 text-[#a3e635] text-[10px] font-black disabled:opacity-50">
+          {isPending ? '...' : 'Guardar (queda pendiente)'}
+        </button>
+        <button onClick={() => { setOpen(false); reset() }} className="px-3 py-1.5 rounded-lg bg-white/[0.06] text-zinc-400 text-[10px]">
+          Cancelar
+        </button>
+      </div>
+    </div>
+  )
+}
+
+type ImportRow = {
+  date: string
+  vendor: string
+  concept: string
+  amount: number
+  currency: 'CRC' | 'USD'
+  category_code: string
+  aguinaldo_id: string
+  excluded: boolean
+  is_credit: boolean
+}
+
+// Reuses the same Claude-powered extraction endpoint the general FAB uses
+// ('batch' mode) — scoped here to one card, with its own review table before
+// anything hits the ledger. Abonos/créditos come back tagged but excluded by
+// default, since those need manual judgment (reembolsos, pass-throughs, etc.)
+// rather than being booked as a card charge.
+function ImportStatementPanel({
+  accountId, categories, aguinaldoOptions, onImported,
+}: {
+  accountId: string
+  categories: CategoryOption[]
+  aguinaldoOptions: AguinaldoAllocationOption[]
+  onImported: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [text, setText] = useState('')
+  const [file, setFile] = useState<{ data: string; type: string; name: string } | null>(null)
+  const [parsing, setParsing] = useState(false)
+  const [parseError, setParseError] = useState<string | null>(null)
+  const [rows, setRows] = useState<ImportRow[] | null>(null)
+  const [fxRate, setFxRate] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [results, setResults] = useState<{ index: number; result: AddCreditCardChargeResult }[] | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [, startTransition] = useTransition()
+
+  function handleFile(f: File | undefined | null) {
+    if (!f) return
+    if (f.size > 8 * 1024 * 1024) { setParseError('Archivo demasiado grande (máx 8 MB)'); return }
+    const reader = new FileReader()
+    reader.onload = e => {
+      const result = e.target?.result as string
+      const base64 = result.split(',')[1]
+      setFile({ data: base64, type: f.type, name: f.name })
+      setParseError(null)
+    }
+    reader.readAsDataURL(f)
+  }
+
+  async function processWithAI() {
+    if (!text.trim() && !file) { setParseError('Pegá el texto del estado o subí un PDF/imagen.'); return }
+    setParsing(true); setParseError(null); setResults(null)
+    try {
+      const res = await fetch('/api/ai-entry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [{
+            role: 'user',
+            content: text.trim() || 'Analizá este estado de cuenta de tarjeta de crédito.',
+          }, {
+            role: 'user',
+            content: 'Extraé TODAS las líneas de cargo/compra como transacciones independientes (type: "gasto"). Si hay líneas de abono/crédito/devolución, marcalas con type: "ingreso" en vez de descartarlas.',
+          }],
+          fileData: file?.data,
+          fileType: file?.type,
+          // page.tsx only fetches category_type='expense' rows for this page,
+          // so it's safe to hardcode here rather than widen CategoryOption.
+          categories: categories.map(c => ({
+            code: c.code, name: c.name, category_type: 'expense',
+            is_passive_income: false, is_survival_expense: false, is_settlement: false,
+          })),
+          envelopes: [],
+        }),
+      })
+      if (!res.ok) { setParseError(`Error ${res.status}`); setParsing(false); return }
+      const data = await res.json() as {
+        status: string
+        transactions?: Record<string, unknown>[]
+        message?: string
+      }
+      if (data.status === 'batch' && Array.isArray(data.transactions)) {
+        const parsed: ImportRow[] = data.transactions
+          .map((t): ImportRow => ({
+            date: typeof t.date === 'string' ? t.date : today(),
+            vendor: typeof t.vendor === 'string' ? t.vendor : '',
+            concept: typeof t.concept === 'string' ? t.concept : '',
+            amount: typeof t.amount === 'number' ? t.amount : 0,
+            currency: t.currency === 'USD' ? 'USD' : 'CRC',
+            category_code: typeof t.category_code === 'string' ? t.category_code : '',
+            aguinaldo_id: '',
+            is_credit: t.type === 'ingreso',
+            excluded: t.type === 'ingreso',
+          }))
+          .filter(r => r.amount > 0)
+        if (parsed.length === 0) { setParseError('No se detectaron líneas. Probá con más texto o revisá el archivo.'); setParsing(false); return }
+        setRows(parsed)
+      } else {
+        setParseError(data.message ?? 'No se detectaron varias transacciones — probá con más texto o revisá el archivo.')
+      }
+    } catch {
+      setParseError('Error de red.')
+    }
+    setParsing(false)
+  }
+
+  function updateRow(i: number, patch: Partial<ImportRow>) {
+    setRows(rs => rs ? rs.map((r, idx) => idx === i ? { ...r, ...patch } : r) : rs)
+  }
+
+  const includedRows = (rows ?? []).filter(r => !r.excluded)
+  const needsFx = includedRows.some(r => r.currency === 'USD')
+
+  function doImport(force: boolean) {
+    if (!rows) return
+    setSaving(true)
+    startTransition(async () => {
+      const charges: AddCreditCardChargeInput[] = includedRows.map(r => ({
+        account_id: accountId,
+        date: r.date,
+        vendor: r.vendor || r.concept,
+        concept: r.concept || r.vendor,
+        amount: r.amount,
+        currency_code: r.currency,
+        exchange_rate: r.currency === 'USD' ? parseFloat(fxRate) : undefined,
+        category_code: r.category_code || undefined,
+        aguinaldo_allocation_id: r.aguinaldo_id || undefined,
+        force,
+      }))
+      const res = await addCreditCardChargesBulk(charges)
+      setResults(res)
+      setSaving(false)
+      if (res.every(r => !r.result.error && !r.result.duplicates?.length)) onImported()
+    })
+  }
+
+  function forceRow(index: number) {
+    const row = includedRows[index]
+    if (!row) return
+    startTransition(async () => {
+      const result = await addCreditCardCharge({
+        account_id: accountId, date: row.date, vendor: row.vendor || row.concept, concept: row.concept || row.vendor,
+        amount: row.amount, currency_code: row.currency,
+        exchange_rate: row.currency === 'USD' ? parseFloat(fxRate) : undefined,
+        category_code: row.category_code || undefined, aguinaldo_allocation_id: row.aguinaldo_id || undefined,
+        force: true,
+      })
+      setResults(rs => rs ? rs.map(r => r.index === index ? { index, result } : r) : rs)
+      onImported()
+    })
+  }
+
+  function reset() {
+    setText(''); setFile(null); setRows(null); setResults(null); setFxRate(''); setParseError(null)
+  }
+
+  const inp = 'bg-white/[0.04] border border-white/[0.08] rounded-lg px-2 py-1.5 text-[11px] text-zinc-200'
+
+  if (!open) {
+    return (
+      <button onClick={() => setOpen(true)}
+        className="w-full py-2 rounded-xl border border-dashed border-white/[0.12] text-zinc-500 text-[11px] font-bold hover:text-[#a3e635] hover:border-[#a3e635]/30 transition-colors flex items-center justify-center gap-1.5">
+        <Sparkles size={12} /> Importar estado de cuenta
+      </button>
+    )
+  }
+
+  return (
+    <div className="bg-white/[0.03] rounded-xl border border-white/[0.06] p-3 space-y-2">
+      {!rows && (
+        <>
+          <textarea value={text} onChange={e => setText(e.target.value)} rows={4}
+            placeholder="Pegá el texto del estado de cuenta (o subí el PDF/imagen abajo)…"
+            className={`w-full resize-none ${inp}`} />
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => fileInputRef.current?.click()}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-white/[0.08] bg-white/[0.03] text-zinc-400 hover:text-zinc-200 text-[10px] font-bold transition-colors">
+              Subir PDF / imagen
+            </button>
+            <input ref={fileInputRef} type="file" accept="image/*,.pdf,application/pdf" className="hidden"
+              onChange={e => handleFile(e.target.files?.[0])} />
+            {file && <span className="text-[10px] text-zinc-400 truncate max-w-[160px]">{file.name}</span>}
+          </div>
+          {parseError && <p className="text-[9px] text-rose-400">{parseError}</p>}
+          <div className="flex gap-2">
+            <button onClick={processWithAI} disabled={parsing}
+              className="flex-1 py-1.5 rounded-lg bg-[#a3e635]/15 text-[#a3e635] text-[10px] font-black disabled:opacity-50">
+              {parsing ? 'Analizando…' : 'Analizar con IA'}
+            </button>
+            <button onClick={() => { setOpen(false); reset() }} className="px-3 py-1.5 rounded-lg bg-white/[0.06] text-zinc-400 text-[10px]">
+              Cancelar
+            </button>
+          </div>
+        </>
+      )}
+
+      {rows && !results && (
+        <>
+          <p className="text-[9px] font-black text-amber-400">
+            {rows.length} líneas detectadas · {includedRows.length} se van a importar — revisá antes de guardar.
+          </p>
+          {needsFx && (
+            <input type="number" step="any" placeholder="Tipo de cambio USD→CRC (aplica a todas las líneas en $)"
+              value={fxRate} onChange={e => setFxRate(e.target.value)} className={`w-full ${inp}`} />
+          )}
+          <div className="space-y-1.5 max-h-[50vh] overflow-y-auto pr-0.5">
+            {rows.map((r, i) => (
+              <div key={i} className={`rounded-lg border p-2 space-y-1 ${r.excluded ? 'border-white/[0.04] opacity-40' : 'border-white/[0.08] bg-white/[0.02]'}`}>
+                <div className="flex items-center gap-1.5">
+                  <input type="checkbox" checked={!r.excluded} onChange={e => updateRow(i, { excluded: !e.target.checked })} />
+                  <input type="date" value={r.date} onChange={e => updateRow(i, { date: e.target.value })}
+                    className="w-[108px] shrink-0 bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200" />
+                  <input type="text" value={r.vendor} onChange={e => updateRow(i, { vendor: e.target.value })}
+                    placeholder="Comercio" className="flex-1 min-w-0 bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200" />
+                  <input type="number" step="any" value={r.amount || ''} onChange={e => updateRow(i, { amount: parseFloat(e.target.value) || 0 })}
+                    className="w-20 shrink-0 bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200" />
+                  <span className="text-[9px] text-zinc-600 w-3 shrink-0">{r.currency === 'USD' ? '$' : '₡'}</span>
+                </div>
+                <div className="flex gap-1.5">
+                  <select value={r.category_code} onChange={e => updateRow(i, { category_code: e.target.value })}
+                    className="flex-1 bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200">
+                    <option value="">Categoría…</option>
+                    {categories.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
+                  </select>
+                  {aguinaldoOptions.length > 0 && (
+                    <select value={r.aguinaldo_id} onChange={e => updateRow(i, { aguinaldo_id: e.target.value })}
+                      className="flex-1 bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200">
+                      <option value="">Sin aguinaldo</option>
+                      {aguinaldoOptions.map(a => <option key={a.id} value={a.id}>🎁 {a.label}</option>)}
+                    </select>
+                  )}
+                </div>
+                {r.is_credit && (
+                  <p className="text-[8px] text-amber-400">Detectado como abono/crédito — excluido por defecto, revisalo manualmente.</p>
+                )}
+              </div>
+            ))}
+          </div>
+          {parseError && <p className="text-[9px] text-rose-400">{parseError}</p>}
+          <div className="flex gap-2">
+            <button onClick={() => doImport(false)} disabled={saving || includedRows.length === 0 || (needsFx && !parseFloat(fxRate))}
+              className="flex-1 py-1.5 rounded-lg bg-[#a3e635]/15 text-[#a3e635] text-[10px] font-black disabled:opacity-50">
+              {saving ? 'Guardando…' : `Importar ${includedRows.length} cargos`}
+            </button>
+            <button onClick={() => { setRows(null); setResults(null) }} className="px-3 py-1.5 rounded-lg bg-white/[0.06] text-zinc-400 text-[10px]">
+              Volver
+            </button>
+          </div>
+        </>
+      )}
+
+      {results && (
+        <>
+          <div className="space-y-1 max-h-[40vh] overflow-y-auto pr-0.5">
+            {results.map(({ index, result }) => {
+              const row = includedRows[index]
+              return (
+                <div key={index} className="flex items-center justify-between gap-2 text-[10px] px-2 py-1.5 rounded-lg bg-white/[0.02]">
+                  <span className="text-zinc-400 truncate">{row?.vendor || row?.concept}</span>
+                  {result.error && <span className="text-rose-400 shrink-0">{result.error}</span>}
+                  {!result.error && result.duplicates?.length ? (
+                    <button onClick={() => forceRow(index)} className="text-amber-400 font-black shrink-0">⚠ posible duplicado · Forzar</button>
+                  ) : null}
+                  {!result.error && !result.duplicates?.length && <span className="text-[#a3e635] font-black shrink-0">✓ guardado</span>}
+                </div>
+              )
+            })}
+          </div>
+          <button onClick={() => { setOpen(false); reset(); onImported() }}
+            className="w-full py-1.5 rounded-lg bg-white/[0.06] text-zinc-400 text-[10px] font-black">
+            Listo
+          </button>
+        </>
+      )}
+    </div>
+  )
+}
+
+function CardSection({ card, leafEnvelopes, categories, aguinaldoOptions }: { card: CardOverview; leafEnvelopes: LeafEnvelope[]; categories: CategoryOption[]; aguinaldoOptions: AguinaldoAllocationOption[] }) {
+  const [expanded, setExpanded] = useState(true)
+  const router = useRouter()
+  const pending = card.charges.filter(c => c.status === 'pending')
+  const paid = card.charges.filter(c => c.status === 'paid')
+
+  return (
+    <div className="bg-white/[0.02] rounded-2xl border border-white/[0.06] overflow-hidden">
+      <button onClick={() => setExpanded(e => !e)} className="w-full flex items-center justify-between p-4">
+        <div className="text-left">
+          <p className="text-sm font-black text-white">{card.name}</p>
+          <p className="text-[9px] text-zinc-500">{card.custodio}{card.last4 ? ` · ****${card.last4}` : ''}</p>
+        </div>
+        <div className="flex items-center gap-4">
+          <div className="text-right">
+            <p className="text-[9px] font-bold text-amber-400/80 uppercase tracking-wider">Pendiente</p>
+            <p className="text-sm font-black text-amber-400 tabular-nums">
+              {card.pendingCRC > 0 && fmtCRC(card.pendingCRC)}
+              {card.pendingCRC > 0 && card.pendingUSD > 0 && ' + '}
+              {card.pendingUSD > 0 && fmtUSD(card.pendingUSD)}
+              {card.pendingCRC === 0 && card.pendingUSD === 0 && '—'}
+            </p>
+          </div>
+          {expanded ? <ChevronUp size={16} className="text-zinc-500" /> : <ChevronDown size={16} className="text-zinc-500" />}
+        </div>
+      </button>
+
+      {expanded && (
+        <div className="px-4 pb-4 space-y-3">
+          <AddChargeForm accountId={card.id} categories={categories} aguinaldoOptions={aguinaldoOptions} onAdded={router.refresh} />
+          <ImportStatementPanel accountId={card.id} categories={categories} aguinaldoOptions={aguinaldoOptions} onImported={router.refresh} />
+
+          {pending.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em]">Pendientes de pagar ({pending.length})</p>
+              {pending.map(c => <ChargeRow key={c.id} charge={c} leafEnvelopes={leafEnvelopes} onChanged={router.refresh} />)}
+            </div>
+          )}
+
+          {paid.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em]">Ya pagados ({paid.length})</p>
+              {paid.map(c => <ChargeRow key={c.id} charge={c} leafEnvelopes={leafEnvelopes} onChanged={router.refresh} />)}
+            </div>
+          )}
+
+          {card.charges.length === 0 && (
+            <p className="text-[10px] text-zinc-600 text-center py-2">Sin cargos registrados todavía.</p>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function TarjetasView({ cards, leafEnvelopes, categories, aguinaldoOptions }: { cards: CardOverview[]; leafEnvelopes: LeafEnvelope[]; categories: CategoryOption[]; aguinaldoOptions: AguinaldoAllocationOption[] }) {
+  return (
+    <div className="p-4 md:p-8 max-w-3xl mx-auto space-y-5">
+      <div>
+        <p className="text-[9px] font-black text-[#a3e635]/60 tracking-[0.22em] uppercase mb-1">Fire Oracle</p>
+        <p className="text-3xl font-black text-white tracking-tight leading-none">Tarjetas de Crédito</p>
+        <p className="text-[10px] text-zinc-600 mt-1">
+          Cada cargo queda pendiente hasta que elegís de qué sobre sale — ahí se registra el retiro en el ledger.
+        </p>
+      </div>
+
+      {cards.length === 0 && (
+        <p className="text-[11px] text-zinc-500 text-center py-8">
+          No tenés ninguna tarjeta de crédito registrada. Agregá una cuenta tipo &ldquo;Tarjeta de crédito&rdquo; desde /liquidez.
+        </p>
+      )}
+
+      {cards.map(card => (
+        <CardSection key={card.id} card={card} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} />
+      ))}
+    </div>
+  )
+}

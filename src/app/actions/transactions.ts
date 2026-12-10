@@ -85,6 +85,7 @@ export type CreateTransactionInput =
       is_settlement?: boolean
       is_survival_expense?: boolean
       investment_bucket_id?: string  // optional: paid straight from this bucket (e.g. a crypto debit card) — debits it like a liquidación
+      account_id?: string  // optional: tag to a financial_accounts row (e.g. which credit card this was charged to)
       notes?: string
     } & CurrencyFields & SideEffects)
   | ({
@@ -301,6 +302,7 @@ export async function createTransaction(input: CreateTransactionInput) {
       expense_group: input.expense_group,
       category_code: input.category_code ?? null,
       investment_bucket_id: input.investment_bucket_id ?? null,
+      account_id: input.account_id ?? null,
       movement_type: 'expense',
       is_passive_income: false,
       is_settlement: input.is_settlement ?? false,
@@ -844,5 +846,6 @@ export async function updateTransactionEnvelopeLink(
 
   revalidatePath('/liquidez')
   revalidatePath('/resumen')
+  revalidatePath('/tarjetas')
   return { error: null }
 }

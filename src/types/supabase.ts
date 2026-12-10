@@ -211,6 +211,7 @@ export type Database = {
           executed: boolean
           id: string
           item_date: string
+          linked_transaction_id: string | null
           user_id: string
         }
         ComputedFields: never
@@ -223,6 +224,7 @@ export type Database = {
           executed?: boolean
           id?: string
           item_date?: string
+          linked_transaction_id?: string | null
           user_id: string
         }
         Update: {
@@ -234,6 +236,7 @@ export type Database = {
           executed?: boolean
           id?: string
           item_date?: string
+          linked_transaction_id?: string | null
           user_id?: string
         }
         Relationships: [
@@ -242,6 +245,13 @@ export type Database = {
             columns: ["allocation_id"]
             isOneToOne: false
             referencedRelation: "aguinaldo_allocations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "aguinaldo_allocation_items_linked_transaction_id_fkey"
+            columns: ["linked_transaction_id"]
+            isOneToOne: false
+            referencedRelation: "transactions"
             referencedColumns: ["id"]
           },
         ]

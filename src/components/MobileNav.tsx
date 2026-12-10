@@ -6,7 +6,7 @@ import Link from 'next/link'
 import {
   LayoutDashboard, PiggyBank, TrendingUp, Users, Landmark,
   Sparkles, BarChart2, Settings, Wallet, Target, ShieldCheck,
-  Inbox, Flag, FileText, Grid3x3, X, LogOut, Gift,
+  Inbox, Flag, FileText, Grid3x3, X, LogOut, Gift, CreditCard,
 } from 'lucide-react'
 
 // ── Icon helpers ─────────────────────────────────────────────────────────────
@@ -28,6 +28,7 @@ function NavIcon({ name, size = 18 }: { name: string; size?: number }) {
     shield:     <ShieldCheck size={size} />,
     settings:   <Settings size={size} />,
     gift:       <Gift size={size} />,
+    creditcard: <CreditCard size={size} />,
   }
   return <>{icons[name] ?? null}</>
 }
@@ -48,6 +49,7 @@ const ALL_GROUPS = [
       { href: '/resumen',     label: 'Resumen',       iconName: 'dashboard' },
       { href: '/flujo',       label: 'Flujo de Caja', iconName: 'barchart' },
       { href: '/presupuesto', label: 'Presupuesto',   iconName: 'piggybank' },
+      { href: '/tarjetas',    label: 'Tarjetas TC',   iconName: 'creditcard' },
       { href: '/movimientos', label: 'Bandeja',        iconName: 'inbox', isPending: true },
     ],
   },
