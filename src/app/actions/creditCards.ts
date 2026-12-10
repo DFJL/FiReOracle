@@ -257,18 +257,20 @@ export async function updateChargeClassification(input: UpdateChargeClassificati
 }
 
 // Lets the user correct the tipo de cambio used for one or more USD charges
-// after the fact (e.g. the rate typed at import time was off, or wasn't
-// filled in yet) — amount_usd is the source of truth, so the CRC amount is
-// always recomputed from it rather than nudged directly. Skips charges that
-// are already paid: paying one books an envelope_movements withdrawal at the
-// OLD crc amount, and changing the transaction's amount afterward would
-// desync the sobre's balance from what was actually withdrawn.
-export async function updateChargeExchangeRate(ids: string[], rate: number): Promise<{ error: string | null }> {
+// after the fact (e.g. the rate typed at import time was off, or the charge
+// got paid before the rate was fixed) — amount_usd is the source of truth,
+// so the CRC amount is always recomputed from it rather than nudged
+// directly. A charge that's already paid has an envelope_movements
+// withdrawal booked at the OLD crc amount, so that row's amount gets synced
+// to the new one too (same sign — it's always a retiro), otherwise the
+// sobre's balance would silently drift from what the transaction now says
+// was spent.
+export async function updateChargeExchangeRate(ids: string[], rate: number): Promise<{ error: string | null; updated: number }> {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: 'No autenticado' }
-  if (!rate || rate <= 0) return { error: 'Tipo de cambio inválido' }
-  if (ids.length === 0) return { error: null }
+  if (!user) return { error: 'No autenticado', updated: 0 }
+  if (!rate || rate <= 0) return { error: 'Tipo de cambio inválido', updated: 0 }
+  if (ids.length === 0) return { error: null, updated: 0 }
 
   const admin = createAdminClient()
   const { data: rows } = await admin
@@ -276,28 +278,43 @@ export async function updateChargeExchangeRate(ids: string[], rate: number): Pro
     .select('id, currency_code, amount_usd')
     .eq('user_id', user.id)
     .in('id', ids)
-  if (!rows || rows.length === 0) return { error: 'No encontrado' }
+  if (!rows || rows.length === 0) return { error: 'No encontrado', updated: 0 }
 
-  const { data: paidLinks } = await admin
+  const { data: movRows } = await admin
     .from('envelope_movements')
-    .select('source_tx_id')
+    .select('id, source_tx_id, amount')
     .in('source_tx_id', ids)
-  const paidIds = new Set((paidLinks ?? []).map(m => m.source_tx_id as string))
+  const movementByTx: Record<string, { id: string; amount: number }> = {}
+  for (const m of movRows ?? []) {
+    if (m.source_tx_id) movementByTx[m.source_tx_id as string] = { id: m.id as string, amount: Number(m.amount) }
+  }
 
+  let updated = 0
   for (const row of rows) {
     if (row.currency_code !== 'USD') continue
-    if (paidIds.has(row.id)) continue
     const newAmount = Number(row.amount_usd) * rate
     const { error } = await admin
       .from('transactions')
       .update({ amount: newAmount, exchange_rate_used: rate })
       .eq('id', row.id)
       .eq('user_id', user.id)
-    if (error) return { error: error.message }
+    if (error) return { error: error.message, updated }
+
+    const movement = movementByTx[row.id]
+    if (movement) {
+      const signedAmount = Math.sign(movement.amount) * newAmount
+      const { error: movErr } = await admin
+        .from('envelope_movements')
+        .update({ amount: signedAmount })
+        .eq('id', movement.id)
+      if (movErr) return { error: movErr.message, updated }
+    }
+    updated++
   }
 
   revalidatePath('/tarjetas')
-  return { error: null }
+  revalidatePath('/liquidez')
+  return { error: null, updated }
 }
 
 // Server-persisted draft of an in-progress statement import — one per card.

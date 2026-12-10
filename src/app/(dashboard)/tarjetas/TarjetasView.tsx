@@ -45,10 +45,9 @@ function ChargeClassificationEditor({
   const rowYear = aguinaldoYearFor(charge.date)
   const yearOptions = aguinaldoOptions.filter(a => a.year === rowYear)
   const inp = 'w-full bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1 text-[10px] text-zinc-200'
-  // Paying a charge books an envelope withdrawal at its current CRC amount —
-  // editing the rate afterward would desync that from the sobre, so this is
-  // only offered while still pending (see updateChargeExchangeRate).
-  const canEditFx = charge.currency_code === 'USD' && charge.status === 'pending'
+  // updateChargeExchangeRate keeps a paid charge's envelope withdrawal in
+  // sync with the corrected rate too, so this isn't restricted to pending.
+  const canEditFx = charge.currency_code === 'USD'
 
   function save() {
     setError(null)
@@ -706,6 +705,7 @@ function SobrePayGroup({
     startFxTransition(async () => {
       const res = await updateChargeExchangeRate(group.charges.map(c => c.id), rate)
       if (res.error) { setFxError(res.error); return }
+      setFxError(res.updated === 0 ? 'No se actualizó ningún cargo' : null)
       setGroupFxRate('')
       onChanged()
     })
@@ -885,6 +885,9 @@ function SobrePaidGroup({
   const [editingId, setEditingId] = useState<string | null>(null)
   const [undoingId, setUndoingId] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
+  const [groupFxRate, setGroupFxRate] = useState('')
+  const [fxPending, startFxTransition] = useTransition()
+  const [fxError, setFxError] = useState<string | null>(null)
 
   const fmtAmt = group.currency === 'USD' ? fmtUSD : fmtCRC
   const displayAmt = (c: CardCharge) => group.currency === 'USD' ? (c.amount_usd ?? 0) : c.amount
@@ -895,6 +898,19 @@ function SobrePaidGroup({
     startTransition(async () => {
       await updateTransactionEnvelopeLink(c.id, null, c.date, c.amount, c.concept, c.vendor)
       setUndoingId(null)
+      onChanged()
+    })
+  }
+
+  function applyGroupFx() {
+    const rate = parseFloat(groupFxRate.replace(/,/g, ''))
+    if (!rate || rate <= 0) { setFxError('Tipo de cambio inválido'); return }
+    setFxError(null)
+    startFxTransition(async () => {
+      const res = await updateChargeExchangeRate(group.charges.map(c => c.id), rate)
+      if (res.error) { setFxError(res.error); return }
+      setFxError(res.updated === 0 ? 'No se actualizó ningún cargo' : null)
+      setGroupFxRate('')
       onChanged()
     })
   }
@@ -910,6 +926,22 @@ function SobrePaidGroup({
         </td>
         <td className="px-3 py-1.5 text-right text-[10px] font-bold text-[#a3e635] whitespace-nowrap">{fmtAmt(groupTotal)}</td>
       </tr>
+      {group.currency === 'USD' && (
+        <tr className="bg-white/[0.015]">
+          <td colSpan={4} className="px-3 py-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[9px] text-zinc-600">Tipo de cambio para los {group.charges.length} cargos:</span>
+              <input type="number" step="any" value={groupFxRate} onChange={e => setGroupFxRate(e.target.value)}
+                placeholder="530" className="w-20 bg-white/[0.06] border border-white/[0.08] rounded px-2 py-1 text-[10px] text-zinc-300 focus:outline-none focus:border-[#a3e635]/40" />
+              <button onClick={applyGroupFx} disabled={fxPending || !groupFxRate}
+                className="px-2.5 py-1 rounded bg-[#a3e635]/15 text-[#a3e635] text-[9px] font-black disabled:opacity-50 transition-colors">
+                {fxPending ? '...' : 'Aplicar a todo el grupo'}
+              </button>
+              {fxError && <span className="text-[9px] text-rose-400">{fxError}</span>}
+            </div>
+          </td>
+        </tr>
+      )}
       {group.charges.map(c => (
         <Fragment key={c.id}>
           <tr className="border-t border-white/[0.03]">
