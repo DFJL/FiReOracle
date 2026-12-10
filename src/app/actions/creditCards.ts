@@ -292,7 +292,10 @@ export async function updateChargeExchangeRate(ids: string[], rate: number): Pro
   let updated = 0
   for (const row of rows) {
     if (row.currency_code !== 'USD') continue
-    const newAmount = Number(row.amount_usd) * rate
+    // amount_usd * rate can land a fraction of a cent off an exact value in
+    // floating point (e.g. 69.99 * 450 -> 31495.499999999996) — round to
+    // cents so that drift can't later trip a strict balance check.
+    const newAmount = Math.round(Number(row.amount_usd) * rate * 100) / 100
     const { error } = await admin
       .from('transactions')
       .update({ amount: newAmount, exchange_rate_used: rate })
