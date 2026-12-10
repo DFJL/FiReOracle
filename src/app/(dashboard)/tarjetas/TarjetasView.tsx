@@ -1,10 +1,10 @@
 'use client'
 
-import { useState, useTransition, useRef } from 'react'
+import { useState, useTransition, useRef, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { ChevronDown, ChevronUp, Trash2, Sparkles } from 'lucide-react'
 import {
-  addCreditCardCharge, addCreditCardChargesBulk, deleteCreditCardCharge,
+  addCreditCardCharge, addCreditCardChargesBulk, deleteCreditCardCharge, payCreditCardChargesBatch,
   getImportDraft, saveImportDraft, deleteImportDraft,
   type AddCreditCardChargeInput, type AddCreditCardChargeResult, type ImportDraftRow,
 } from '@/app/actions/creditCards'
@@ -309,6 +309,7 @@ function ImportStatementPanel({
   // survives a refresh, a re-analyze, or coming back later to finish the rest.
   const [draftChecked, setDraftChecked] = useState(false)
   const [draftBanner, setDraftBanner] = useState<{ rows: ImportRow[]; updatedAt: string } | null>(null)
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle')
   const draftSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const skipNextAutosave = useRef(false)
 
@@ -337,8 +338,9 @@ function ImportStatementPanel({
   function scheduleAutosave(nextRows: ImportRow[] | null) {
     if (draftSaveTimer.current) clearTimeout(draftSaveTimer.current)
     if (!nextRows) return
+    setSaveState('saving')
     draftSaveTimer.current = setTimeout(() => {
-      saveImportDraft(accountId, nextRows as unknown as ImportDraftRow[])
+      saveImportDraft(accountId, nextRows as unknown as ImportDraftRow[]).then(() => setSaveState('saved'))
     }, 800)
   }
 
@@ -348,6 +350,16 @@ function ImportStatementPanel({
       if (skipNextAutosave.current) { skipNextAutosave.current = false } else { scheduleAutosave(next) }
       return next
     })
+  }
+
+  // Explicit "Guardar avance" button — flushes immediately instead of
+  // waiting for the debounce, so the user has a visible, clickable save
+  // action rather than relying only on the silent background autosave.
+  function saveNow() {
+    if (draftSaveTimer.current) clearTimeout(draftSaveTimer.current)
+    if (!rows) return
+    setSaveState('saving')
+    saveImportDraft(accountId, rows as unknown as ImportDraftRow[]).then(() => setSaveState('saved'))
   }
 
   function handleFile(f: File | undefined | null) {
@@ -535,9 +547,20 @@ function ImportStatementPanel({
 
       {rows && !results && (
         <>
-          <p className="text-[9px] font-black text-amber-400">
-            {rows.length} líneas detectadas · {includedRows.length} se van a importar — revisá antes de guardar.
-          </p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[9px] font-black text-amber-400">
+              {rows.length} líneas detectadas · {includedRows.length} se van a importar — revisá antes de guardar.
+            </p>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="text-[8px] text-zinc-600">
+                {saveState === 'saving' ? 'Guardando…' : saveState === 'saved' ? '💾 Avance guardado' : ''}
+              </span>
+              <button type="button" onClick={saveNow}
+                className="px-2 py-1 rounded-lg bg-white/[0.06] text-zinc-400 text-[9px] font-black hover:text-zinc-200 transition-colors">
+                Guardar avance
+              </button>
+            </div>
+          </div>
           {needsFx && (
             <input type="number" step="any" placeholder="Tipo de cambio USD→CRC (aplica a todas las líneas en $)"
               value={fxRate} onChange={e => setFxRate(e.target.value)} className={`w-full ${inp}`} />
@@ -626,6 +649,155 @@ function ImportStatementPanel({
   )
 }
 
+type PendingGroup = {
+  key: string
+  envelopeId: string | null
+  envelopeName: string | null
+  currency: 'CRC' | 'USD'
+  charges: CardCharge[]
+}
+
+// One group = one sobre + one currency, so a mixed-currency suggestion never
+// forces a batch payment to mix CRC and USD debits. Checking just one row
+// before hitting "Pagar" is the individual case — same idea as /presupuesto's
+// plan de transferencias, where batch and individual share one mechanism.
+function SobrePayGroup({
+  group, leafEnvelopes, onChanged,
+}: {
+  group: PendingGroup
+  leafEnvelopes: LeafEnvelope[]
+  onChanged: () => void
+}) {
+  const [checked, setChecked] = useState<Set<string>>(new Set())
+  const [payEnvelopeId, setPayEnvelopeId] = useState(group.envelopeId ?? '')
+  const [isPending, startTransition] = useTransition()
+  const [error, setError] = useState<string | null>(null)
+  const allCheckRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (allCheckRef.current) {
+      allCheckRef.current.indeterminate = checked.size > 0 && checked.size < group.charges.length
+    }
+  }, [checked.size, group.charges.length])
+
+  function toggle(id: string) {
+    setChecked(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id); else next.add(id)
+      return next
+    })
+  }
+  function toggleAll() {
+    setChecked(checked.size === group.charges.length ? new Set() : new Set(group.charges.map(c => c.id)))
+  }
+
+  const fmtAmt = group.currency === 'USD' ? fmtUSD : fmtCRC
+  const displayAmt = (c: CardCharge) => group.currency === 'USD' ? (c.amount_usd ?? 0) : c.amount
+  const groupTotal = group.charges.reduce((s, c) => s + displayAmt(c), 0)
+  const checkedCharges = group.charges.filter(c => checked.has(c.id))
+
+  function payBatch() {
+    if (!payEnvelopeId) { setError('Elegí un sobre'); return }
+    if (checkedCharges.length === 0) { setError('Seleccioná al menos un cargo'); return }
+    setError(null)
+    startTransition(async () => {
+      const items = checkedCharges.map(c => ({
+        id: c.id, envelope_id: payEnvelopeId, date: c.date, amount: c.amount, concept: c.concept, vendor: c.vendor,
+      }))
+      const res = await payCreditCardChargesBatch(items)
+      const failed = res.filter(r => r.error)
+      setError(failed.length > 0 ? `${failed.length} de ${items.length} fallaron (saldo insuficiente?)` : null)
+      setChecked(new Set())
+      onChanged()
+    })
+  }
+
+  return (
+    <>
+      <tr className="bg-white/[0.03] border-t border-white/[0.06]">
+        <td className="px-3 py-1.5 w-7">
+          <input ref={allCheckRef} type="checkbox"
+            checked={checked.size > 0 && checked.size === group.charges.length}
+            onChange={toggleAll} className="accent-[#a3e635] w-3 h-3 cursor-pointer" />
+        </td>
+        <td colSpan={2} className="px-2 py-1.5">
+          <span className="text-[10px] font-bold text-zinc-300">{group.envelopeName ?? '💭 Sin sobre sugerido'}</span>
+          <span className="text-[9px] text-zinc-600 ml-1.5">
+            {group.currency === 'USD' ? '$ Dólares' : '₡ Colones'} · {group.charges.length} cargo{group.charges.length !== 1 ? 's' : ''}
+          </span>
+        </td>
+        <td className="px-3 py-1.5 text-right text-[10px] font-bold text-amber-400 whitespace-nowrap">{fmtAmt(groupTotal)}</td>
+      </tr>
+      {group.charges.map(c => (
+        <tr key={c.id} className={`border-t border-white/[0.03] transition-opacity ${checked.has(c.id) ? '' : 'opacity-50'}`}>
+          <td className="px-3 py-1 w-7">
+            <input type="checkbox" checked={checked.has(c.id)} onChange={() => toggle(c.id)} className="accent-[#a3e635] w-3 h-3 cursor-pointer" />
+          </td>
+          <td className="px-2 py-1 text-[9px] text-zinc-500 whitespace-nowrap">{c.date}</td>
+          <td className="px-2 py-1 text-[10px] text-zinc-300">
+            <span className="truncate block max-w-[180px]">{c.vendor || c.concept || '—'}</span>
+            <span className="text-[8px] text-zinc-600">
+              {c.category_code ?? 'sin categoría'}{c.aguinaldo_label && <span className="text-[#a3e635]/70"> · 🎁 {c.aguinaldo_label}</span>}
+            </span>
+          </td>
+          <td className="px-3 py-1 text-right tabular-nums text-[10px] text-zinc-200 whitespace-nowrap">{fmtAmt(displayAmt(c))}</td>
+        </tr>
+      ))}
+      <tr className="border-t border-white/[0.04] bg-white/[0.01]">
+        <td colSpan={4} className="px-3 py-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <select value={payEnvelopeId} onChange={e => setPayEnvelopeId(e.target.value)}
+              className="bg-white/[0.06] border border-white/[0.08] rounded px-2 py-1 text-[10px] text-zinc-300 focus:outline-none focus:border-[#a3e635]/40">
+              <option value="">Sobre de origen…</option>
+              {leafEnvelopes.map(e => (
+                <option key={e.id} value={e.id}>{e.displayName}{e.custodio ? ` (${e.custodio})` : ''}</option>
+              ))}
+            </select>
+            <button onClick={payBatch} disabled={isPending || checked.size === 0}
+              className="px-3 py-1 rounded bg-[#a3e635]/15 text-[#a3e635] text-[10px] font-black disabled:opacity-50 transition-colors">
+              {isPending ? '...' : `Pagar (${checked.size})`}
+            </button>
+            {error && <span className="text-[9px] text-rose-400">{error}</span>}
+          </div>
+        </td>
+      </tr>
+    </>
+  )
+}
+
+function PendingChargesTable({
+  pending, leafEnvelopes, onChanged,
+}: {
+  pending: CardCharge[]
+  leafEnvelopes: LeafEnvelope[]
+  onChanged: () => void
+}) {
+  const groups: PendingGroup[] = []
+  const byKey = new Map<string, PendingGroup>()
+  for (const c of pending) {
+    const currency: 'CRC' | 'USD' = c.currency_code === 'USD' ? 'USD' : 'CRC'
+    const key = `${c.suggested_envelope_id ?? 'none'}_${currency}`
+    let g = byKey.get(key)
+    if (!g) {
+      g = { key, envelopeId: c.suggested_envelope_id, envelopeName: c.suggested_envelope_name, currency, charges: [] }
+      byKey.set(key, g)
+      groups.push(g)
+    }
+    g.charges.push(c)
+  }
+  groups.sort((a, b) => (a.envelopeName ?? '￿').localeCompare(b.envelopeName ?? '￿') || a.currency.localeCompare(b.currency))
+
+  return (
+    <div className="rounded-xl border border-white/[0.06] overflow-x-auto">
+      <table className="w-full">
+        <tbody>
+          {groups.map(g => <SobrePayGroup key={g.key} group={g} leafEnvelopes={leafEnvelopes} onChanged={onChanged} />)}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 function CardSection({ card, leafEnvelopes, categories, aguinaldoOptions }: { card: CardOverview; leafEnvelopes: LeafEnvelope[]; categories: CategoryOption[]; aguinaldoOptions: AguinaldoAllocationOption[] }) {
   const [expanded, setExpanded] = useState(true)
   const router = useRouter()
@@ -661,7 +833,7 @@ function CardSection({ card, leafEnvelopes, categories, aguinaldoOptions }: { ca
           {pending.length > 0 && (
             <div className="space-y-2">
               <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em]">Pendientes de pagar ({pending.length})</p>
-              {pending.map(c => <ChargeRow key={c.id} charge={c} leafEnvelopes={leafEnvelopes} onChanged={router.refresh} />)}
+              <PendingChargesTable pending={pending} leafEnvelopes={leafEnvelopes} onChanged={router.refresh} />
             </div>
           )}
 

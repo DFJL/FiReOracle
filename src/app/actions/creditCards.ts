@@ -2,7 +2,7 @@
 
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { createTransaction, checkDuplicateTransaction, type DuplicateHit } from '@/app/actions/transactions'
+import { createTransaction, checkDuplicateTransaction, updateTransactionEnvelopeLink, type DuplicateHit } from '@/app/actions/transactions'
 import { aguinaldoYearFor } from '@/lib/aguinaldoYear'
 import { revalidatePath } from 'next/cache'
 
@@ -217,6 +217,23 @@ export async function deleteImportDraft(accountId: string): Promise<{ error: str
   const admin = createAdminClient()
   const { error } = await admin.from('credit_card_import_drafts').delete().eq('user_id', user.id).eq('account_id', accountId)
   return { error: error?.message ?? null }
+}
+
+// Pays several pending charges in one go — grouped client-side by sobre
+// (and currency) and selected via checkboxes, same "individual or batch"
+// idea as /presupuesto's plan de transferencias (checking just one row is
+// the individual case). Each line keeps its own balance check, so one
+// insufficient-funds line doesn't block the rest of the batch.
+export async function payCreditCardChargesBatch(
+  items: { id: string; envelope_id: string; date: string; amount: number; concept: string | null; vendor: string | null }[],
+): Promise<{ id: string; error: string | null }[]> {
+  const results: { id: string; error: string | null }[] = []
+  for (const item of items) {
+    const res = await updateTransactionEnvelopeLink(item.id, item.envelope_id, item.date, item.amount, item.concept, item.vendor)
+    results.push({ id: item.id, error: res.error })
+  }
+  revalidatePath('/tarjetas')
+  return results
 }
 
 export async function deleteCreditCardCharge(id: string): Promise<{ error: string | null }> {
