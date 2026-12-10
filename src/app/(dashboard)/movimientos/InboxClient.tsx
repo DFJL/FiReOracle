@@ -481,6 +481,7 @@ function ItemCardBody({
   const [suggesting, setSuggesting] = useState(false)
   const [suggestion, setSuggestion] = useState<string | null>(null)
   const [reExtracting, setReExtracting] = useState(false)
+  const [fxRate, setFxRate] = useState('')
 
   const [fields, setFields] = useState<ExtractedFields>(
     ext ?? {
@@ -535,13 +536,22 @@ function ItemCardBody({
 
   function handleConfirm(force = false) {
     setErr(null)
+    if (fields.currency === 'USD' && !parseFloat(fxRate)) {
+      setErr('Falta el tipo de cambio')
+      return
+    }
+    const isUSD = fields.currency === 'USD'
+    const rate = parseFloat(fxRate) || 0
+    const amountCRC = isUSD ? fields.amount * rate : fields.amount
     startTransition(async () => {
       const res = await confirmInboxItem(item.id, {
         date:              fields.date,
         vendor:            fields.vendor,
         concept:           fields.concept,
-        amount:            fields.amount,
+        amount:            amountCRC,
         currency_code:     fields.currency,
+        amount_usd:        isUSD ? fields.amount : undefined,
+        exchange_rate_used: isUSD ? rate : undefined,
         movement_type:     fields.movement_type,
         category_code:     fields.category_code,
         expense_group:     fields.expense_group,
@@ -724,7 +734,9 @@ function ItemCardBody({
               </div>
 
               <div>
-                <label className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em]">Monto</label>
+                <label className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em]">
+                  Monto{fields.currency === 'USD' ? ' (USD)' : ''}
+                </label>
                 <input
                   type="number"
                   value={fields.amount}
@@ -733,6 +745,29 @@ function ItemCardBody({
                   className="mt-1 w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-2 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-[#a3e635]/40 disabled:opacity-50"
                 />
               </div>
+
+              {fields.currency === 'USD' && (
+                <div className="col-span-3 grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em]">Tipo de cambio</label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={fxRate}
+                      onChange={e => setFxRate(e.target.value)}
+                      disabled={isProcessed}
+                      placeholder="530"
+                      className="mt-1 w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-2 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-[#a3e635]/40 disabled:opacity-50"
+                    />
+                  </div>
+                  <div className="flex flex-col justify-end">
+                    <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em]">Equivale a</p>
+                    <p className="mt-1 text-xs text-zinc-400 py-1.5">
+                      {fxRate ? `₡${(fields.amount * (parseFloat(fxRate) || 0)).toLocaleString('es-CR', { maximumFractionDigits: 0 })}` : '—'}
+                    </p>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div>
@@ -877,7 +912,7 @@ function ItemCardBody({
             <div className="flex gap-2 pt-1 flex-wrap">
               <button
                 onClick={() => handleConfirm(false)}
-                disabled={pending || !fields.vendor || !fields.amount}
+                disabled={pending || !fields.vendor || !fields.amount || (fields.currency === 'USD' && !parseFloat(fxRate))}
                 className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#a3e635] text-black text-xs font-black hover:bg-[#b4f040] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <CheckCircle size={13} />

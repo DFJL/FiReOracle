@@ -215,6 +215,8 @@ export async function confirmInboxItem(
     concept: string
     amount: number
     currency_code: string
+    amount_usd?: number
+    exchange_rate_used?: number
     movement_type: string
     category_code?: string
     expense_group?: string
@@ -263,6 +265,8 @@ export async function confirmInboxItem(
     vendor:           tx.vendor,
     concept:          tx.concept,
     amount:           tx.amount,
+    amount_usd:       tx.currency_code === 'USD' ? tx.amount_usd ?? null : null,
+    exchange_rate_used: tx.currency_code === 'USD' ? tx.exchange_rate_used ?? null : null,
     currency_code:    tx.currency_code,
     movement_type:    tx.movement_type,
     category_code:    tx.category_code ?? null,
@@ -542,16 +546,22 @@ export async function batchConfirmHighConfidence(): Promise<{ confirmed: number;
     return ext?.confidence === 'high' && ext.amount > 0 && ext.vendor
   })
 
+  const needsFx = highItems.some(i => (i.extracted as ExtractedFields).currency === 'USD')
+  const fx = needsFx ? await fetchExchangeRate() : null
+
   let confirmed = 0
   let skipped = 0
   for (const item of highItems) {
     const ext = item.extracted as ExtractedFields
+    const isUSD = ext.currency === 'USD'
     const res = await confirmInboxItem(item.id, {
       date:              ext.date,
       vendor:            ext.vendor,
       concept:           ext.concept,
-      amount:            ext.amount,
+      amount:            isUSD ? ext.amount * (fx?.sell ?? 0) : ext.amount,
       currency_code:     ext.currency,
+      amount_usd:        isUSD ? ext.amount : undefined,
+      exchange_rate_used: isUSD ? fx?.sell : undefined,
       movement_type:     ext.movement_type,
       category_code:     ext.category_code,
       expense_group:     ext.expense_group,
