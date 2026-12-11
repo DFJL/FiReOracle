@@ -6,6 +6,7 @@ import { revalidatePath } from 'next/cache'
 import { GENERIC_PASSIVE_CATEGORIES } from '@/lib/passiveIncomeCategory'
 import { toggleAguinaldoAllocationItemExecuted } from '@/app/actions/aguinaldo'
 import { reverseLoanDraw } from '@/app/actions/selfLoans'
+import { syncCryptoDebitMirror, removeCryptoDebitMirror } from '@/app/actions/cryptoDebitMirror'
 
 export type DuplicateHit = {
   id: string
@@ -328,6 +329,17 @@ export async function createTransaction(input: CreateTransactionInput) {
       if (sideRes.error) return { error: sideRes.error }
       createdLoanId = sideRes.newLoanId
     }
+    if (input.investment_bucket_id) {
+      await syncCryptoDebitMirror({
+        txId,
+        bucketId: input.investment_bucket_id,
+        date: input.date,
+        vendor: input.vendor.trim() || null,
+        amountCrc: input.amount,
+        amountUsd: isUSD ? input.amount_usd ?? null : null,
+        exchangeRateUsed: isUSD ? input.exchange_rate_used ?? null : null,
+      })
+    }
     revalidatePath('/resumen')
     revalidatePath('/flujo')
     revalidatePath('/progreso')
@@ -602,6 +614,7 @@ export async function updateTransactionWithLinks(
     .eq('id', id)
     .eq('user_id', user.id)
   if (txErr) return { error: txErr.message }
+  await resyncCryptoDebitMirror(admin, id)
 
   // 2. Run secondary operations in parallel
   const secondaryOps: Promise<string | null>[] = []
@@ -689,6 +702,34 @@ export async function updateTransactionWithLinks(
   return { error: null }
 }
 
+// A gasto funded by a crypto bucket (FAB's "Pagado con bucket de
+// inversión") mirrors into crypto.transactions as a transfer_out. An edit
+// can change the amount/date/vendor, attach a bucket that wasn't there
+// before, or remove one — re-reads the row fresh (rather than trusting the
+// partial `input` patch) so the mirror always matches what's actually
+// stored, and clears it outright once the row stops being an expense.
+async function resyncCryptoDebitMirror(admin: ReturnType<typeof createAdminClient>, txId: string) {
+  const { data: tx } = await admin
+    .from('transactions')
+    .select('date, amount, vendor, movement_type, investment_bucket_id, amount_usd, exchange_rate_used')
+    .eq('id', txId)
+    .maybeSingle()
+  if (!tx) return
+  if (tx.movement_type !== 'expense') {
+    await removeCryptoDebitMirror(txId)
+    return
+  }
+  await syncCryptoDebitMirror({
+    txId,
+    bucketId: tx.investment_bucket_id ?? null,
+    date: tx.date!,
+    vendor: tx.vendor,
+    amountCrc: Number(tx.amount),
+    amountUsd: tx.amount_usd != null ? Number(tx.amount_usd) : null,
+    exchangeRateUsed: tx.exchange_rate_used != null ? Number(tx.exchange_rate_used) : null,
+  })
+}
+
 export async function updateTransaction(id: string, input: UpdateTransactionInput) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
@@ -701,6 +742,7 @@ export async function updateTransaction(id: string, input: UpdateTransactionInpu
     .eq('id', id)
     .eq('user_id', user.id)
   if (error) return { error: error.message }
+  await resyncCryptoDebitMirror(admin, id)
 
   revalidatePath('/resumen')
   revalidatePath('/flujo')
@@ -728,6 +770,11 @@ export async function deleteTransaction(id: string) {
     .eq('user_id', user.id)
     .eq('source_tx_id', id)
   if (envErr) return { error: envErr.message }
+
+  // Same reasoning: a gasto funded by a crypto bucket spawns a mirror
+  // transfer_out in crypto.transactions (syncCryptoDebitMirror) — deleting
+  // only the FireOracle side would leave that outflow behind forever.
+  await removeCryptoDebitMirror(id)
 
   const { error } = await admin
     .from('transactions')
