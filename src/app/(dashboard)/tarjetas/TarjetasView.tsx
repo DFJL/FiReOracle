@@ -298,21 +298,30 @@ function ImportStatementPanel({
 
   // Draft (server-persisted, one per card) so in-progress review/classification
   // survives a refresh, a re-analyze, or coming back later to finish the rest.
-  const [draftChecked, setDraftChecked] = useState(false)
-  const [draftBanner, setDraftBanner] = useState<{ rows: ImportRow[]; updatedAt: string } | null>(null)
+  // Also where a statement detected by the Gmail sync lands already parsed
+  // (source: 'gmail_statement') — checked on mount rather than only once the
+  // user opens this panel, so that draft (and the panel itself) surface on
+  // their own instead of waiting for a click.
+  // A guard flag, not render state — a ref keeps the dedupe check out of
+  // setState-in-effect territory, which a plain useState here would trip.
+  const draftCheckedRef = useRef(false)
+  const [draftBanner, setDraftBanner] = useState<{ rows: ImportRow[]; updatedAt: string; source: string } | null>(null)
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle')
   const draftSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const skipNextAutosave = useRef(false)
 
-  function checkDraft() {
-    if (draftChecked) return
-    setDraftChecked(true)
+  function checkDraft(autoOpenIfAutomatic = false) {
+    if (draftCheckedRef.current) return
+    draftCheckedRef.current = true
     getImportDraft(accountId).then(draft => {
       if (draft && draft.rows.length > 0) {
-        setDraftBanner({ rows: draft.rows as ImportRow[], updatedAt: draft.updated_at })
+        setDraftBanner({ rows: draft.rows as ImportRow[], updatedAt: draft.updated_at, source: draft.source })
+        if (autoOpenIfAutomatic && draft.source === 'gmail_statement') setOpen(true)
       }
     })
   }
+
+  useEffect(() => { checkDraft(true) }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   function resumeDraft() {
     if (!draftBanner) return
@@ -477,7 +486,7 @@ function ImportStatementPanel({
 
   function reset() {
     setText(''); setFile(null); setRows(null); setResults(null); setFxRate(''); setParseError(null)
-    setDraftBanner(null); setDraftChecked(false)
+    setDraftBanner(null); draftCheckedRef.current = false
   }
 
   const inp = 'bg-white/[0.04] border border-white/[0.08] rounded-lg px-2 py-1.5 text-[11px] text-zinc-200'
@@ -496,11 +505,13 @@ function ImportStatementPanel({
       {!rows && draftBanner && (
         <div className="bg-amber-500/10 border border-amber-500/20 rounded-lg p-2 space-y-1.5">
           <p className="text-[10px] font-black text-amber-400">
-            Tenés un borrador sin terminar · {draftBanner.rows.length} líneas · guardado {timeAgo(draftBanner.updatedAt)}
+            {draftBanner.source === 'gmail_statement'
+              ? `✨ Se detectó un estado de cuenta en tu correo · ${draftBanner.rows.length} cargos listos para revisar`
+              : `Tenés un borrador sin terminar · ${draftBanner.rows.length} líneas · guardado ${timeAgo(draftBanner.updatedAt)}`}
           </p>
           <div className="flex gap-2">
             <button onClick={resumeDraft} className="flex-1 py-1 rounded-lg bg-amber-500/15 text-amber-400 text-[10px] font-black">
-              Continuar
+              {draftBanner.source === 'gmail_statement' ? 'Revisar y aprobar' : 'Continuar'}
             </button>
             <button onClick={discardDraft} className="px-3 py-1 rounded-lg bg-white/[0.06] text-zinc-400 text-[10px]">
               Descartar

@@ -339,7 +339,7 @@ export type ImportDraftRow = {
   is_credit: boolean
 }
 
-export async function getImportDraft(accountId: string): Promise<{ rows: ImportDraftRow[]; updated_at: string } | null> {
+export async function getImportDraft(accountId: string): Promise<{ rows: ImportDraftRow[]; updated_at: string; source: string } | null> {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return null
@@ -347,13 +347,13 @@ export async function getImportDraft(accountId: string): Promise<{ rows: ImportD
   const admin = createAdminClient()
   const { data } = await admin
     .from('credit_card_import_drafts')
-    .select('rows, updated_at')
+    .select('rows, updated_at, source')
     .eq('user_id', user.id)
     .eq('account_id', accountId)
     .maybeSingle()
 
   if (!data) return null
-  return { rows: data.rows as ImportDraftRow[], updated_at: data.updated_at }
+  return { rows: data.rows as ImportDraftRow[], updated_at: data.updated_at, source: data.source }
 }
 
 export async function saveImportDraft(accountId: string, rows: ImportDraftRow[]): Promise<{ error: string | null }> {

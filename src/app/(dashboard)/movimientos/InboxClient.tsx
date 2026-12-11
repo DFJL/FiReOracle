@@ -404,7 +404,12 @@ function StatementBanner({ item, creditCardAccounts }: { item: InboxItem; credit
 
       {ext?.matched_account_name ? (
         <div className="flex items-center justify-between gap-2 pt-1">
-          <p className="text-[11px] text-zinc-400">Tarjeta: <span className="font-semibold text-zinc-200">{ext.matched_account_name}</span></p>
+          <p className="text-[11px] text-zinc-400">
+            Tarjeta: <span className="font-semibold text-zinc-200">{ext.matched_account_name}</span>
+            {!!ext.parsed_rows_count && (
+              <span className="text-[#a3e635]"> · {ext.parsed_rows_count} cargos listos para revisar</span>
+            )}
+          </p>
           <Link href="/tarjetas" className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#a3e635]/15 text-[#a3e635] text-[10px] font-black">
             Revisar en Tarjetas <ArrowRight size={11} />
           </Link>

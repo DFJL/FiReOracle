@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { matchAccountRefs, extractSenderDomain, looksLikeStatement, matchCreditCardAccountByDomain } from '@/lib/inbox-utils'
+import type { ImportDraftRow } from '@/app/actions/creditCards'
 
 const anthropic = new Anthropic()
 
@@ -38,6 +39,83 @@ Usá skip:true SOLO para correos claramente no bancarios: marketing, boletines, 
 FORMATO — respondé SOLO con JSON:
 {"amount":15000,"currency":"CRC","vendor":"Walmart","concept":"Compra supermercado","date":"2026-06-01","movement_type":"expense","is_credit_card":true,"account_ref":"1234","counterparty_ref":null,"category_code":"FOOD_MARKET","confidence":"high"}
 Si no es correo bancario: {"skip":true,"reason":"No es notificación de transacción"}`
+
+// Same job as /tarjetas's own "Importar estado de cuenta" panel — extract
+// every charge line as an independent transaction — but run automatically
+// at sync time so the user lands on a ready-to-approve draft instead of
+// having to copy/paste the statement in by hand.
+const STATEMENT_EXTRACTION_SYSTEM = `Sos un extractor de líneas de un estado de cuenta de tarjeta de crédito emitido en Costa Rica (moneda base: CRC ₡).
+HOY: __TODAY__
+CATEGORÍAS DISPONIBLES (elegí la más específica que aplique a cada línea; si ninguna aplica bien, omití category_code):
+__CATEGORIES__
+REGLAS:
+- Extraé TODAS las líneas de cargo/compra individuales del estado, una transacción por línea.
+- Líneas de abono, crédito, devolución o pago recibido: marcalas con "type":"ingreso" en vez de omitirlas.
+- NO generes una línea para el total a pagar, saldo anterior, pago mínimo, límite de crédito ni tasas/condiciones generales — eso es resumen del estado, no un cargo. Si el estado sí cobra intereses o una comisión/cuota de manejo como cargo real, incluila como su propia línea.
+- Montos en CRC salvo que la línea diga explícitamente USD o $.
+- Fechas en YYYY-MM-DD; si el estado usa DD/MM o DD-MMM sin año, inferí el año de la fecha de corte del estado.
+- vendor = comercio tal como aparece. concept = descripción corta.
+- Si el documento NO es en realidad un estado de cuenta de tarjeta de crédito (ej. es un estado de cuenta bancaria regular, sin cargos de compra), respondé con transactions vacío en vez de inventar líneas.
+FORMATO — respondé SOLO con JSON:
+{"transactions":[{"date":"2026-11-03","vendor":"Automercado Plaza","concept":"Compra supermercado","amount":21960,"currency":"CRC","type":"gasto","category_code":"FOOD_MARKET"}]}
+Si no encontrás ninguna línea de cargo: {"transactions":[]}`
+
+async function extractStatementRows(
+  pdfBase64: string | null,
+  subject: string,
+  body: string,
+  categories: { code: string; name: string }[],
+  today: string,
+): Promise<ImportDraftRow[]> {
+  if (!pdfBase64 && !body.trim()) return []
+
+  const catLines = categories.map(c => `${c.code}: ${c.name}`).join('\n')
+  const system = STATEMENT_EXTRACTION_SYSTEM
+    .replace('__TODAY__', today)
+    .replace('__CATEGORIES__', catLines || '(ninguna)')
+
+  type ContentBlock =
+    | { type: 'text'; text: string }
+    | { type: 'document'; source: { type: 'base64'; media_type: 'application/pdf'; data: string } }
+
+  const textPrompt = `Asunto: ${subject}\n\n${body ? `Cuerpo:\n${body.slice(0, 3000)}` : '(ver PDF adjunto)'}\n\nExtraé todas las líneas de cargo de este estado de cuenta.`
+  const userContent: string | ContentBlock[] = pdfBase64
+    ? [{ type: 'text', text: textPrompt }, { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: pdfBase64 } }]
+    : textPrompt
+
+  try {
+    const aiRes = await anthropic.messages.create({
+      model: 'claude-sonnet-4-6',
+      // A full statement can run 40+ line items — enough headroom to not
+      // truncate mid-JSON like a smaller cap would on a real statement.
+      max_tokens: 8192,
+      system,
+      messages: [{ role: 'user', content: userContent as never }],
+    })
+    const raw = aiRes.content[0]?.type === 'text' ? aiRes.content[0].text.trim() : ''
+    const match = raw.match(/\{[\s\S]*\}/)
+    if (!match) return []
+    const parsed = JSON.parse(match[0]) as { transactions?: Record<string, unknown>[] }
+    if (!Array.isArray(parsed.transactions)) return []
+    return parsed.transactions
+      .map((t): ImportDraftRow => ({
+        date:        typeof t.date === 'string' ? t.date : today,
+        vendor:      typeof t.vendor === 'string' ? t.vendor : '',
+        concept:     typeof t.concept === 'string' ? t.concept : '',
+        amount:      typeof t.amount === 'number' ? t.amount : 0,
+        currency:    t.currency === 'USD' ? 'USD' : 'CRC',
+        category_code: typeof t.category_code === 'string' ? t.category_code : '',
+        aguinaldo_id: '',
+        suggested_envelope_id: '',
+        is_credit:   t.type === 'ingreso',
+        excluded:    t.type === 'ingreso',
+      }))
+      .filter(r => r.amount > 0)
+  } catch (err) {
+    console.error('Error extracting statement rows:', err)
+    return []
+  }
+}
 
 export type GmailPart = {
   mimeType: string
@@ -176,6 +254,15 @@ export async function syncGmailAccount(
     .eq('user_id', userId)
     .not('last4', 'is', null)
 
+  // Fetched once per sync too — the one extra query is cheap next to the
+  // per-message Gmail/AI round trips, and a statement can show up in any
+  // of the up-to-30 messages this call processes.
+  const { data: expenseCategories } = await admin
+    .from('transaction_categories')
+    .select('code, name')
+    .eq('is_active', true)
+    .eq('category_type', 'expense')
+
   const system = EXTRACTION_SYSTEM.replace('__TODAY__', today)
   let inserted = 0
 
@@ -201,9 +288,13 @@ export async function syncGmailAccount(
         ? new Date(parseInt(msg.internalDate)).toISOString()
         : new Date().toISOString()
 
+      const subjectSuggestsStatement = /estado\s+de\s+cuenta|resumen\s+de\s+cuenta|corte\s+de\s+cuenta|su\s+factura\s+mensual/i.test(subject)
       const bodyHasAmount = /(₡|\$|colones?|CRC|USD|monto)\s*[\d,.]+/i.test(body)
       let pdfBase64: string | null = null
-      if (msg.payload && !bodyHasAmount) {
+      // A likely statement's real line items are almost always in the PDF,
+      // not the body — fetch it even when the body happens to mention an
+      // amount (usually just the total), which would otherwise skip this.
+      if (msg.payload && (subjectSuggestsStatement || !bodyHasAmount)) {
         const pdfPart = findPdfPart(msg.payload)
         if (pdfPart?.body?.attachmentId) {
           pdfBase64 = await fetchPdfAttachment(msgId, pdfPart.body.attachmentId, accessToken)
@@ -212,13 +303,40 @@ export async function syncGmailAccount(
 
       // A statement is one email with many line items — routing it through
       // the one-email-one-transaction extraction below would either fail or
-      // silently keep just one line. Flag it instead (no AI call — cheap)
-      // and let /tarjetas's own batch import handle the actual extraction
-      // once the user opens it from the Bandeja banner.
+      // silently keep just one line. Parse it with its own extraction pass
+      // instead and land the result as a ready-to-review import draft for
+      // the matched card — the same draft /tarjetas's own "Importar estado
+      // de cuenta" panel reads, so the user approves instead of pasting.
       if (looksLikeStatement(subject, body, !!pdfBase64)) {
         const matched = registeredAccounts
           ? matchCreditCardAccountByDomain(registeredAccounts, extractSenderDomain(from))
           : null
+
+        const parsedRows = await extractStatementRows(pdfBase64, subject, body, expenseCategories ?? [], today)
+
+        let draftSaved = false
+        if (matched && parsedRows.length > 0) {
+          // Never overwrite a draft the user is already mid-review on —
+          // this sync may run again before they finish it.
+          const { data: existingDraft } = await admin
+            .from('credit_card_import_drafts')
+            .select('account_id')
+            .eq('user_id', userId)
+            .eq('account_id', matched.id)
+            .maybeSingle()
+          if (!existingDraft) {
+            const { error: draftErr } = await admin.from('credit_card_import_drafts').upsert({
+              user_id:    userId,
+              account_id: matched.id,
+              source:     'gmail_statement',
+              rows:       parsedRows as never,
+              updated_at: new Date().toISOString(),
+            }, { onConflict: 'user_id,account_id' })
+            if (draftErr) console.error(`Error saving auto-parsed statement draft for ${msgId}:`, draftErr)
+            else draftSaved = true
+          }
+        }
+
         const { error: stmtErr } = await admin.from('transaction_inbox').insert({
           user_id:     userId,
           account_id:  accountId,
@@ -227,7 +345,16 @@ export async function syncGmailAccount(
           raw_subject: subject.slice(0, 500),
           raw_sender:  from.slice(0, 500) || null,
           raw_snippet: '[estado de cuenta detectado — revisar en Tarjetas]',
-          extracted:   { is_statement: true, matched_account_id: matched?.id ?? null, matched_account_name: matched?.name ?? null } as never,
+          extracted:   {
+            is_statement: true,
+            matched_account_id: matched?.id ?? null,
+            matched_account_name: matched?.name ?? null,
+            parsed_rows_count: draftSaved ? parsedRows.length : 0,
+            // No matched card yet (ambiguous bank) — keep the parsed lines
+            // on the inbox row itself so assignStatementAccount can move
+            // them into the right draft once the user picks the card.
+            pending_rows: (!matched && parsedRows.length > 0) ? parsedRows : undefined,
+          } as never,
           status:      'pending',
         })
         if (stmtErr) console.error(`Error flagging statement email ${msgId}:`, stmtErr)

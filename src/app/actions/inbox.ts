@@ -52,6 +52,7 @@ export type ExtractedFields = {
   is_statement?: boolean
   matched_account_id?: string | null
   matched_account_name?: string | null
+  parsed_rows_count?: number
 }
 
 export type InboxItem = {
@@ -330,14 +331,48 @@ export async function assignStatementAccount(inboxId: string, accountId: string)
   const { data: item } = await admin.from('transaction_inbox').select('extracted').eq('id', inboxId).eq('user_id', user.id).maybeSingle()
   if (!item) return { error: 'No encontrado' }
 
+  // The sync step parses a statement's line items up front but can't save
+  // them as an import draft until it knows which card they belong to — if
+  // the bank match was ambiguous, they're sitting on this inbox row as
+  // pending_rows instead. Picking the card here is the moment to move them
+  // into that card's draft, same as the auto-parse path at sync time.
+  const { pending_rows: pendingRows, ...restExt } = (item.extracted as Record<string, unknown>) ?? {}
+  let parsedRowsCount = typeof restExt.parsed_rows_count === 'number' ? restExt.parsed_rows_count : 0
+  if (Array.isArray(pendingRows) && pendingRows.length > 0) {
+    const { data: existingDraft } = await admin
+      .from('credit_card_import_drafts')
+      .select('account_id')
+      .eq('user_id', user.id)
+      .eq('account_id', accountId)
+      .maybeSingle()
+    if (!existingDraft) {
+      const { error: draftErr } = await admin.from('credit_card_import_drafts').upsert({
+        user_id:    user.id,
+        account_id: accountId,
+        source:     'gmail_statement',
+        rows:       pendingRows as never,
+        updated_at: new Date().toISOString(),
+      }, { onConflict: 'user_id,account_id' })
+      if (!draftErr) parsedRowsCount = pendingRows.length
+    }
+  }
+
   const { error } = await admin
     .from('transaction_inbox')
-    .update({ extracted: { ...(item.extracted as object ?? {}), matched_account_id: accountId, matched_account_name: account.name } as never })
+    .update({
+      extracted: {
+        ...restExt,
+        matched_account_id: accountId,
+        matched_account_name: account.name,
+        parsed_rows_count: parsedRowsCount,
+      } as never,
+    })
     .eq('id', inboxId)
     .eq('user_id', user.id)
   if (error) return { error: error.message }
 
   revalidatePath('/movimientos')
+  revalidatePath('/tarjetas')
   return { error: null }
 }
 
