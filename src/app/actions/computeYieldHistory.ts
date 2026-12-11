@@ -302,15 +302,22 @@ async function computeSnapshotBucketYieldRows(
     const portfolioIds = links.map(l => l.portfolio_id)
     const { data: txs } = await crypto
       .from('transactions')
-      .select('portfolio_id, type, qty, price_usd, fee_usd, date, funds_bucket_id')
+      .select('portfolio_id, type, qty, price_usd, fee_usd, date, funds_bucket_id, created_at')
       .in('portfolio_id', portfolioIds)
       .range(0, 49999)
 
     const pctByPortfolio = new Map(links.map(l => [l.portfolio_id, Number(l.ownership_pct) / 100]))
-    for (const t of (txs ?? []) as { portfolio_id: string; type: string; qty: number; price_usd: number; fee_usd: number | null; date: string; funds_bucket_id: string | null }[]) {
+    for (const t of (txs ?? []) as { portfolio_id: string; type: string; qty: number; price_usd: number; fee_usd: number | null; date: string; funds_bucket_id: string | null; created_at: string }[]) {
       const pct = pctByPortfolio.get(t.portfolio_id)
       if (pct == null || !t.date) continue
-      const ym = t.date.slice(0, 7)
+      // Bucketed by created_at, not date: the daily snapshot cron replays all
+      // of crypto.transactions with no date filter, so a backdated entry only
+      // ever shows up in snapshots from its insertion day onward — never in
+      // an already-closed month's snapshot. Flow must land in the same month
+      // the snapshot actually moved, or endBal - startBal - flow fabricates a
+      // phantom gain/loss in whichever past month the entry claims. For a
+      // same-day entry this is identical to date.
+      const ym = (t.created_at ?? t.date).slice(0, 7)
       const qty = Number(t.qty), price = Number(t.price_usd), fee = Number(t.fee_usd ?? 0)
       let flow = 0
       if (t.type === 'transfer_in' || t.type === 'deposit') flow = (qty * price + fee) * pct
@@ -322,13 +329,14 @@ async function computeSnapshotBucketYieldRows(
   } else {
     const { data: bucketTxs } = await admin
       .from('transactions')
-      .select('movement_type, is_settlement, is_passive_income, amount, amount_usd, date')
+      .select('movement_type, is_settlement, is_passive_income, amount, amount_usd, date, created_at')
       .eq('investment_bucket_id', bucket.id)
       .range(0, 49999)
 
-    for (const t of (bucketTxs ?? []) as { movement_type: string | null; is_settlement: boolean | null; is_passive_income: boolean | null; amount: number | null; amount_usd: number | null; date: string | null }[]) {
+    for (const t of (bucketTxs ?? []) as { movement_type: string | null; is_settlement: boolean | null; is_passive_income: boolean | null; amount: number | null; amount_usd: number | null; date: string | null; created_at: string }[]) {
       if (!t.date || t.amount == null || t.is_passive_income) continue
-      const ym = t.date.slice(0, 7)
+      // Same created_at-bucketing rationale as the linked-portfolio branch above.
+      const ym = (t.created_at ?? t.date).slice(0, 7)
       const usd = t.amount_usd != null ? Number(t.amount_usd) : Number(t.amount) / exchangeRate
       let flow = 0
       if (t.movement_type === 'expense') flow = usd
