@@ -1,10 +1,12 @@
 'use client'
 
 import { useState, useRef, useTransition } from 'react'
-import { Info, X } from 'lucide-react'
+import { Info, X, TrendingUp, TrendingDown } from 'lucide-react'
 import Link from 'next/link'
 import type { ExchangeRate } from '@/lib/exchange-rate'
 import { createLifeEvent, deleteLifeEvent } from '@/app/actions/lifeEvents'
+import { dismissTrendInsight, type TrendInsight } from '@/app/actions/expenseTrends'
+import { displayCategory } from '../resumen/categoryUtils'
 import { useCurrency, formatCurrency } from '@/lib/currency'
 import { Sparkline } from '@/components/Sparkline'
 
@@ -117,6 +119,7 @@ type Props = {
   savingsRateTrend: SavingsRateMonth[]
   ahorroInversionData: AhorroInversionData
   lifestyle: LifestyleData
+  trendInsights: TrendInsight[]
   milestones: Milestone[]
 }
 
@@ -139,7 +142,7 @@ export function ProgresoView({
   passiveIncome12m, passiveToIncomeRatio, passiveIncomeData, realizedReturnRate, fiHistory, fsHistory,
   runwayHistory, runwaySurvivalHistory, yieldHistory, savingsRateHistory, passiveIncomeHistory,
   forecastYears, snapshots, lockedInvestedByMonth, exchangeRate,
-  fireConfig, runwayGreen, runwayYellow, savingsRateTrend, ahorroInversionData, lifestyle, milestones,
+  fireConfig, runwayGreen, runwayYellow, savingsRateTrend, ahorroInversionData, lifestyle, trendInsights, milestones,
 }: Props) {
   const { currency } = useCurrency()
   const rate = exchangeRate.sell
@@ -568,7 +571,7 @@ export function ProgresoView({
       />
 
       {/* Lifestyle Inflation */}
-      <LifestyleTrendSection data={lifestyle} />
+      <LifestyleTrendSection data={lifestyle} insights={trendInsights} />
 
       {/* Footer hint */}
       {fireNumber > 0 && (
@@ -2250,7 +2253,7 @@ function trailingAvg(values: number[], idx: number, window: number): number {
   return n > 0 ? sum / n : 0
 }
 
-function LifestyleTrendSection({ data }: { data: LifestyleData }) {
+function LifestyleTrendSection({ data, insights }: { data: LifestyleData; insights: TrendInsight[] }) {
   const { inflationRate, curTotal, prvTotal, monthly, topCats, catsByMonth, catTrend } = data
   const [openCat, setOpenCat] = useState<string | null>(null)
   const [viewMode, setViewMode] = useState<'crc' | 'pct'>('crc')
@@ -2261,6 +2264,9 @@ function LifestyleTrendSection({ data }: { data: LifestyleData }) {
   const trendSvgRef = useRef<SVGSVGElement>(null)
   const [smooth, setSmooth] = useState(false)
   const SMOOTH_WINDOW = 3
+  const [activeTab, setActiveTab] = useState<'general' | 'categorias' | 'historial'>('general')
+  const [localInsights, setLocalInsights] = useState(insights)
+  const [, startDismiss] = useTransition()
 
   function toggleTrendCat(code: string) {
     setSelectedMonth(null)
@@ -2270,6 +2276,22 @@ function LifestyleTrendSection({ data }: { data: LifestyleData }) {
       : [...prev, code]
     )
   }
+
+  // Jump straight to the category chart from an active-alert chip — adding
+  // the category to the comparison instead of making the user go find it
+  // again in the Top categorías list.
+  function focusCategory(code: string) {
+    setSelectedMonth(null)
+    setTrendCats(prev => prev.includes(code) ? prev : [...prev.slice(-(TREND_CAT_LIMIT - 1)), code])
+    setActiveTab('categorias')
+  }
+
+  function handleDismiss(id: string) {
+    setLocalInsights(prev => prev.filter(i => i.id !== id))
+    startDismiss(() => { dismissTrendInsight(id) })
+  }
+
+  const openInsights = localInsights.filter(i => !i.resolved_at && !i.dismissed_at)
 
   const totalPct    = prvTotal > 0 ? (curTotal - prvTotal) / prvTotal : null
   const delta       = totalPct !== null ? totalPct - inflationRate : null
@@ -2326,6 +2348,40 @@ function LifestyleTrendSection({ data }: { data: LifestyleData }) {
         </span>
       </div>
 
+      {openInsights.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {openInsights.map(ins => {
+            const color = ins.direction === 'up' ? '#f59e0b' : '#a3e635'
+            const Icon = ins.direction === 'up' ? TrendingUp : TrendingDown
+            return (
+              <button key={ins.id} onClick={() => focusCategory(ins.category_code)}
+                className="flex items-center gap-1.5 pl-2 pr-1 py-1 rounded-full border text-[9px] font-bold transition-colors hover:bg-white/[0.04]"
+                style={{ borderColor: `${color}44`, backgroundColor: `${color}11`, color }}>
+                <Icon size={11} />
+                {displayCategory(ins.category_code)} {Math.abs(ins.pct_change * 100).toFixed(0)}%
+                <span onClick={e => { e.stopPropagation(); handleDismiss(ins.id) }}
+                  className="text-zinc-600 hover:text-zinc-400 transition-colors ml-1 px-0.5">✕</span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+
+      <div className="flex items-center gap-1 bg-white/[0.02] rounded-xl p-1 border border-white/[0.04] w-fit">
+        {([
+          { k: 'general' as const, l: 'General' },
+          { k: 'categorias' as const, l: 'Por categoría' },
+          { k: 'historial' as const, l: `Historial${localInsights.length > 0 ? ` (${localInsights.length})` : ''}` },
+        ]).map(t => (
+          <button key={t.k} onClick={() => setActiveTab(t.k)}
+            className={`px-2.5 py-1 rounded-lg text-[9px] font-black transition-all ${
+              activeTab === t.k ? 'bg-white/[0.10] text-zinc-200' : 'text-zinc-500 hover:text-zinc-300'
+            }`}>
+            {t.l}
+          </button>
+        ))}
+      </div>
+
       <div className="grid grid-cols-3 gap-3">
         <div className="bg-white/[0.02] rounded-xl p-3 border border-white/[0.04]">
           <p className="text-[9px] font-black text-zinc-500 uppercase tracking-wider mb-1">
@@ -2358,11 +2414,11 @@ function LifestyleTrendSection({ data }: { data: LifestyleData }) {
         </div>
       </div>
 
-      {monthly.length > 0 && (
+      {monthly.length > 0 && activeTab !== 'historial' && (
         <div>
           <div className="flex items-center justify-between mb-3">
             <p className="text-[9px] font-black text-zinc-600 uppercase tracking-[0.14em]">
-              {trendCats.length > 0 ? 'Tendencia por categoría' : 'Tendencia mensual · clic para ver categorías de ese mes'}
+              {activeTab === 'categorias' ? 'Tendencia por categoría' : 'Tendencia mensual · clic para ver categorías de ese mes'}
             </p>
             <div className="flex items-center gap-1.5 shrink-0">
               <button onClick={() => setSmooth(v => !v)}
@@ -2372,7 +2428,7 @@ function LifestyleTrendSection({ data }: { data: LifestyleData }) {
                 }`}>
                 〜 Suavizar
               </button>
-              {trendCats.length > 0 ? (
+              {activeTab === 'categorias' ? (
                 <div className="flex items-center gap-0.5 bg-white/[0.04] rounded-lg p-0.5 border border-white/[0.06]">
                   {TREND_PERIODS.map(p => (
                     <button key={p} onClick={() => setTrendPeriod(p)}
@@ -2394,7 +2450,7 @@ function LifestyleTrendSection({ data }: { data: LifestyleData }) {
             </div>
           </div>
 
-          {trendCats.length > 0 ? (() => {
+          {activeTab === 'categorias' ? (() => {
             const W = 800, H = 110
             const padL = 8, padR = 8, padT = 8, padB = 18
             const chartW = W - padL - padR
@@ -2414,6 +2470,14 @@ function LifestyleTrendSection({ data }: { data: LifestyleData }) {
                 if (dist < minDist) { minDist = dist; closest = i }
               })
               setTrendHoverIdx(closest)
+            }
+
+            if (trendCats.length === 0) {
+              return (
+                <p className="text-[10px] text-zinc-600 text-center py-6">
+                  Elegí una categoría en la lista de abajo para ver su tendencia en el tiempo.
+                </p>
+              )
             }
 
             return (
@@ -2471,7 +2535,7 @@ function LifestyleTrendSection({ data }: { data: LifestyleData }) {
                   ))}
                   <button onClick={() => setTrendCats([])}
                     className="text-[9px] text-zinc-600 hover:text-zinc-400 transition-colors ml-auto">
-                    ✕ ver general
+                    ✕ limpiar selección
                   </button>
                 </div>
               </>
@@ -2527,7 +2591,7 @@ function LifestyleTrendSection({ data }: { data: LifestyleData }) {
         </div>
       )}
 
-      {selectedMonth ? (
+      {activeTab === 'general' && selectedMonth ? (
         <div>
           <div className="flex items-center justify-between mb-2">
             <p className="text-[9px] font-black text-zinc-600 uppercase tracking-[0.14em]">
@@ -2572,7 +2636,7 @@ function LifestyleTrendSection({ data }: { data: LifestyleData }) {
             <p className="text-[10px] text-zinc-600 text-center py-2">Sin gastos registrados ese mes.</p>
           )}
         </div>
-      ) : topCats.length > 0 && (
+      ) : activeTab === 'categorias' && topCats.length > 0 && (
         <div>
           <p className="text-[9px] font-black text-zinc-600 uppercase tracking-[0.14em] mb-2">
             Top categorías · promedio mensual
@@ -2655,9 +2719,48 @@ function LifestyleTrendSection({ data }: { data: LifestyleData }) {
         </div>
       )}
 
-      {prvTotal === 0 && (
+      {activeTab === 'historial' && (
+        <div>
+          <p className="text-[9px] text-zinc-600 mb-2">
+            Comida fuera, entretenimiento, gimnasio, etc. — detectado automáticamente cuando el último mes se desvía ≥25% de tu promedio reciente.
+          </p>
+          {localInsights.length > 0 ? (
+            <div className="space-y-1.5">
+              {localInsights.map(t => {
+                const isOpen = !t.resolved_at
+                const label = displayCategory(t.category_code)
+                const pct = Math.abs(t.pct_change * 100).toFixed(0)
+                const statusLabel = t.dismissed_at ? 'descartado' : isOpen ? 'activo' : 'resuelto'
+                const statusColor = t.dismissed_at ? 'text-zinc-600' : isOpen ? (t.direction === 'up' ? 'text-amber-400' : 'text-[#a3e635]') : 'text-zinc-500'
+                return (
+                  <button key={t.id} onClick={() => focusCategory(t.category_code)}
+                    className="flex items-center justify-between gap-2 text-[10px] px-2.5 py-1.5 rounded-lg bg-white/[0.02] hover:bg-white/[0.04] transition-colors w-full text-left">
+                    <span className="text-zinc-300">
+                      {label} {t.direction === 'up' ? '↑' : '↓'} {pct}%
+                    </span>
+                    <span className="text-zinc-600">
+                      {fmtCRC(t.current_amount)} vs {fmtCRC(t.baseline_amount)}
+                    </span>
+                    <span className={`font-bold shrink-0 ${statusColor}`}>
+                      {statusLabel} · {fmtDate(t.detected_at)}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          ) : (
+            <p className="text-[10px] text-zinc-600 text-center py-2">Sin detecciones todavía.</p>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'general' && prvTotal === 0 && (
         <p className="text-[10px] text-zinc-600 text-center py-2">Sin datos del período anterior para comparar.</p>
       )}
     </div>
   )
+}
+
+function fmtDate(iso: string) {
+  return new Date(iso).toLocaleDateString('es-CR', { day: 'numeric', month: 'short' })
 }

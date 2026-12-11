@@ -9,6 +9,7 @@ import { buildOutlierRootCodeMap, cleanLifestyleOutliers, cleanSurvivalOutliers,
 import { GENERIC_PASSIVE_CATEGORIES, normalizeVendorKey } from '@/lib/passiveIncomeCategory'
 import { computeBucketTotals, type ConceptMap } from '@/lib/bucketBalance'
 import { computeAutoMilestones, computeFireMilestones, manualMilestones, mergeMilestones } from '@/lib/milestones'
+import { getTrendInsightHistory } from '@/app/actions/expenseTrends'
 import {
   isRealizedPassiveIncome,
   isSavingsCategoryCode,
@@ -1025,6 +1026,7 @@ export default async function ProgresoPage() {
   // exact same function /patrimonio's own snapshot tooling calls — so this
   // card can never show a different riqueza neta than that page does.
   const netWorthTotals = await computeNetWorthTotals(admin, user.id)
+  const trendInsights = await getTrendInsightHistory(30)
   const wealthMapActivos = netWorthTotals.liquid_crc + netWorthTotals.invested_crc + netWorthTotals.iliquid_crc
   const wealthMapEntradas = avgMonthlyIncome + avgMonthlyPassiveIncome
   const wealthMapSalidas  = avgMonthlyObligations
@@ -1106,6 +1108,7 @@ export default async function ProgresoPage() {
           catsByMonth:   liCatsByMonth,
           catTrend:      { months: trendMonths, series: liCatTrendSeries },
         }}
+        trendInsights={trendInsights}
       />
     </div>
   )

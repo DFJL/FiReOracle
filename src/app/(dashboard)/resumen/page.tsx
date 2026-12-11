@@ -3,7 +3,6 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { redirect } from 'next/navigation'
 import { InteractiveSection, TxClient, AccountSummary } from './InteractiveSection'
 import { fetchExchangeRate } from '@/lib/exchange-rate'
-import { TrendInsightsHistory } from './TrendInsightsHistory'
 
 export default async function ResumenPage() {
   const supabase = await createClient()
@@ -88,7 +87,6 @@ export default async function ResumenPage() {
         envelopeMovements={envelopeMovements ?? []}
         envelopes={envelopes ?? []}
       />
-      <TrendInsightsHistory />
     </div>
   )
 }
