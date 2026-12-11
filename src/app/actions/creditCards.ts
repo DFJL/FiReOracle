@@ -404,6 +404,93 @@ export async function payCreditCardChargesBatch(
   return results
 }
 
+// "Pago inteligente" — pays every charge the budget covers in full, plus one
+// more charge partially with whatever's left over. The caller (TarjetasView)
+// already worked out the split with computeSmartAllocation; this just
+// executes it. fullItems pay exactly like payCreditCardChargesBatch.
+// partialItem is the one charge that doesn't fit whole: its row is split
+// into the paid portion (keeps the original id, so anything already
+// pointing at it — the self-loan 🏦 flow, an aguinaldo link — still works)
+// and a new row carrying the unpaid remainder forward as its own pending
+// charge, so it resurfaces in this same group until it's settled too.
+export async function payCreditCardChargesSmart(
+  envelopeId: string,
+  fullItems: { id: string; date: string; amount: number; concept: string | null; vendor: string | null }[],
+  partialItem: {
+    id: string
+    date: string
+    concept: string | null
+    vendor: string | null
+    totalAmount: number
+    totalAmountUsd: number | null
+    currencyCode: string
+    suggestedEnvelopeId: string | null
+    payAmount: number
+  } | null,
+): Promise<{ error: string | null; paidCount: number }> {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'No autenticado', paidCount: 0 }
+
+  let paidCount = 0
+  for (const item of fullItems) {
+    const res = await updateTransactionEnvelopeLink(item.id, envelopeId, item.date, item.amount, item.concept, item.vendor)
+    if (res.error) return { error: `${item.vendor ?? item.concept ?? 'cargo'}: ${res.error}`, paidCount }
+    paidCount++
+  }
+
+  if (partialItem) {
+    const admin = createAdminClient()
+    const remainingAmount = Math.round((partialItem.totalAmount - partialItem.payAmount) * 100) / 100
+
+    if (remainingAmount <= 0.005) {
+      // Rounding landed the split at effectively the full amount — just pay it whole.
+      const res = await updateTransactionEnvelopeLink(partialItem.id, envelopeId, partialItem.date, partialItem.totalAmount, partialItem.concept, partialItem.vendor)
+      if (res.error) return { error: res.error, paidCount }
+      paidCount++
+    } else {
+      const { data: original } = await admin.from('transactions')
+        .select('account_id, category_code, currency_code, exchange_rate_used, notes')
+        .eq('id', partialItem.id).eq('user_id', user.id).maybeSingle()
+      if (!original) return { error: 'No se encontró el cargo a abonar parcialmente', paidCount }
+
+      let payAmountUsd: number | null = null
+      let remainingAmountUsd: number | null = null
+      if (partialItem.currencyCode === 'USD' && partialItem.totalAmountUsd) {
+        const ratio = partialItem.payAmount / partialItem.totalAmount
+        payAmountUsd = Math.round(partialItem.totalAmountUsd * ratio * 100) / 100
+        remainingAmountUsd = Math.round((partialItem.totalAmountUsd - payAmountUsd) * 100) / 100
+      }
+
+      // Split before withdrawing — if the withdrawal below fails (e.g. the
+      // sobre's balance moved since the preview), the worst case is two
+      // pending rows that still add up to the original amount instead of
+      // one, never money silently debited with the remainder lost.
+      const { error: insErr } = await admin.from('transactions').insert({
+        user_id: user.id, account_id: original.account_id, date: partialItem.date,
+        vendor: partialItem.vendor, concept: partialItem.concept, category_code: original.category_code,
+        amount: remainingAmount, currency_code: original.currency_code,
+        amount_usd: remainingAmountUsd, exchange_rate_used: original.exchange_rate_used,
+        notes: original.notes, movement_type: 'expense', suggested_envelope_id: partialItem.suggestedEnvelopeId,
+      } as never)
+      if (insErr) return { error: insErr.message, paidCount }
+
+      const { error: updErr } = await admin.from('transactions')
+        .update({ amount: partialItem.payAmount, amount_usd: payAmountUsd } as never)
+        .eq('id', partialItem.id).eq('user_id', user.id)
+      if (updErr) return { error: updErr.message, paidCount }
+
+      const res = await updateTransactionEnvelopeLink(partialItem.id, envelopeId, partialItem.date, partialItem.payAmount, partialItem.concept, partialItem.vendor)
+      if (res.error) return { error: res.error, paidCount }
+      paidCount++
+    }
+  }
+
+  revalidatePath('/tarjetas')
+  revalidatePath('/liquidez')
+  return { error: null, paidCount }
+}
+
 // Pays a pending charge exactly like payCreditCardChargesBatch/
 // updateTransactionEnvelopeLink (same retiro, same balance check, same
 // aguinaldo sync) but then tags that one movement as a self-loan draw

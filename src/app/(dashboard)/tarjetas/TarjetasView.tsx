@@ -4,7 +4,7 @@ import { useState, useTransition, useRef, useEffect, Fragment } from 'react'
 import { useRouter } from 'next/navigation'
 import { ChevronDown, ChevronUp, Trash2, Sparkles } from 'lucide-react'
 import {
-  addCreditCardCharge, addCreditCardChargesBulk, deleteCreditCardCharge, payCreditCardChargesBatch,
+  addCreditCardCharge, addCreditCardChargesBulk, deleteCreditCardCharge, payCreditCardChargesBatch, payCreditCardChargesSmart,
   getImportDraft, saveImportDraft, deleteImportDraft, updateChargeClassification, updateChargeExchangeRate,
   payCreditCardChargeWithNewLoan, payCreditCardChargeWithExistingLoan,
   type AddCreditCardChargeInput, type AddCreditCardChargeResult, type ImportDraftRow,
@@ -21,6 +21,48 @@ function fmtUSD(n: number) {
 }
 function today() {
   return new Date().toISOString().slice(0, 10)
+}
+
+// ── Pago inteligente ─────────────────────────────────────────────────────────
+// Given a budget (always ₡, same currency a sobre withdrawal always is —
+// even for a USD-billed charge, since amount is already its CRC equivalent),
+// picks the smallest charges first: that greedy order is the one that
+// maximizes how many charges end up fully paid for a given budget (taking
+// the k smallest is always ≤ any other k-charge combination, so if any
+// k-combo fits, the k smallest do too). Whatever's left over after that goes
+// toward partially paying the next charge that doesn't fit whole — skipping
+// any charge tied to an aguinaldo bitácora line, since splitting one of
+// those would also have to split its budget entry, which this keeps out of
+// scope entirely by just not landing the partial payment there.
+type SmartAllocationCharge = { id: string; amount: number; aguinaldoLinked: boolean }
+type SmartAllocationResult = {
+  fullyPaidIds: string[]
+  partial: { id: string; payAmount: number; remainingAmount: number } | null
+  unusedBudget: number
+}
+
+function computeSmartAllocation(charges: SmartAllocationCharge[], budget: number): SmartAllocationResult {
+  const sorted = [...charges].sort((a, b) => a.amount - b.amount)
+  let remaining = Math.round(budget * 100) / 100
+  const fullyPaidIds: string[] = []
+  const tooBig: SmartAllocationCharge[] = []
+  for (const c of sorted) {
+    if (c.amount <= remaining + 0.005) {
+      fullyPaidIds.push(c.id)
+      remaining = Math.round((remaining - c.amount) * 100) / 100
+    } else {
+      tooBig.push(c)
+    }
+  }
+  let partial: SmartAllocationResult['partial'] = null
+  if (remaining > 0.005) {
+    const target = tooBig.find(c => !c.aguinaldoLinked)
+    if (target) {
+      partial = { id: target.id, payAmount: remaining, remainingAmount: Math.round((target.amount - remaining) * 100) / 100 }
+      remaining = 0
+    }
+  }
+  return { fullyPaidIds, partial, unusedBudget: Math.round(remaining * 100) / 100 }
 }
 
 // Fixes a single charge's categoría / sobre sugerido / aguinaldo after the
@@ -764,6 +806,10 @@ function SobrePayGroup({
   const [groupFxRate, setGroupFxRate] = useState('')
   const [fxPending, startFxTransition] = useTransition()
   const [fxError, setFxError] = useState<string | null>(null)
+  const [smartOpen, setSmartOpen] = useState(false)
+  const [smartBudget, setSmartBudget] = useState('')
+  const [smartPending, startSmartTransition] = useTransition()
+  const [smartError, setSmartError] = useState<string | null>(null)
   const allCheckRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -823,6 +869,35 @@ function SobrePayGroup({
       const failed = res.filter(r => r.error)
       setError(failed.length > 0 ? `${failed.length} de ${items.length} fallaron (saldo insuficiente?)` : null)
       setChecked(new Set())
+      onChanged()
+    })
+  }
+
+  // Runs over every charge in this group regardless of checkbox state — the
+  // whole point is the algorithm decides which ones, not the user.
+  const smartBudgetNum = parseFloat(smartBudget.replace(/,/g, '')) || 0
+  const smartPlan = smartBudgetNum > 0
+    ? computeSmartAllocation(group.charges.map(c => ({ id: c.id, amount: c.amount, aguinaldoLinked: !!c.aguinaldo_allocation_id })), smartBudgetNum)
+    : null
+  const smartPartialCharge = smartPlan?.partial ? group.charges.find(c => c.id === smartPlan.partial!.id) ?? null : null
+
+  function confirmSmart() {
+    if (!payEnvelopeId) { setSmartError('Elegí un sobre de origen'); return }
+    if (!smartPlan || (smartPlan.fullyPaidIds.length === 0 && !smartPlan.partial)) { setSmartError('No hay nada que pagar con ese monto'); return }
+    setSmartError(null)
+    startSmartTransition(async () => {
+      const fullItems = smartPlan.fullyPaidIds.map(id => {
+        const c = group.charges.find(ch => ch.id === id)!
+        return { id: c.id, date: c.date, amount: c.amount, concept: c.concept, vendor: c.vendor }
+      })
+      const partialItem = smartPlan.partial && smartPartialCharge ? {
+        id: smartPartialCharge.id, date: smartPartialCharge.date, concept: smartPartialCharge.concept, vendor: smartPartialCharge.vendor,
+        totalAmount: smartPartialCharge.amount, totalAmountUsd: smartPartialCharge.amount_usd, currencyCode: smartPartialCharge.currency_code,
+        suggestedEnvelopeId: smartPartialCharge.suggested_envelope_id, payAmount: smartPlan.partial.payAmount,
+      } : null
+      const res = await payCreditCardChargesSmart(payEnvelopeId, fullItems, partialItem)
+      if (res.error) { setSmartError(res.error); return }
+      setSmartBudget(''); setSmartOpen(false)
       onChanged()
     })
   }
@@ -930,6 +1005,48 @@ function SobrePayGroup({
             </button>
             {error && <span className="text-[9px] text-rose-400">{error}</span>}
           </div>
+        </td>
+      </tr>
+      <tr className="border-t border-white/[0.04]">
+        <td colSpan={4} className="px-3 py-2">
+          <button onClick={() => setSmartOpen(o => !o)} className="text-[9px] text-zinc-500 hover:text-[#a3e635] font-bold">
+            {smartOpen ? '▾' : '▸'} 🧠 Pago inteligente (distribuir un monto parcial entre los {group.charges.length} cargos)
+          </button>
+          {smartOpen && (
+            <div className="mt-2 space-y-2 bg-white/[0.03] rounded-lg p-2.5 border border-white/[0.06]">
+              <p className="text-[9px] text-zinc-500">
+                Metele cuánto ₡ tenés para destinar hoy a este grupo (usa el sobre de origen de arriba) — paga completos los cargos más chicos que entren, y abona el resto parcialmente al siguiente. Ese queda pendiente por el saldo restante para la próxima vez.
+              </p>
+              <div className="flex items-center gap-2">
+                <span className="text-[9px] text-zinc-600">₡</span>
+                <input type="number" value={smartBudget} onChange={e => setSmartBudget(e.target.value)} placeholder="95000"
+                  className="w-28 bg-white/[0.06] border border-white/[0.08] rounded px-2 py-1 text-[10px] text-zinc-300 focus:outline-none focus:border-[#a3e635]/40" />
+              </div>
+              {smartPlan && (
+                <div className="text-[9.5px] text-zinc-400 space-y-0.5">
+                  <p>
+                    ✅ {smartPlan.fullyPaidIds.length} cargo{smartPlan.fullyPaidIds.length !== 1 ? 's' : ''} completo{smartPlan.fullyPaidIds.length !== 1 ? 's' : ''} ·{' '}
+                    {fmtCRC(smartPlan.fullyPaidIds.reduce((s, id) => s + (group.charges.find(c => c.id === id)?.amount ?? 0), 0))}
+                  </p>
+                  {smartPartialCharge && smartPlan.partial && (
+                    <p className="text-amber-400">
+                      🟡 {smartPartialCharge.vendor || smartPartialCharge.concept || 'cargo'} queda abonado {fmtCRC(smartPlan.partial.payAmount)} de {fmtCRC(smartPartialCharge.amount)} — pendiente {fmtCRC(smartPlan.partial.remainingAmount)}
+                    </p>
+                  )}
+                  {!smartPlan.partial && smartPlan.unusedBudget > 0.5 && (
+                    <p className="text-zinc-500">Sobran {fmtCRC(smartPlan.unusedBudget)} sin usar — ya no quedan más cargos (sin aguinaldo) para abonar en este grupo.</p>
+                  )}
+                </div>
+              )}
+              <div className="flex items-center gap-2">
+                <button onClick={confirmSmart} disabled={smartPending || !smartPlan || (smartPlan.fullyPaidIds.length === 0 && !smartPlan.partial)}
+                  className="px-3 py-1 rounded bg-[#a3e635]/15 text-[#a3e635] text-[10px] font-black disabled:opacity-50">
+                  {smartPending ? '...' : 'Confirmar'}
+                </button>
+                {smartError && <span className="text-[9px] text-rose-400">{smartError}</span>}
+              </div>
+            </div>
+          )}
         </td>
       </tr>
     </>
