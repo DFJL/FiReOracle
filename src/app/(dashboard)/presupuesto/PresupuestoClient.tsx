@@ -126,12 +126,17 @@ function CustodioRow({
     const savings = checkedItems.filter(i => i.budgetType === 'savings' || i.budgetType === 'income')
 
     start(async () => {
+      // Name of the pooled source, if chosen — so each destination's own
+      // history says where the deposit came from instead of just repeating
+      // its own category name.
+      const fromName = fromId ? envelopes.find(e => e.id === fromId)?.name : undefined
+
       // All selected lines: deposito to their envelopes
       const movements = checkedItems.map(i => ({
         envelope_id:   i.envId,
         amount:        getAmt(i.id),
         movement_type: 'deposito' as const,
-        notes:         `Plan transferencias: ${i.category}`,
+        notes:         fromName ? `Plan transferencias: ${i.category} (← ${fromName})` : `Plan transferencias: ${i.category}`,
       }))
       const res = await recordBatchEnvelopeMovements(movements, date)
       if (res.error) { setErr(res.error); return }
@@ -147,7 +152,8 @@ function CustodioRow({
       // the source account exactly the same way a savings line does. Debiting
       // only the savings subtotal left the difference sitting in both envelopes.
       if (fromId && subtotal > 0) {
-        const res2 = await recordTransferFromSource(fromId, subtotal, custodio, date)
+        const destNames = [...new Set(checkedItems.map(i => i.envName))].join(', ')
+        const res2 = await recordTransferFromSource(fromId, subtotal, destNames || custodio, date)
         if (res2.error) { setErr(res2.error); return }
       }
 

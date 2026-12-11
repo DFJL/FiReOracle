@@ -77,13 +77,24 @@ export async function transferBetweenEnvelopes(
     return { error: `Saldo insuficiente — el sobre origen tiene ₡${Math.round(current).toLocaleString('es-CR')}` }
   }
 
+  // Each side's own name goes on the OTHER side's row, so a sobre's own
+  // movement history says where a traslado actually went/came from instead
+  // of just the free-text label the user typed (if any).
+  const { data: envs } = await supabase
+    .from('savings_envelopes')
+    .select('id, name')
+    .eq('user_id', user.id)
+    .in('id', [fromId, toId])
+  const fromName = envs?.find(e => e.id === fromId)?.name ?? 'otro sobre'
+  const toName   = envs?.find(e => e.id === toId)?.name ?? 'otro sobre'
+
   const { error: outErr } = await supabase.from('envelope_movements').insert({
     user_id: user.id,
     envelope_id: fromId,
     date: data.date,
     amount: -Math.abs(data.amount),
     movement_type: 'traslado_out',
-    notes: data.notes || null,
+    notes: data.notes ? `${data.notes} (→ ${toName})` : `→ ${toName}`,
   })
   if (outErr) return { error: outErr.message }
 
@@ -93,7 +104,7 @@ export async function transferBetweenEnvelopes(
     date: data.date,
     amount: Math.abs(data.amount),
     movement_type: 'traslado_in',
-    notes: data.notes || null,
+    notes: data.notes ? `${data.notes} (← ${fromName})` : `← ${fromName}`,
   })
   if (inErr) return { error: inErr.message }
 
