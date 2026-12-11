@@ -2268,8 +2268,11 @@ function LifestyleTrendSection({ data, insights }: { data: LifestyleData; insigh
   const [localInsights, setLocalInsights] = useState(insights)
   const [, startDismiss] = useTransition()
 
+  // Adding/removing a comparison category is independent from browsing a
+  // month's breakdown — it used to also clear selectedMonth, which closed
+  // that view out from under the user every time they picked a category,
+  // making multi-select feel like it kept "undoing itself".
   function toggleTrendCat(code: string) {
-    setSelectedMonth(null)
     setTrendCats(prev =>
       prev.includes(code) ? prev.filter(c => c !== code)
       : prev.length >= TREND_CAT_LIMIT ? prev
@@ -2370,7 +2373,7 @@ function LifestyleTrendSection({ data, insights }: { data: LifestyleData; insigh
       <div className="flex items-center gap-1 bg-white/[0.02] rounded-xl p-1 border border-white/[0.04] w-fit">
         {([
           { k: 'general' as const, l: 'General' },
-          { k: 'categorias' as const, l: 'Por categoría' },
+          { k: 'categorias' as const, l: `Por categoría${trendCats.length > 0 ? ` (${trendCats.length})` : ''}` },
           { k: 'historial' as const, l: `Historial${localInsights.length > 0 ? ` (${localInsights.length})` : ''}` },
         ]).map(t => (
           <button key={t.k} onClick={() => setActiveTab(t.k)}
@@ -2381,6 +2384,25 @@ function LifestyleTrendSection({ data, insights }: { data: LifestyleData; insigh
           </button>
         ))}
       </div>
+
+      {trendCats.length > 0 && (
+        <div className="flex items-center gap-1.5 flex-wrap bg-white/[0.02] rounded-xl px-2.5 py-1.5 border border-white/[0.04]">
+          <span className="text-[9px] font-black text-zinc-500 uppercase tracking-wider shrink-0">Comparando:</span>
+          {trendCats.map((code, ci) => (
+            <span key={code} className="flex items-center gap-1 text-[9px] font-bold pl-2 pr-1 py-0.5 rounded-full"
+              style={{ backgroundColor: `${TREND_COLORS[ci]}1a`, color: TREND_COLORS[ci] }}>
+              {catTrend.series[code]?.name ?? displayCategory(code)}
+              <button onClick={() => toggleTrendCat(code)} className="hover:opacity-70 transition-opacity px-0.5">✕</button>
+            </span>
+          ))}
+          {activeTab !== 'categorias' && (
+            <button onClick={() => setActiveTab('categorias')}
+              className="text-[9px] font-black text-cyan-400 hover:text-cyan-300 transition-colors ml-auto shrink-0">
+              Ver gráfico →
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-3 gap-3">
         <div className="bg-white/[0.02] rounded-xl p-3 border border-white/[0.04]">
