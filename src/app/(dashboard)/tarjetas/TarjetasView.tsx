@@ -810,6 +810,7 @@ function SobrePayGroup({
   const [smartBudget, setSmartBudget] = useState('')
   const [smartPending, startSmartTransition] = useTransition()
   const [smartError, setSmartError] = useState<string | null>(null)
+  const [expanded, setExpanded] = useState(true)
   const allCheckRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -911,13 +912,67 @@ function SobrePayGroup({
             onChange={toggleAll} className="accent-[#a3e635] w-3 h-3 cursor-pointer" />
         </td>
         <td colSpan={2} className="px-2 py-1.5">
-          <span className="text-[10px] font-bold text-zinc-300">{group.envelopeName ?? '💭 Sin sobre sugerido'}</span>
-          <span className="text-[9px] text-zinc-600 ml-1.5">
-            {group.currency === 'USD' ? '$ Dólares' : '₡ Colones'} · {group.charges.length} cargo{group.charges.length !== 1 ? 's' : ''}
-          </span>
+          <button onClick={() => setExpanded(e => !e)} className="flex items-center gap-1 text-left">
+            {expanded ? <ChevronUp size={10} className="text-zinc-500 shrink-0" /> : <ChevronDown size={10} className="text-zinc-500 shrink-0" />}
+            <span className="text-[10px] font-bold text-zinc-300">{group.envelopeName ?? '💭 Sin sobre sugerido'}</span>
+            <span className="text-[9px] text-zinc-600 ml-1.5">
+              {group.currency === 'USD' ? '$ Dólares' : '₡ Colones'} · {group.charges.length} cargo{group.charges.length !== 1 ? 's' : ''}
+            </span>
+          </button>
         </td>
         <td className="px-3 py-1.5 text-right text-[10px] font-bold text-amber-400 whitespace-nowrap">{fmtAmt(groupTotal)}</td>
       </tr>
+      <tr className="border-t border-white/[0.04]">
+        <td colSpan={4} className="px-3 py-2">
+          <button onClick={() => setSmartOpen(o => !o)} className="text-[9px] text-zinc-500 hover:text-[#a3e635] font-bold">
+            {smartOpen ? '▾' : '▸'} 🧠 Pago inteligente (distribuir un monto parcial entre los {group.charges.length} cargos)
+          </button>
+          {smartOpen && (
+            <div className="mt-2 space-y-2 bg-white/[0.03] rounded-lg p-2.5 border border-white/[0.06]">
+              <p className="text-[9px] text-zinc-500">
+                Metele cuánto ₡ tenés para destinar hoy a este grupo (usa el sobre de origen de abajo) — paga completos los cargos más chicos que entren, y abona el resto parcialmente al siguiente. Ese queda pendiente por el saldo restante para la próxima vez.
+              </p>
+              <div className="flex items-center gap-2">
+                <span className="text-[9px] text-zinc-600">₡</span>
+                <input type="number" value={smartBudget} onChange={e => setSmartBudget(e.target.value)} placeholder="95000"
+                  className="w-28 bg-white/[0.06] border border-white/[0.08] rounded px-2 py-1 text-[10px] text-zinc-300 focus:outline-none focus:border-[#a3e635]/40" />
+              </div>
+              {smartPlan && (
+                <div className="text-[9.5px] text-zinc-400 space-y-0.5">
+                  <p>
+                    ✅ {smartPlan.fullyPaidIds.length} cargo{smartPlan.fullyPaidIds.length !== 1 ? 's' : ''} completo{smartPlan.fullyPaidIds.length !== 1 ? 's' : ''} ·{' '}
+                    {fmtCRC(smartPlan.fullyPaidIds.reduce((s, id) => s + (group.charges.find(c => c.id === id)?.amount ?? 0), 0))}
+                  </p>
+                  {smartPartialCharge && smartPlan.partial && (
+                    <p className="text-amber-400">
+                      🟡 {smartPartialCharge.vendor || smartPartialCharge.concept || 'cargo'} queda abonado {fmtCRC(smartPlan.partial.payAmount)} de {fmtCRC(smartPartialCharge.amount)} — pendiente {fmtCRC(smartPlan.partial.remainingAmount)}
+                    </p>
+                  )}
+                  {!smartPlan.partial && smartPlan.unusedBudget > 0.5 && (
+                    <p className="text-zinc-500">Sobran {fmtCRC(smartPlan.unusedBudget)} sin usar — ya no quedan más cargos (sin aguinaldo) para abonar en este grupo.</p>
+                  )}
+                </div>
+              )}
+              <div className="flex items-center gap-2">
+                <select value={payEnvelopeId} onChange={e => setPayEnvelopeId(e.target.value)}
+                  className="bg-white/[0.06] border border-white/[0.08] rounded px-2 py-1 text-[10px] text-zinc-300 focus:outline-none focus:border-[#a3e635]/40">
+                  <option value="">Sobre de origen…</option>
+                  {leafEnvelopes.map(e => (
+                    <option key={e.id} value={e.id}>{e.displayName}{e.custodio ? ` (${e.custodio})` : ''}</option>
+                  ))}
+                </select>
+                <button onClick={confirmSmart} disabled={smartPending || !smartPlan || (smartPlan.fullyPaidIds.length === 0 && !smartPlan.partial)}
+                  className="px-3 py-1 rounded bg-[#a3e635]/15 text-[#a3e635] text-[10px] font-black disabled:opacity-50">
+                  {smartPending ? '...' : 'Confirmar'}
+                </button>
+                {smartError && <span className="text-[9px] text-rose-400">{smartError}</span>}
+              </div>
+            </div>
+          )}
+        </td>
+      </tr>
+      {!expanded ? null : (
+      <>
       {group.currency === 'USD' && (
         <tr className="bg-white/[0.015]">
           <td colSpan={4} className="px-3 py-1.5">
@@ -1007,48 +1062,8 @@ function SobrePayGroup({
           </div>
         </td>
       </tr>
-      <tr className="border-t border-white/[0.04]">
-        <td colSpan={4} className="px-3 py-2">
-          <button onClick={() => setSmartOpen(o => !o)} className="text-[9px] text-zinc-500 hover:text-[#a3e635] font-bold">
-            {smartOpen ? '▾' : '▸'} 🧠 Pago inteligente (distribuir un monto parcial entre los {group.charges.length} cargos)
-          </button>
-          {smartOpen && (
-            <div className="mt-2 space-y-2 bg-white/[0.03] rounded-lg p-2.5 border border-white/[0.06]">
-              <p className="text-[9px] text-zinc-500">
-                Metele cuánto ₡ tenés para destinar hoy a este grupo (usa el sobre de origen de arriba) — paga completos los cargos más chicos que entren, y abona el resto parcialmente al siguiente. Ese queda pendiente por el saldo restante para la próxima vez.
-              </p>
-              <div className="flex items-center gap-2">
-                <span className="text-[9px] text-zinc-600">₡</span>
-                <input type="number" value={smartBudget} onChange={e => setSmartBudget(e.target.value)} placeholder="95000"
-                  className="w-28 bg-white/[0.06] border border-white/[0.08] rounded px-2 py-1 text-[10px] text-zinc-300 focus:outline-none focus:border-[#a3e635]/40" />
-              </div>
-              {smartPlan && (
-                <div className="text-[9.5px] text-zinc-400 space-y-0.5">
-                  <p>
-                    ✅ {smartPlan.fullyPaidIds.length} cargo{smartPlan.fullyPaidIds.length !== 1 ? 's' : ''} completo{smartPlan.fullyPaidIds.length !== 1 ? 's' : ''} ·{' '}
-                    {fmtCRC(smartPlan.fullyPaidIds.reduce((s, id) => s + (group.charges.find(c => c.id === id)?.amount ?? 0), 0))}
-                  </p>
-                  {smartPartialCharge && smartPlan.partial && (
-                    <p className="text-amber-400">
-                      🟡 {smartPartialCharge.vendor || smartPartialCharge.concept || 'cargo'} queda abonado {fmtCRC(smartPlan.partial.payAmount)} de {fmtCRC(smartPartialCharge.amount)} — pendiente {fmtCRC(smartPlan.partial.remainingAmount)}
-                    </p>
-                  )}
-                  {!smartPlan.partial && smartPlan.unusedBudget > 0.5 && (
-                    <p className="text-zinc-500">Sobran {fmtCRC(smartPlan.unusedBudget)} sin usar — ya no quedan más cargos (sin aguinaldo) para abonar en este grupo.</p>
-                  )}
-                </div>
-              )}
-              <div className="flex items-center gap-2">
-                <button onClick={confirmSmart} disabled={smartPending || !smartPlan || (smartPlan.fullyPaidIds.length === 0 && !smartPlan.partial)}
-                  className="px-3 py-1 rounded bg-[#a3e635]/15 text-[#a3e635] text-[10px] font-black disabled:opacity-50">
-                  {smartPending ? '...' : 'Confirmar'}
-                </button>
-                {smartError && <span className="text-[9px] text-rose-400">{smartError}</span>}
-              </div>
-            </div>
-          )}
-        </td>
-      </tr>
+      </>
+      )}
     </>
   )
 }
@@ -1116,6 +1131,7 @@ function SobrePaidGroup({
   const [groupFxRate, setGroupFxRate] = useState('')
   const [fxPending, startFxTransition] = useTransition()
   const [fxError, setFxError] = useState<string | null>(null)
+  const [expanded, setExpanded] = useState(true)
 
   const fmtAmt = group.currency === 'USD' ? fmtUSD : fmtCRC
   const displayAmt = (c: CardCharge) => group.currency === 'USD' ? (c.amount_usd ?? 0) : c.amount
@@ -1147,13 +1163,18 @@ function SobrePaidGroup({
     <>
       <tr className="bg-white/[0.03] border-t border-white/[0.06]">
         <td colSpan={3} className="px-3 py-1.5">
-          <span className="text-[10px] font-bold text-zinc-300">{group.envelopeName ?? '—'}</span>
-          <span className="text-[9px] text-zinc-600 ml-1.5">
-            {group.currency === 'USD' ? '$ Dólares' : '₡ Colones'} · {group.charges.length} cargo{group.charges.length !== 1 ? 's' : ''}
-          </span>
+          <button onClick={() => setExpanded(e => !e)} className="flex items-center gap-1 text-left">
+            {expanded ? <ChevronUp size={10} className="text-zinc-500 shrink-0" /> : <ChevronDown size={10} className="text-zinc-500 shrink-0" />}
+            <span className="text-[10px] font-bold text-zinc-300">{group.envelopeName ?? '—'}</span>
+            <span className="text-[9px] text-zinc-600 ml-1.5">
+              {group.currency === 'USD' ? '$ Dólares' : '₡ Colones'} · {group.charges.length} cargo{group.charges.length !== 1 ? 's' : ''}
+            </span>
+          </button>
         </td>
         <td className="px-3 py-1.5 text-right text-[10px] font-bold text-[#a3e635] whitespace-nowrap">{fmtAmt(groupTotal)}</td>
       </tr>
+      {!expanded ? null : (
+      <>
       {group.currency === 'USD' && (
         <tr className="bg-white/[0.015]">
           <td colSpan={4} className="px-3 py-1.5">
@@ -1207,6 +1228,8 @@ function SobrePaidGroup({
           )}
         </Fragment>
       ))}
+      </>
+      )}
     </>
   )
 }
