@@ -112,7 +112,7 @@ export function PortfolioHistory({
   }, [data]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // SVG dimensions
-  const W = 800, H = 200
+  const W = 800, H = 280
   const padL = 52, padR = 8, padT = 8, padB = 28
   const chartW = W - padL - padR
   const chartH = H - padT - padB
@@ -197,7 +197,7 @@ export function PortfolioHistory({
           </div>
         </div>
       )}
-      <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="w-full cursor-crosshair" style={{ height: '200px' }}
+      <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="w-full cursor-crosshair" style={{ height: '280px' }}
         onMouseMove={handleMouseMove} onMouseLeave={() => setHoverIdx(null)}>
         {/* Horizontal grid + Y labels */}
         {yTicks.map((v, i) => (

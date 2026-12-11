@@ -148,7 +148,7 @@ export function PortfolioYield({ rows, exchangeRate, rentalAssets }: Props) {
   }
 
   // Chart dimensions
-  const W = 800, H = 200
+  const W = 800, H = 260
   const padL = 52, padR = 24, padT = 16, padB = 36
   const chartW = W - padL - padR
   const chartH = H - padT - padB
@@ -395,7 +395,7 @@ export function PortfolioYield({ rows, exchangeRate, rentalAssets }: Props) {
           </div>
         )}
 
-        <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="w-full cursor-crosshair" style={{ height: '180px' }}
+        <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="w-full cursor-crosshair" style={{ height: '240px' }}
           onMouseMove={handleMouseMove} onMouseLeave={() => setHoverIdx(null)}>
 
           {/* Y grid */}

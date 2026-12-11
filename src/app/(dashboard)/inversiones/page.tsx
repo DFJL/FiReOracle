@@ -9,6 +9,7 @@ import { PortfolioYield } from './PortfolioYield'
 import { PortfolioAnalysis, type MonthlyContribution, type MonthlyIncome, type EnvelopeCluster } from './PortfolioAnalysis'
 import { PortfolioModelPanel, type BucketOption, type AssetOption, type PositionOption } from './PortfolioModelPanel'
 import { RentalPerformanceSection, type RentalAssetView } from './RentalPerformanceSection'
+import { PortfolioTabs } from './PortfolioTabs'
 import { getPortfolioTargets } from '@/app/actions/portfolio'
 import { fetchExchangeRate } from '@/lib/exchange-rate'
 import { countableEnvelopeIds, sumLiquid } from '@/lib/envelopeBalances'
@@ -683,52 +684,64 @@ export default async function InversionesPage() {
     })
 
   return (
-    <div className="p-4 md:p-8 max-w-5xl mx-auto space-y-8">
-      <PortfolioView
-        buckets={buckets}
-        liquidBalance={liquidBalance}
-        totalInvested={totalInvested}
-        totalPatrimony={totalPatrimony}
-        exchangeRate={exchangeRate}
-        liquidBreakdown={liquidBreakdown}
-        bucketTransactions={bucketTransactions}
-        targets={portfolioTargets}
-        realEstateItems={rentalAssets.map(a => ({ key: a.id, name: a.name, equity: a.equityCrc }))}
+    <div className="p-4 md:p-8 max-w-5xl mx-auto">
+      <PortfolioTabs
+        resumen={
+          <PortfolioView
+            buckets={buckets}
+            liquidBalance={liquidBalance}
+            totalInvested={totalInvested}
+            totalPatrimony={totalPatrimony}
+            exchangeRate={exchangeRate}
+            liquidBreakdown={liquidBreakdown}
+            bucketTransactions={bucketTransactions}
+            targets={portfolioTargets}
+            realEstateItems={rentalAssets.map(a => ({ key: a.id, name: a.name, equity: a.equityCrc }))}
+          />
+        }
+        historial={
+          <>
+            <PortfolioHistory
+              points={historyPoints}
+              series={historySeries}
+              exchangeRate={exchangeRate}
+              milestones={milestones}
+            />
+            <PortfolioYield
+              rows={(yieldRows ?? []).map(r => ({
+                product_name: r.product_name as string,
+                year_month:   r.year_month as string,
+                yield_usd:    Number(r.yield_usd),
+                invested_usd: Number(r.invested_usd),
+                yield_pct:    Number(r.yield_pct),
+                exchange_rate: Number(r.exchange_rate),
+              }))}
+              exchangeRate={exchangeRate}
+              rentalAssets={rentalAssets.map(a => ({ name: a.name, equityCrc: a.equityCrc, cashOnCash: a.cashOnCash }))}
+            />
+          </>
+        }
+        analisis={
+          <>
+            <PortfolioAnalysis
+              buckets={buckets.filter(b => b.key !== LIQUID_KEY)}
+              contributions={contributions}
+              income={monthlyIncome}
+              clusters={clusters}
+              targets={portfolioTargets}
+            />
+            <PortfolioModelPanel
+              buckets={modelBuckets}
+              assets={modelAssets}
+              positions={modelPositions}
+              cashAmount={liquidBalance + brokerageIdleCash}
+              targets={modelTargets}
+              exchangeRate={exchangeRate}
+            />
+          </>
+        }
+        bienesRaices={rentalAssets.length > 0 ? <RentalPerformanceSection assets={rentalAssets} /> : null}
       />
-      <PortfolioHistory
-        points={historyPoints}
-        series={historySeries}
-        exchangeRate={exchangeRate}
-        milestones={milestones}
-      />
-      <PortfolioYield
-        rows={(yieldRows ?? []).map(r => ({
-          product_name: r.product_name as string,
-          year_month:   r.year_month as string,
-          yield_usd:    Number(r.yield_usd),
-          invested_usd: Number(r.invested_usd),
-          yield_pct:    Number(r.yield_pct),
-          exchange_rate: Number(r.exchange_rate),
-        }))}
-        exchangeRate={exchangeRate}
-        rentalAssets={rentalAssets.map(a => ({ name: a.name, equityCrc: a.equityCrc, cashOnCash: a.cashOnCash }))}
-      />
-      <PortfolioAnalysis
-        buckets={buckets.filter(b => b.key !== LIQUID_KEY)}
-        contributions={contributions}
-        income={monthlyIncome}
-        clusters={clusters}
-        targets={portfolioTargets}
-      />
-      <PortfolioModelPanel
-        buckets={modelBuckets}
-        assets={modelAssets}
-        positions={modelPositions}
-        cashAmount={liquidBalance + brokerageIdleCash}
-        targets={modelTargets}
-        exchangeRate={exchangeRate}
-      />
-      <RentalPerformanceSection assets={rentalAssets} />
     </div>
   )
 }
