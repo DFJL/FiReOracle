@@ -1,6 +1,6 @@
 export type Alert = {
   id: string
-  type: 'runway' | 'budget' | 'goal'
+  type: 'runway' | 'budget' | 'goal' | 'trend'
   severity: 'warning' | 'error'
   title: string
   message: string

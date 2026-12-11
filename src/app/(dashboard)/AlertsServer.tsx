@@ -1,8 +1,13 @@
 import { createAdminClient } from '@/lib/supabase/admin'
-import { computeAlerts } from '@/lib/alerts'
+import { computeAlerts, type Alert } from '@/lib/alerts'
 import { AlertsBanner } from '@/components/AlertsBanner'
-import { isLoanPayment } from './resumen/categoryUtils'
+import { isLoanPayment, displayCategory } from './resumen/categoryUtils'
 import { buildOutlierRootCodeMap, cleanLifestyleOutliers, avgMonthlyInWindow, isExtraLoanPrincipalPayment } from '@/lib/lifestyleExpenses'
+import { syncExpenseTrendInsights } from '@/app/actions/expenseTrends'
+
+function fmtCRC(n: number) {
+  return new Intl.NumberFormat('es-CR', { style: 'currency', currency: 'CRC', maximumFractionDigits: 0 }).format(n)
+}
 
 export async function AlertsServer({ userId }: { userId: string }) {
   const admin = createAdminClient()
@@ -226,7 +231,21 @@ export async function AlertsServer({ userId }: { userId: string }) {
     goalFundingAlertRatio: Number(config.goal_funding_alert_ratio ?? 0.8),
   })
 
-  if (alerts.length === 0) return null
+  // Lifestyle trend insights — recomputed live on every render (no cron),
+  // persisted so /resumen can show a history of what was detected and when.
+  const trendInsights = await syncExpenseTrendInsights(userId)
+  const trendAlerts: Alert[] = trendInsights.map(t => ({
+    id: `trend-${t.id}`,
+    type: 'trend',
+    severity: t.direction === 'up' ? 'warning' : 'warning',
+    title: displayCategory(t.category_code),
+    message: t.direction === 'up'
+      ? `Subió ${Math.abs(t.pct_change * 100).toFixed(0)}% en el último mes vs. tu promedio reciente (${fmtCRC(t.current_amount)} vs ${fmtCRC(t.baseline_amount)}).`
+      : `Bajó ${Math.abs(t.pct_change * 100).toFixed(0)}% en el último mes vs. tu promedio reciente (${fmtCRC(t.current_amount)} vs ${fmtCRC(t.baseline_amount)}) — buen trabajo.`,
+  }))
 
-  return <AlertsBanner alerts={alerts} />
+  const allAlerts = [...alerts, ...trendAlerts]
+  if (allAlerts.length === 0) return null
+
+  return <AlertsBanner alerts={allAlerts} />
 }

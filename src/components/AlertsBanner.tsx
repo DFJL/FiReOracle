@@ -1,13 +1,15 @@
 'use client'
 
 import { useState } from 'react'
-import { X, Wallet, TrendingDown, Target } from 'lucide-react'
+import { X, Wallet, TrendingDown, TrendingUp, Target } from 'lucide-react'
 import type { Alert } from '@/lib/alerts'
+import { dismissTrendInsight } from '@/app/actions/expenseTrends'
 
 const ICONS = {
   runway: Wallet,
   budget: TrendingDown,
   goal: Target,
+  trend: TrendingUp,
 }
 
 const COLORS = {
@@ -31,6 +33,18 @@ export function AlertsBanner({ alerts }: { alerts: Alert[] }) {
   const visible = alerts.filter((a) => !dismissed.has(a.id))
   if (visible.length === 0) return null
 
+  // Trend alerts are backed by a real expense_trend_insights row — dismissing
+  // one persists (dismissed_at) so it stays gone across reloads, not just for
+  // this render. The other alert types have no such row, so they only ever
+  // got a session-local dismiss anyway.
+  function dismiss(alert: Alert) {
+    setDismissed((prev) => new Set([...prev, alert.id]))
+    if (alert.type === 'trend') {
+      const dbId = alert.id.replace(/^trend-/, '')
+      dismissTrendInsight(dbId)
+    }
+  }
+
   return (
     <div className="flex flex-col gap-px">
       {visible.map((alert) => {
@@ -47,7 +61,7 @@ export function AlertsBanner({ alerts }: { alerts: Alert[] }) {
               <span className="text-zinc-400"> — {alert.message}</span>
             </p>
             <button
-              onClick={() => setDismissed((prev) => new Set([...prev, alert.id]))}
+              onClick={() => dismiss(alert)}
               className="shrink-0 p-1 rounded text-zinc-600 hover:text-zinc-400 transition-colors"
               aria-label="Descartar alerta"
             >

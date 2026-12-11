@@ -1065,6 +1065,49 @@ export type Database = {
           },
         ]
       }
+      expense_trend_insights: {
+        Row: {
+          baseline_amount: number
+          category_code: string
+          current_amount: number
+          detected_at: string
+          direction: string
+          dismissed_at: string | null
+          id: string
+          last_seen_at: string
+          pct_change: number
+          resolved_at: string | null
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          baseline_amount: number
+          category_code: string
+          current_amount: number
+          detected_at?: string
+          direction: string
+          dismissed_at?: string | null
+          id?: string
+          last_seen_at?: string
+          pct_change: number
+          resolved_at?: string | null
+          user_id: string
+        }
+        Update: {
+          baseline_amount?: number
+          category_code?: string
+          current_amount?: number
+          detected_at?: string
+          direction?: string
+          dismissed_at?: string | null
+          id?: string
+          last_seen_at?: string
+          pct_change?: number
+          resolved_at?: string | null
+          user_id?: string
+        }
+        Relationships: []
+      }
       financial_accounts: {
         Row: {
           account_type: string
