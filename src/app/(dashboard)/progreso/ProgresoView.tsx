@@ -219,6 +219,11 @@ export function ProgresoView({
   const [includeRealEstate, setIncludeRealEstate] = useState(false)
   const isDefaultScenario = includeLiquid && includeSemiLiquid && !includeLocked && !includeRealEstate
 
+  // The page used to be one long scroll through every section — split into
+  // tabs so each chart gets more room (and a real X axis) instead of being
+  // squeezed to fit everything above the fold.
+  const [mainTab, setMainTab] = useState<'resumen' | 'proyeccion' | 'ingresos' | 'gastos'>('resumen')
+
   const effectiveActivos =
     (includeLiquid     ? liquidityBreakdown.liquid.total     : 0) +
     (includeSemiLiquid ? liquidityBreakdown.semiLiquid.total : 0) +
@@ -240,6 +245,24 @@ export function ProgresoView({
         <p className="text-[9px] font-black text-[#a3e635]/50 uppercase tracking-[0.18em]">Independencia Financiera</p>
         <h1 className="text-xl font-black text-white">Progreso FIRE</h1>
       </div>
+
+      <div className="flex items-center gap-1 bg-white/[0.02] rounded-xl p-1 border border-white/[0.04] overflow-x-auto">
+        {([
+          { k: 'resumen' as const, l: 'Resumen' },
+          { k: 'proyeccion' as const, l: 'Proyección' },
+          { k: 'ingresos' as const, l: 'Ingresos y ahorro' },
+          { k: 'gastos' as const, l: 'Gastos' },
+        ]).map(t => (
+          <button key={t.k} onClick={() => setMainTab(t.k)}
+            className={`px-3 py-1.5 rounded-lg text-[10px] font-black whitespace-nowrap transition-all ${
+              mainTab === t.k ? 'bg-white/[0.10] text-zinc-200' : 'text-zinc-500 hover:text-zinc-300'
+            }`}>
+            {t.l}
+          </button>
+        ))}
+      </div>
+
+      {mainTab === 'resumen' && <>
 
       {/* Mapa de riqueza — las 6 cifras en una sola tarjeta, de un vistazo:
           entradas/salidas/flujo neto (12m) arriba, activos/pasivos/riqueza
@@ -398,30 +421,6 @@ export function ProgresoView({
         />
       </div>}
 
-      {/* Etapas de riqueza */}
-      {fireNumber > 0 && (
-        <WealthStagesBar
-          avgMonthlyIncome={avgMonthlyIncome}
-          avgMonthlySurvivalExpenses={avgMonthlySurvivalExpenses}
-          hasConsumerDebt={hasConsumerDebt}
-          runwaySurvival={runwaySurvival}
-          runwayYellow={runwayYellow}
-          effectiveFireProgress={effectiveFireProgress}
-        />
-      )}
-
-      {/* FIRE milestones */}
-      {fireNumber > 0 && (
-        <MilestoneStrip
-          activosInvertibles={effectiveActivos}
-          fireNumber={fireNumber}
-          leanFireNumber={leanFireNumber}
-          avgMonthlyExpenses={avgMonthlyExpenses}
-          forecastYears={forecastYears}
-          fmt={fmt}
-        />
-      )}
-
       {/* KPI strip */}
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
 
@@ -519,6 +518,10 @@ export function ProgresoView({
         />
       </div>
 
+      </>}
+
+      {mainTab === 'ingresos' && <>
+
       {/* Passive income: sources, trend, diversification */}
       <PassiveIncomeSection
         data={passiveIncomeData}
@@ -540,6 +543,34 @@ export function ProgresoView({
           milestones={milestones}
           avgMonthlyExpenses={avgMonthlyExpenses}
           avgMonthlyIncome={avgMonthlyIncome}
+        />
+      )}
+
+      </>}
+
+      {mainTab === 'proyeccion' && <>
+
+      {/* Etapas de riqueza */}
+      {fireNumber > 0 && (
+        <WealthStagesBar
+          avgMonthlyIncome={avgMonthlyIncome}
+          avgMonthlySurvivalExpenses={avgMonthlySurvivalExpenses}
+          hasConsumerDebt={hasConsumerDebt}
+          runwaySurvival={runwaySurvival}
+          runwayYellow={runwayYellow}
+          effectiveFireProgress={effectiveFireProgress}
+        />
+      )}
+
+      {/* FIRE milestones */}
+      {fireNumber > 0 && (
+        <MilestoneStrip
+          activosInvertibles={effectiveActivos}
+          fireNumber={fireNumber}
+          leanFireNumber={leanFireNumber}
+          avgMonthlyExpenses={avgMonthlyExpenses}
+          forecastYears={forecastYears}
+          fmt={fmt}
         />
       )}
 
@@ -570,9 +601,6 @@ export function ProgresoView({
         rate={rate}
       />
 
-      {/* Lifestyle Inflation */}
-      <LifestyleTrendSection data={lifestyle} insights={trendInsights} />
-
       {/* Footer hint */}
       {fireNumber > 0 && (
         <p className="text-[10px] text-zinc-700 text-center pb-2">
@@ -582,6 +610,12 @@ export function ProgresoView({
             ajustar parámetros
           </Link>
         </p>
+      )}
+
+      </>}
+
+      {mainTab === 'gastos' && (
+        <LifestyleTrendSection data={lifestyle} insights={trendInsights} />
       )}
     </div>
   )
@@ -1023,7 +1057,7 @@ function FuMoneyChart({
 
   if (points.length < 2) return null
 
-  const W = 800, H = 160
+  const W = 800, H = 200
   const padL = 44, padR = 20, padT = 16, padB = 36
   const chartW = W - padL - padR
   const chartH = H - padT - padB
@@ -1171,7 +1205,7 @@ function FuMoneyChart({
         ref={svgRef}
         viewBox={`0 0 ${W} ${H}`}
         className="w-full"
-        style={{ height: 140 }}
+        style={{ height: 180 }}
         onMouseMove={handleMouseMove}
         onMouseLeave={() => setHoverIdx(null)}
       >
@@ -1842,7 +1876,7 @@ function CombinedChart({
   const [hoverMs, setHoverMs] = useState<number | null>(null)
   const [selectedMilestone, setSelectedMilestone] = useState<Milestone | null>(null)
 
-  const W = 800, H = 260
+  const W = 800, H = 340
   const padL = 60, padR = 20, padT = 16, padB = 40
   const chartW = W - padL - padR
   const chartH = H - padT - padB
@@ -2003,7 +2037,7 @@ function CombinedChart({
         ref={svgRef}
         viewBox={`0 0 ${W} ${H}`}
         className="w-full"
-        style={{ height: 240 }}
+        style={{ height: 320 }}
         onMouseMove={handleMouseMove}
         onMouseLeave={() => setHoverMs(null)}
       >
@@ -2473,7 +2507,7 @@ function LifestyleTrendSection({ data, insights }: { data: LifestyleData; insigh
           </div>
 
           {activeTab === 'categorias' ? (() => {
-            const W = 800, H = 110
+            const W = 800, H = 160
             const padL = 8, padR = 8, padT = 8, padB = 18
             const chartW = W - padL - padR
             const chartH = H - padT - padB
@@ -2519,7 +2553,7 @@ function LifestyleTrendSection({ data, insights }: { data: LifestyleData; insigh
                       </div>
                     </div>
                   )}
-                  <svg ref={trendSvgRef} viewBox={`0 0 ${W} ${H}`} className="w-full cursor-crosshair" style={{ height: '110px' }}
+                  <svg ref={trendSvgRef} viewBox={`0 0 ${W} ${H}`} className="w-full cursor-crosshair" style={{ height: '160px' }}
                     onMouseMove={handleMouseMove} onMouseLeave={() => setTrendHoverIdx(null)}>
                     {[0, 0.5, 1].map(t => (
                       <line key={t} x1={padL} x2={W - padR} y1={padT + chartH * (1 - t)} y2={padT + chartH * (1 - t)}
