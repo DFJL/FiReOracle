@@ -1437,6 +1437,40 @@ export type Database = {
           },
         ]
       }
+      investment_statement_import_drafts: {
+        Row: {
+          created_at: string
+          id: string
+          period_end: string | null
+          period_start: string | null
+          rows: NonNullable<Json>
+          updated_at: string
+          user_id: string
+          vendor: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: string
+          period_end?: string | null
+          period_start?: string | null
+          rows?: NonNullable<Json>
+          updated_at?: string
+          user_id: string
+          vendor: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          period_end?: string | null
+          period_start?: string | null
+          rows?: NonNullable<Json>
+          updated_at?: string
+          user_id?: string
+          vendor?: string
+        }
+        Relationships: []
+      }
       investment_yield_history: {
         Row: {
           bucket_id: string | null

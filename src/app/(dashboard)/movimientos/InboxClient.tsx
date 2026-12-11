@@ -8,12 +8,13 @@ import {
   reExtractInboxItem, batchConfirmHighConfidence, batchDiscardByAge, suggestCategory,
 } from '@/app/actions/inbox'
 import type { InboxItem, ExtractedFields } from '@/app/actions/inbox'
+import { processStatementPaste, confirmStatementRows, discardStatementDraft, type ReviewRow } from '@/app/actions/investmentStatements'
 import Link from 'next/link'
 import { isCreditCardEmail, extractSenderDomain } from '@/lib/inbox-utils'
 import {
   CheckCircle, XCircle, Mail, Clock, ChevronDown, ChevronUp, Inbox,
   ClipboardPaste, Loader2, RefreshCw, Plus, Trash2,
-  Sparkles, RotateCcw, ArrowRight,
+  Sparkles, RotateCcw, ArrowRight, Upload, FileText, X,
 } from 'lucide-react'
 
 type Category = {
@@ -1182,60 +1183,118 @@ function EmailAccountsPanel({ accounts: initialAccounts }: { accounts: Connected
 
 // ── PastePanel ────────────────────────────────────────────────────────────────
 
+type StatementDraft = {
+  draftId: string
+  vendor: string
+  periodStart: string | null
+  periodEnd: string | null
+  rows: ReviewRow[]
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const result = reader.result as string
+      resolve(result.slice(result.indexOf(',') + 1))
+    }
+    reader.onerror = reject
+    reader.readAsDataURL(file)
+  })
+}
+
 function PastePanel() {
   const router = useRouter()
   const [open, setOpen]         = useState(false)
   const [text, setText]         = useState('')
+  const [file, setFile]         = useState<File | null>(null)
+  const [dragOver, setDragOver] = useState(false)
   const [loading, setLoading]   = useState(false)
   const [msg, setMsg]           = useState<{ ok: boolean; text: string } | null>(null)
-  const [, startTransition]     = useTransition()
+  const [statement, setStatement] = useState<StatementDraft | null>(null)
+
+  function pickFile(f: File | undefined | null) {
+    if (!f) return
+    if (!f.type.startsWith('image/') && f.type !== 'application/pdf') {
+      setMsg({ ok: false, text: 'Solo se aceptan PDF o imágenes' })
+      return
+    }
+    setFile(f)
+    setMsg(null)
+  }
+
+  async function handleSingleTransaction() {
+    const res = await fetch('/api/inbox/extract', {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify({ subject: '', snippet: text, body: text }),
+    })
+    const data = await res.json() as { skip?: boolean; reason?: string } & Partial<ExtractedFields & { confidence: string }>
+
+    if (data.skip) {
+      setMsg({ ok: false, text: `No se reconoció como transacción: ${data.reason ?? ''}` })
+      return
+    }
+
+    const extracted: ExtractedFields = {
+      amount:        Number(data.amount ?? 0),
+      currency:      (data.currency ?? 'CRC') as 'CRC' | 'USD',
+      vendor:        String(data.vendor ?? ''),
+      concept:       String(data.concept ?? ''),
+      date:          String(data.date ?? new Date().toISOString().slice(0, 10)),
+      movement_type: (data.movement_type ?? 'expense') as ExtractedFields['movement_type'],
+      category_code: data.category_code,
+      confidence:    (data.confidence ?? 'medium') as ExtractedFields['confidence'],
+    }
+
+    const { error } = await insertManualInboxItem('Correo pegado', text.slice(0, 300), extracted)
+    if (error) {
+      setMsg({ ok: false, text: error })
+    } else {
+      setMsg({ ok: true, text: `Transacción extraída: ${extracted.vendor} · ${extracted.amount} ${extracted.currency}` })
+      setText('')
+      setOpen(false)
+      router.refresh()
+    }
+  }
 
   async function handleSubmit() {
-    if (!text.trim()) return
+    if (!text.trim() && !file) return
     setLoading(true)
     setMsg(null)
+    setStatement(null)
 
     try {
-      const res = await fetch('/api/inbox/extract', {
-        method:  'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify({ subject: '', snippet: text, body: text }),
-      })
-      const data = await res.json() as { skip?: boolean; reason?: string } & Partial<ExtractedFields & { confidence: string }>
+      const input = file
+        ? file.type === 'application/pdf'
+          ? { pdfBase64: await fileToBase64(file) }
+          : { imageBase64: await fileToBase64(file), imageMediaType: file.type }
+        : { text }
 
-      if (data.skip) {
-        setMsg({ ok: false, text: `No se reconoció como transacción: ${data.reason ?? ''}` })
-        setLoading(false)
-        return
+      const result = await processStatementPaste(input)
+
+      if (result.kind === 'error') {
+        setMsg({ ok: false, text: result.error })
+      } else if (result.kind === 'statement') {
+        setStatement(result)
+        setMsg(null)
+      } else if (file) {
+        setMsg({ ok: false, text: 'No se reconoció como estado de cuenta de inversión — si es una sola transacción, pegá el texto en su lugar.' })
+      } else {
+        await handleSingleTransaction()
       }
-
-      const extracted: ExtractedFields = {
-        amount:        Number(data.amount ?? 0),
-        currency:      (data.currency ?? 'CRC') as 'CRC' | 'USD',
-        vendor:        String(data.vendor ?? ''),
-        concept:       String(data.concept ?? ''),
-        date:          String(data.date ?? new Date().toISOString().slice(0, 10)),
-        movement_type: (data.movement_type ?? 'expense') as ExtractedFields['movement_type'],
-        category_code: data.category_code,
-        confidence:    (data.confidence ?? 'medium') as ExtractedFields['confidence'],
-      }
-
-      startTransition(async () => {
-        const { error } = await insertManualInboxItem('Correo pegado', text.slice(0, 300), extracted)
-        if (error) {
-          setMsg({ ok: false, text: error })
-        } else {
-          setMsg({ ok: true, text: `Transacción extraída: ${extracted.vendor} · ${extracted.amount} ${extracted.currency}` })
-          setText('')
-          setOpen(false)
-          router.refresh()
-        }
-        setLoading(false)
-      })
     } catch (e) {
       setMsg({ ok: false, text: String(e) })
+    } finally {
       setLoading(false)
     }
+  }
+
+  function reset() {
+    setText('')
+    setFile(null)
+    setStatement(null)
+    setMsg(null)
   }
 
   return (
@@ -1245,35 +1304,174 @@ function PastePanel() {
         className="w-full flex items-center gap-2 px-4 py-3 text-left hover:bg-white/[0.02] transition-colors rounded-xl"
       >
         <ClipboardPaste size={14} className="text-zinc-500 shrink-0" />
-        <span className="text-xs font-semibold text-zinc-400">Pegar correo bancario</span>
-        <span className="ml-auto text-[9px] text-zinc-600">Yahoo · Gmail · cualquier banco</span>
+        <span className="text-xs font-semibold text-zinc-400">Pegar correo o estado de cuenta</span>
+        <span className="ml-auto text-[9px] text-zinc-600">texto, PDF o imagen</span>
         {open ? <ChevronUp size={13} className="text-zinc-600 shrink-0" /> : <ChevronDown size={13} className="text-zinc-600 shrink-0" />}
       </button>
 
       {open && (
         <div className="border-t border-white/[0.06] p-4 space-y-3">
-          <textarea
-            value={text}
-            onChange={e => setText(e.target.value)}
-            placeholder="Pegá el texto del correo de notificación bancaria aquí..."
-            rows={5}
-            className="w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-3 py-2 text-xs text-zinc-200 placeholder:text-zinc-700 focus:outline-none focus:border-[#a3e635]/40 resize-none font-mono"
-          />
-          {msg && (
-            <p className={`text-xs px-3 py-2 rounded-lg ${msg.ok ? 'text-[#a3e635] bg-[#a3e635]/10' : 'text-rose-400 bg-rose-500/10'}`}>
-              {msg.text}
-            </p>
+          {statement ? (
+            <StatementReview draft={statement} onDone={() => { reset(); setOpen(false); router.refresh() }} onBack={reset} />
+          ) : (
+            <>
+              <textarea
+                value={text}
+                onChange={e => setText(e.target.value)}
+                placeholder="Pegá el texto del correo o del estado de cuenta aquí..."
+                rows={5}
+                disabled={!!file}
+                className="w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-3 py-2 text-xs text-zinc-200 placeholder:text-zinc-700 focus:outline-none focus:border-[#a3e635]/40 resize-none font-mono disabled:opacity-40"
+              />
+
+              <label
+                onDragOver={e => { e.preventDefault(); setDragOver(true) }}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={e => { e.preventDefault(); setDragOver(false); pickFile(e.dataTransfer.files?.[0]) }}
+                className={`flex items-center gap-2 px-3 py-3 rounded-lg border border-dashed text-[10px] cursor-pointer transition-colors ${
+                  dragOver ? 'border-[#a3e635]/50 bg-[#a3e635]/5 text-[#a3e635]' : 'border-white/[0.10] text-zinc-600 hover:border-white/[0.18]'
+                }`}
+              >
+                <input type="file" accept="application/pdf,image/*" className="hidden"
+                  onChange={e => pickFile(e.target.files?.[0])} />
+                {file ? (
+                  <>
+                    <FileText size={14} className="shrink-0" />
+                    <span className="truncate flex-1">{file.name}</span>
+                    <span onClick={e => { e.preventDefault(); setFile(null) }} className="shrink-0 hover:text-zinc-300">
+                      <X size={13} />
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Upload size={14} className="shrink-0" />
+                    Arrastrá un PDF o imagen de un estado de cuenta, o hacé clic para elegirlo
+                  </>
+                )}
+              </label>
+
+              {msg && (
+                <p className={`text-xs px-3 py-2 rounded-lg ${msg.ok ? 'text-[#a3e635] bg-[#a3e635]/10' : 'text-rose-400 bg-rose-500/10'}`}>
+                  {msg.text}
+                </p>
+              )}
+              <button
+                onClick={handleSubmit}
+                disabled={loading || (!text.trim() && !file)}
+                className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#a3e635] text-black text-xs font-black hover:bg-[#b4f040] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {loading ? <Loader2 size={13} className="animate-spin" /> : <ClipboardPaste size={13} />}
+                {file ? 'Analizar estado de cuenta' : 'Extraer transacción'}
+              </button>
+            </>
           )}
-          <button
-            onClick={handleSubmit}
-            disabled={loading || !text.trim()}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#a3e635] text-black text-xs font-black hover:bg-[#b4f040] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            {loading ? <Loader2 size={13} className="animate-spin" /> : <ClipboardPaste size={13} />}
-            Extraer transacción
-          </button>
         </div>
       )}
+    </div>
+  )
+}
+
+// ── StatementReview ───────────────────────────────────────────────────────────
+// Shown right after a multi-row investment statement is detected: every line
+// from the document, matched ones greyed out (already registered), missing
+// ones pre-selected so the common case is one click away.
+
+function fmtCRCRow(n: number) {
+  return new Intl.NumberFormat('es-CR', { style: 'currency', currency: 'CRC', maximumFractionDigits: 0 }).format(n)
+}
+
+const ROW_TYPE_LABEL: Record<ReviewRow['type'], string> = {
+  rendimiento: 'Rendimiento',
+  aporte:      'Aporte',
+  retiro:      'Retiro',
+  otro:        'Otro',
+}
+
+function StatementReview({ draft, onDone, onBack }: { draft: StatementDraft; onDone: () => void; onBack: () => void }) {
+  const missingIndices = draft.rows.map((r, i) => [r, i] as const).filter(([r]) => !r.matched).map(([, i]) => i)
+  const [selected, setSelected] = useState<Set<number>>(new Set(missingIndices))
+  const [pending, startTransition] = useTransition()
+  const [msg, setMsg] = useState<string | null>(null)
+
+  function toggle(i: number) {
+    setSelected(prev => {
+      const next = new Set(prev)
+      if (next.has(i)) next.delete(i)
+      else next.add(i)
+      return next
+    })
+  }
+
+  function handleConfirm() {
+    startTransition(async () => {
+      const { error, inserted } = await confirmStatementRows(draft.draftId, [...selected])
+      if (error) {
+        setMsg(error)
+      } else {
+        setMsg(`${inserted} movimiento${inserted === 1 ? '' : 's'} insertado${inserted === 1 ? '' : 's'}`)
+        onDone()
+      }
+    })
+  }
+
+  function handleDiscard() {
+    startTransition(async () => {
+      await discardStatementDraft(draft.draftId)
+      onDone()
+    })
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between">
+        <p className="text-xs font-bold text-zinc-200">
+          {draft.vendor}
+          <span className="font-normal text-zinc-600 ml-1.5">
+            {draft.periodStart && draft.periodEnd ? `${draft.periodStart} → ${draft.periodEnd}` : ''}
+          </span>
+        </p>
+        <span className="text-[9px] font-black text-zinc-500 uppercase tracking-wider">
+          {missingIndices.length} de {draft.rows.length} faltan
+        </span>
+      </div>
+
+      <div className="space-y-1 max-h-72 overflow-y-auto pr-1">
+        {draft.rows.map((row, i) => (
+          <div key={i} className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[10px] ${
+            row.matched ? 'bg-white/[0.015] opacity-50' : 'bg-white/[0.03]'
+          }`}>
+            {row.matched ? (
+              <CheckCircle size={12} className="shrink-0 text-zinc-600" />
+            ) : (
+              <input type="checkbox" checked={selected.has(i)} onChange={() => toggle(i)}
+                className="w-3 h-3 accent-[#a3e635] shrink-0" />
+            )}
+            <span className="text-zinc-600 w-16 shrink-0">{row.date}</span>
+            <span className="text-zinc-500 w-20 shrink-0">{ROW_TYPE_LABEL[row.type]}</span>
+            <span className="text-zinc-400 flex-1 truncate">{row.description}</span>
+            <span className="text-zinc-300 font-bold tabular-nums shrink-0">{fmtCRCRow(row.amount)}</span>
+          </div>
+        ))}
+      </div>
+
+      {msg && <p className="text-xs px-3 py-2 rounded-lg text-rose-400 bg-rose-500/10">{msg}</p>}
+
+      <div className="flex items-center gap-2">
+        <button
+          onClick={handleConfirm}
+          disabled={pending || selected.size === 0}
+          className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#a3e635] text-black text-xs font-black hover:bg-[#b4f040] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          {pending ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
+          Insertar {selected.size} movimiento{selected.size === 1 ? '' : 's'}
+        </button>
+        <button onClick={onBack} disabled={pending} className="text-xs text-zinc-500 hover:text-zinc-300 transition-colors">
+          Volver
+        </button>
+        <button onClick={handleDiscard} disabled={pending} className="text-xs text-zinc-600 hover:text-rose-400 transition-colors ml-auto">
+          Descartar
+        </button>
+      </div>
     </div>
   )
 }
