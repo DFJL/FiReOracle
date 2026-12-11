@@ -2658,7 +2658,7 @@ function LifestyleTrendSection({ data, insights }: { data: LifestyleData; insigh
             <p className="text-[10px] text-zinc-600 text-center py-2">Sin gastos registrados ese mes.</p>
           )}
         </div>
-      ) : activeTab === 'categorias' && topCats.length > 0 && (
+      ) : activeTab !== 'historial' && topCats.length > 0 && (
         <div>
           <p className="text-[9px] font-black text-zinc-600 uppercase tracking-[0.14em] mb-2">
             Top categorías · promedio mensual
