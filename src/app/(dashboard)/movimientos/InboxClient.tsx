@@ -4,7 +4,7 @@ import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   confirmInboxItem, discardInboxItem, insertManualInboxItem, restoreInboxItem,
-  confirmInboxItemAsTransfer, assignStatementAccount,
+  confirmInboxItemAsTransfer, assignStatementAccount, reprocessStatementEmail,
   reExtractInboxItem, batchConfirmHighConfidence, batchDiscardByAge, suggestCategory,
 } from '@/app/actions/inbox'
 import type { InboxItem, ExtractedFields } from '@/app/actions/inbox'
@@ -373,11 +373,21 @@ function StatementBanner({ item, creditCardAccounts }: { item: InboxItem; credit
   const ext = item.extracted
   const [accountId, setAccountId] = useState(ext?.matched_account_id ?? '')
   const [isPending, startTransition] = useTransition()
+  const [reprocessError, setReprocessError] = useState<string | null>(null)
 
   function assign() {
     if (!accountId) return
     startTransition(async () => {
       await assignStatementAccount(item.id, accountId)
+      router.refresh()
+    })
+  }
+
+  function reprocess() {
+    setReprocessError(null)
+    startTransition(async () => {
+      const res = await reprocessStatementEmail(item.id)
+      if (res.error) setReprocessError(res.error)
       router.refresh()
     })
   }
@@ -403,16 +413,26 @@ function StatementBanner({ item, creditCardAccounts }: { item: InboxItem; credit
       </div>
 
       {ext?.matched_account_name ? (
-        <div className="flex items-center justify-between gap-2 pt-1">
-          <p className="text-[11px] text-zinc-400">
-            Tarjeta: <span className="font-semibold text-zinc-200">{ext.matched_account_name}</span>
-            {!!ext.parsed_rows_count && (
-              <span className="text-[#a3e635]"> · {ext.parsed_rows_count} cargos listos para revisar</span>
+        <div className="space-y-1.5 pt-1">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[11px] text-zinc-400">
+              Tarjeta: <span className="font-semibold text-zinc-200">{ext.matched_account_name}</span>
+              {!!ext.parsed_rows_count && (
+                <span className="text-[#a3e635]"> · {ext.parsed_rows_count} cargos listos para revisar</span>
+              )}
+            </p>
+            {ext.parsed_rows_count ? (
+              <Link href="/tarjetas" className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#a3e635]/15 text-[#a3e635] text-[10px] font-black whitespace-nowrap">
+                Revisar en Tarjetas <ArrowRight size={11} />
+              </Link>
+            ) : (
+              <button onClick={reprocess} disabled={isPending}
+                className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#a3e635]/15 text-[#a3e635] text-[10px] font-black disabled:opacity-50 whitespace-nowrap">
+                {isPending ? 'Leyendo...' : 'Parsear cargos ahora'}
+              </button>
             )}
-          </p>
-          <Link href="/tarjetas" className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#a3e635]/15 text-[#a3e635] text-[10px] font-black">
-            Revisar en Tarjetas <ArrowRight size={11} />
-          </Link>
+          </div>
+          {reprocessError && <p className="text-[10px] text-rose-400">{reprocessError}</p>}
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2 pt-1">

@@ -60,7 +60,7 @@ FORMATO — respondé SOLO con JSON:
 {"transactions":[{"date":"2026-11-03","vendor":"Automercado Plaza","concept":"Compra supermercado","amount":21960,"currency":"CRC","type":"gasto","category_code":"FOOD_MARKET"}]}
 Si no encontrás ninguna línea de cargo: {"transactions":[]}`
 
-async function extractStatementRows(
+export async function extractStatementRows(
   pdfBase64: string | null,
   subject: string,
   body: string,

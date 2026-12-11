@@ -6,6 +6,7 @@ import { revalidatePath } from 'next/cache'
 import { fetchExchangeRate } from '@/lib/exchange-rate'
 import { matchAccountRefs, extractSenderDomain } from '@/lib/inbox-utils'
 import { transferBetweenEnvelopes } from '@/app/(dashboard)/liquidez/actions'
+import { refreshGmailAccessToken, findPdfPart, fetchPdfAttachment, decodeEmailBody, extractStatementRows, type GmailPart } from '@/lib/gmail-sync'
 import Anthropic from '@anthropic-ai/sdk'
 
 const RE_EXTRACT_SYSTEM = `Sos un extractor de datos de correos de notificación bancaria de Costa Rica.
@@ -374,6 +375,102 @@ export async function assignStatementAccount(inboxId: string, accountId: string)
   revalidatePath('/movimientos')
   revalidatePath('/tarjetas')
   return { error: null }
+}
+
+// Manual retry for a statement already flagged (and matched to a card) that
+// never got a parsed draft — either it predates the auto-extraction feature
+// (gmail-sync only extracts at sync time, not retroactively for emails
+// already sitting in the inbox), or a previous extraction attempt came back
+// empty (AI hiccup, body-only email whose PDF wasn't fetched yet). Re-fetches
+// the original Gmail message fresh and runs the same statement-extraction
+// pass sync would, landing the result in the matched card's import draft.
+export async function reprocessStatementEmail(inboxId: string): Promise<{ error: string | null; count?: number }> {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'No autenticado' }
+
+  const admin = createAdminClient()
+  const { data: item } = await admin
+    .from('transaction_inbox')
+    .select('email_id, account_id, extracted')
+    .eq('id', inboxId)
+    .eq('user_id', user.id)
+    .maybeSingle()
+  if (!item) return { error: 'Ítem no encontrado' }
+
+  const ext = (item.extracted as Record<string, unknown>) ?? {}
+  const matchedAccountId = ext.matched_account_id as string | null
+  if (!matchedAccountId) return { error: 'Esta tarjeta todavía no está asignada' }
+  if (!item.account_id) return { error: 'Cuenta de correo no encontrada' }
+
+  const { data: emailAccount } = await admin
+    .from('connected_email_accounts')
+    .select('refresh_token')
+    .eq('id', item.account_id)
+    .eq('user_id', user.id)
+    .maybeSingle()
+  if (!emailAccount?.refresh_token) return { error: 'Cuenta de correo no encontrada' }
+
+  const accessToken = await refreshGmailAccessToken(emailAccount.refresh_token)
+  if (!accessToken) return { error: 'No se pudo renovar el acceso a Gmail' }
+
+  const msgRes = await fetch(
+    `https://gmail.googleapis.com/gmail/v1/users/me/messages/${item.email_id}?format=full`,
+    { headers: { Authorization: `Bearer ${accessToken}` } }
+  )
+  if (!msgRes.ok) return { error: 'No se pudo volver a leer el correo (¿fue eliminado?)' }
+
+  const msg = await msgRes.json() as { payload?: GmailPart & { headers?: { name: string; value: string }[] } }
+  const headers = msg.payload?.headers ?? []
+  const subject = headers.find(h => h.name.toLowerCase() === 'subject')?.value ?? ''
+  const body    = msg.payload ? decodeEmailBody(msg.payload) : ''
+
+  let pdfBase64: string | null = null
+  if (msg.payload) {
+    const pdfPart = findPdfPart(msg.payload)
+    if (pdfPart?.body?.attachmentId) {
+      pdfBase64 = await fetchPdfAttachment(item.email_id, pdfPart.body.attachmentId, accessToken)
+    }
+  }
+
+  const { data: expenseCategories } = await admin
+    .from('transaction_categories')
+    .select('code, name')
+    .eq('is_active', true)
+    .eq('category_type', 'expense')
+
+  const today = new Date().toISOString().slice(0, 10)
+  const parsedRows = await extractStatementRows(pdfBase64, subject, body, expenseCategories ?? [], today)
+  if (parsedRows.length === 0) return { error: 'No se encontraron cargos en el correo — ¿será que ese banco no mandó el PDF, o el correo no es realmente un estado de cuenta de tarjeta?' }
+
+  const { data: existingDraft } = await admin
+    .from('credit_card_import_drafts')
+    .select('rows')
+    .eq('user_id', user.id)
+    .eq('account_id', matchedAccountId)
+    .maybeSingle()
+  if (existingDraft && Array.isArray(existingDraft.rows) && existingDraft.rows.length > 0) {
+    return { error: 'Ya hay un borrador de importación en progreso para esta tarjeta — revisalo en Tarjetas antes de reintentar.' }
+  }
+
+  const { error: draftErr } = await admin.from('credit_card_import_drafts').upsert({
+    user_id:    user.id,
+    account_id: matchedAccountId,
+    source:     'gmail_statement',
+    rows:       parsedRows as never,
+    updated_at: new Date().toISOString(),
+  }, { onConflict: 'user_id,account_id' })
+  if (draftErr) return { error: draftErr.message }
+
+  await admin
+    .from('transaction_inbox')
+    .update({ extracted: { ...ext, parsed_rows_count: parsedRows.length } as never })
+    .eq('id', inboxId)
+    .eq('user_id', user.id)
+
+  revalidatePath('/movimientos')
+  revalidatePath('/tarjetas')
+  return { error: null, count: parsedRows.length }
 }
 
 export async function discardInboxItem(inboxId: string): Promise<{ error: string | null }> {
