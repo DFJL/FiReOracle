@@ -55,6 +55,8 @@ REGLAS:
 - Montos en CRC salvo que la línea diga explícitamente USD o $.
 - Fechas en YYYY-MM-DD; si el estado usa DD/MM o DD-MMM sin año, inferí el año de la fecha de corte del estado.
 - vendor = comercio tal como aparece. concept = descripción corta.
+- Un estado de TARJETA DE CRÉDITO real solo tiene cargos a comercios bajo el número/nombre de esa tarjeta — NUNCA incluye movimientos de SINPE Móvil, transferencias entre cuentas, depósitos ni retiros de cajero, porque esos son exclusivos de una cuenta bancaria (corriente/ahorros) pagada con tarjeta de DÉBITO, no de crédito.
+- Si el documento trae CUALQUIER línea de SINPE, transferencia, depósito o retiro de cajero, o se titula "estado de cuenta bancaria"/"cuenta(s) bancaria(s)" en vez de tarjeta de crédito, es un estado de CUENTA BANCARIA (débito) — respondé transactions: [] aunque algunas líneas parezcan compras, porque esas compras se hicieron con tarjeta de débito, no la de crédito que estás procesando.
 - Si el documento NO es en realidad un estado de cuenta de tarjeta de crédito (ej. es un estado de cuenta bancaria regular, sin cargos de compra), respondé con transactions vacío en vez de inventar líneas.
 FORMATO — respondé SOLO con JSON:
 {"transactions":[{"date":"2026-11-03","vendor":"Automercado Plaza","concept":"Compra supermercado","amount":21960,"currency":"CRC","type":"gasto","category_code":"FOOD_MARKET"}]}

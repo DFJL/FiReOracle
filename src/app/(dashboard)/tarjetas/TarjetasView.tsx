@@ -479,6 +479,17 @@ function ImportStatementPanel({
     updateRows(rs => rs ? rs.map((r, idx) => idx === i ? { ...r, ...patch } : r) : rs)
   }
 
+  function removeRow(i: number) {
+    updateRows(rs => rs ? rs.filter((_, idx) => idx !== i) : rs)
+  }
+
+  function discardAll() {
+    if (!confirm('¿Descartar todas las líneas de este borrador? No se va a importar nada.')) return
+    startTransition(async () => { await deleteImportDraft(accountId) })
+    setOpen(false)
+    reset()
+  }
+
   const includedRows = (rows ?? []).filter(r => !r.excluded)
   const needsFx = includedRows.some(r => r.currency === 'USD')
 
@@ -621,6 +632,10 @@ function ImportStatementPanel({
                   <input type="number" step="any" value={r.amount || ''} onChange={e => updateRow(i, { amount: parseFloat(e.target.value) || 0 })}
                     className="w-20 shrink-0 bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200" />
                   <span className="text-[9px] text-zinc-600 w-3 shrink-0">{r.currency === 'USD' ? '$' : '₡'}</span>
+                  <button type="button" onClick={() => removeRow(i)} title="Eliminar esta línea del borrador"
+                    className="shrink-0 text-zinc-600 hover:text-rose-400">
+                    <Trash2 size={11} />
+                  </button>
                 </div>
                 <div className="flex gap-1.5">
                   <select value={r.category_code} onChange={e => updateRow(i, { category_code: e.target.value })}
@@ -661,6 +676,9 @@ function ImportStatementPanel({
             </button>
             <button onClick={() => { setRows(null); setResults(null) }} className="px-3 py-1.5 rounded-lg bg-white/[0.06] text-zinc-400 text-[10px]">
               Volver
+            </button>
+            <button onClick={discardAll} className="px-3 py-1.5 rounded-lg bg-white/[0.06] text-rose-400/80 hover:text-rose-400 text-[10px] font-black">
+              Descartar todo
             </button>
           </div>
         </>
