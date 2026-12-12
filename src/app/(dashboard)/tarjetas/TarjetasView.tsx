@@ -3,6 +3,7 @@
 import { useState, useTransition, useRef, useEffect, Fragment } from 'react'
 import { useRouter } from 'next/navigation'
 import { ChevronDown, ChevronUp, Trash2, Sparkles } from 'lucide-react'
+import { Section } from '@/components/ui/Section'
 import {
   addCreditCardCharge, addCreditCardChargesBulk, deleteCreditCardCharge, payCreditCardChargesBatch, payCreditCardChargesSmart,
   getImportDraft, saveImportDraft, deleteImportDraft, updateChargeClassification, updateChargeExchangeRate,
@@ -1291,73 +1292,49 @@ function PaidChargesTable({
 }
 
 function CardSection({ card, leafEnvelopes, categories, aguinaldoOptions, selfLoanOptions }: { card: CardOverview; leafEnvelopes: LeafEnvelope[]; categories: CategoryOption[]; aguinaldoOptions: AguinaldoAllocationOption[]; selfLoanOptions: SelfLoanOption[] }) {
-  const [expanded, setExpanded] = useState(true)
-  // Independent from the card's own expand/collapse — a card with many
-  // charges still means a lot of scroll once opened, so "pendientes" and
-  // "pagados" can each be closed on their own. Pagados starts collapsed
-  // since it only grows over time and rarely needs a second look.
-  const [pendingOpen, setPendingOpen] = useState(true)
-  const [paidOpen, setPaidOpen] = useState(false)
   const router = useRouter()
   const pending = card.charges.filter(c => c.status === 'pending')
   const paid = card.charges.filter(c => c.status === 'paid')
 
   return (
-    <div className="bg-white/[0.02] rounded-2xl border border-white/[0.06] overflow-hidden">
-      <button onClick={() => setExpanded(e => !e)} className="w-full flex items-center justify-between p-4">
-        <div className="text-left">
-          <p className="text-sm font-black text-white">{card.name}</p>
-          <p className="text-[9px] text-zinc-500">{card.custodio}{card.last4 ? ` · ****${card.last4}` : ''}</p>
+    <Section
+      title={card.name}
+      subtitle={`${card.custodio ?? ''}${card.last4 ? ` · ****${card.last4}` : ''}`}
+      sectionId={`tarjetas.card-${card.id}`}
+      headerRight={
+        <div className="text-right">
+          <p className="text-[9px] font-bold text-amber-400/80 uppercase tracking-wider">Pendiente</p>
+          <p className="text-sm font-black text-amber-400 tabular-nums">
+            {card.pendingCRC > 0 && fmtCRC(card.pendingCRC)}
+            {card.pendingCRC > 0 && card.pendingUSD > 0 && ' + '}
+            {card.pendingUSD > 0 && fmtUSD(card.pendingUSD)}
+            {card.pendingCRC === 0 && card.pendingUSD === 0 && '—'}
+          </p>
         </div>
-        <div className="flex items-center gap-4">
-          <div className="text-right">
-            <p className="text-[9px] font-bold text-amber-400/80 uppercase tracking-wider">Pendiente</p>
-            <p className="text-sm font-black text-amber-400 tabular-nums">
-              {card.pendingCRC > 0 && fmtCRC(card.pendingCRC)}
-              {card.pendingCRC > 0 && card.pendingUSD > 0 && ' + '}
-              {card.pendingUSD > 0 && fmtUSD(card.pendingUSD)}
-              {card.pendingCRC === 0 && card.pendingUSD === 0 && '—'}
-            </p>
-          </div>
-          {expanded ? <ChevronUp size={16} className="text-zinc-500" /> : <ChevronDown size={16} className="text-zinc-500" />}
-        </div>
-      </button>
+      }
+      bodyClassName="space-y-3"
+    >
+      <AddChargeForm accountId={card.id} categories={categories} aguinaldoOptions={aguinaldoOptions} leafEnvelopes={leafEnvelopes} onAdded={router.refresh} />
+      <ImportStatementPanel accountId={card.id} categories={categories} aguinaldoOptions={aguinaldoOptions} leafEnvelopes={leafEnvelopes} onImported={router.refresh} />
 
-      {expanded && (
-        <div className="px-4 pb-4 space-y-3">
-          <AddChargeForm accountId={card.id} categories={categories} aguinaldoOptions={aguinaldoOptions} leafEnvelopes={leafEnvelopes} onAdded={router.refresh} />
-          <ImportStatementPanel accountId={card.id} categories={categories} aguinaldoOptions={aguinaldoOptions} leafEnvelopes={leafEnvelopes} onImported={router.refresh} />
-
-          {pending.length > 0 && (
-            <div className="space-y-2">
-              <button onClick={() => setPendingOpen(o => !o)} className="flex items-center gap-1.5 text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em] hover:text-zinc-300">
-                {pendingOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
-                Pendientes de pagar ({pending.length})
-              </button>
-              {pendingOpen && (
-                <PendingChargesTable pending={pending} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} selfLoanOptions={selfLoanOptions} onChanged={router.refresh} />
-              )}
-            </div>
-          )}
-
-          {paid.length > 0 && (
-            <div className="space-y-2">
-              <button onClick={() => setPaidOpen(o => !o)} className="flex items-center gap-1.5 text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em] hover:text-zinc-300">
-                {paidOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
-                Ya pagados ({paid.length})
-              </button>
-              {paidOpen && (
-                <PaidChargesTable paid={paid} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} onChanged={router.refresh} />
-              )}
-            </div>
-          )}
-
-          {card.charges.length === 0 && (
-            <p className="text-[10px] text-zinc-600 text-center py-2">Sin cargos registrados todavía.</p>
-          )}
-        </div>
+      {pending.length > 0 && (
+        <Section title={`Pendientes de pagar (${pending.length})`} sectionId={`tarjetas.card-${card.id}-pending`}>
+          <PendingChargesTable pending={pending} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} selfLoanOptions={selfLoanOptions} onChanged={router.refresh} />
+        </Section>
       )}
-    </div>
+
+      {paid.length > 0 && (
+        // Pagados starts collapsed since it only grows over time and rarely
+        // needs a second look — same behavior as before the Section migration.
+        <Section title={`Ya pagados (${paid.length})`} sectionId={`tarjetas.card-${card.id}-paid`} defaultOpen={false}>
+          <PaidChargesTable paid={paid} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} onChanged={router.refresh} />
+        </Section>
+      )}
+
+      {card.charges.length === 0 && (
+        <p className="text-[10px] text-zinc-600 text-center py-2">Sin cargos registrados todavía.</p>
+      )}
+    </Section>
   )
 }
 

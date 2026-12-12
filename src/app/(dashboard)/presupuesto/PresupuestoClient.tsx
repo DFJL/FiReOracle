@@ -10,6 +10,7 @@ import {
 import { upsertBudget, deleteBudget, renameBudgetCategory, toggleQuincena, bulkToggleQuincena, updateBudgetActual, recordTransferFromSource, recordBatchEnvelopeMovements, bulkMarkDone } from '@/app/actions/budgets'
 import type { Budget } from '@/app/actions/budgets'
 import { getGroupLabel } from '@/app/(dashboard)/resumen/categoryUtils'
+import { Section } from '@/components/ui/Section'
 
 export type Envelope = {
   id: string
@@ -275,7 +276,6 @@ function TransferSummary({
   month: number
 }) {
   const [q, setQ] = useState<1 | 2>(1)
-  const [open, setOpen] = useState(false)
 
   const envelopeMap = new Map(envelopes.map(e => [e.id, e]))
 
@@ -310,17 +310,11 @@ function TransferSummary({
   if (lines.length === 0) return null
 
   return (
-    <div className="rounded-xl border border-white/[0.08] bg-white/[0.02] overflow-hidden">
-      <button
-        onClick={() => setOpen(o => !o)}
-        className="w-full flex items-center justify-between px-4 py-2.5 hover:bg-white/[0.02] transition-colors text-left"
-      >
-        <div className="flex items-center gap-2">
-          {open ? <ChevronUp size={12} className="text-zinc-500 shrink-0" /> : <ChevronDown size={12} className="text-zinc-500 shrink-0" />}
-          <span className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.16em]">Plan de transferencias</span>
-          <span className="text-[9px] text-zinc-600">·</span>
-          <span className="text-xs font-bold text-white">₡{Math.round(total).toLocaleString('es-CR')}</span>
-        </div>
+    <Section
+      title="Plan de transferencias"
+      subtitle={`₡${Math.round(total).toLocaleString('es-CR')}`}
+      sectionId="presupuesto.plan-transferencias"
+      headerRight={
         <div className="flex items-center gap-1 bg-white/[0.04] rounded-lg p-0.5" onClick={e => e.stopPropagation()}>
           {([1, 2] as const).map(qi => (
             <button key={qi} onClick={() => setQ(qi)}
@@ -329,9 +323,10 @@ function TransferSummary({
             </button>
           ))}
         </div>
-      </button>
-      {open && (
-        <table className="w-full text-xs border-collapse border-t border-white/[0.06]">
+      }
+      bodyClassName="!px-0 !pb-0"
+    >
+      <table className="w-full text-xs border-collapse border-t border-white/[0.06]">
           <thead>
             <tr className="border-b border-white/[0.06]">
               <th className="w-7" />
@@ -354,8 +349,7 @@ function TransferSummary({
             ))}
           </tbody>
         </table>
-      )}
-    </div>
+    </Section>
   )
 }
 
@@ -486,7 +480,6 @@ export function PresupuestoClient({
   const [addError, setAddError]           = useState<string | null>(null)
 
   const [collapsed, setCollapsed]         = useState<Set<string>>(new Set())
-  const [showComposicion, setShowComposicion] = useState(false)
   const [sortKey, setSortKey]             = useState<SortKey | null>(null)
   const [sortDir, setSortDir]             = useState<'asc' | 'desc'>('asc')
   const [showNoLimit, setShowNoLimit]     = useState(false)
@@ -1196,58 +1189,51 @@ export function PresupuestoClient({
           (préstamos contaban como "Gasto" acá, separados en Cuotas/Deuda
           allá). Quitados: para gasto/inversión/margen del mes, /resumen
           (período "Este mes") ya es la fuente única. */}
-      <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 overflow-hidden">
-        <button onClick={() => setShowComposicion(v => !v)}
-          className="w-full flex items-center justify-between px-3 py-2.5 hover:bg-white/[0.02] transition-colors">
-          <span className="text-[10px] font-black text-zinc-500 uppercase tracking-wider">Ahorro real</span>
-          <div className="flex items-center gap-2">
-            {ahorroGrossThisMonth > 0 && (
-              <span className="text-[10px] font-bold text-[#199e70] tabular-nums">{fmt(ahorroGrossThisMonth)}</span>
+      <Section
+        title="Ahorro real"
+        sectionId="presupuesto.ahorro-real"
+        headerRight={ahorroGrossThisMonth > 0 ? (
+          <span className="text-[10px] font-bold text-[#199e70] tabular-nums">{fmt(ahorroGrossThisMonth)}</span>
+        ) : undefined}
+        bodyClassName="space-y-3"
+      >
+        <div>
+          <div className="flex items-center justify-between mb-1">
+            <span className="text-[9px] text-zinc-600">este mes, bruto — depósitos a sobres</span>
+            {ahorroGrossHistAvg > 0 && (
+              <span className="text-[9px] text-zinc-600 tabular-nums">avg 3m: {fmt(ahorroGrossHistAvg)}</span>
             )}
-            <ChevronDown size={14} className={`text-zinc-600 transition-transform ${showComposicion ? 'rotate-180' : ''}`} />
           </div>
-        </button>
-        {showComposicion && (
-          <div className="px-3 pb-3 space-y-3">
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-[9px] text-zinc-600">este mes, bruto — depósitos a sobres</span>
-                {ahorroGrossHistAvg > 0 && (
-                  <span className="text-[9px] text-zinc-600 tabular-nums">avg 3m: {fmt(ahorroGrossHistAvg)}</span>
-                )}
-              </div>
-              <p className="text-lg font-black tabular-nums text-[#199e70]">{fmt(ahorroGrossThisMonth)}</p>
+          <p className="text-lg font-black tabular-nums text-[#199e70]">{fmt(ahorroGrossThisMonth)}</p>
 
-              {/* Segundo nivel — qué sobres lo componen */}
-              {ahorroBreakdownThisMonth.length > 0 && (
-                <div className="mt-2 pt-2 border-t border-white/[0.06] space-y-1.5">
-                  {ahorroBreakdownThisMonth.map(e => {
-                    const pct = ahorroGrossThisMonth > 0 ? (e.amount / ahorroGrossThisMonth) * 100 : 0
-                    return (
-                      <div key={e.name}>
-                        <div className="flex items-center justify-between gap-2 mb-0.5">
-                          <span className="text-[10px] text-zinc-400 truncate">{e.name}</span>
-                          <span className="text-[10px] tabular-nums shrink-0">
-                            <span className="text-zinc-300 font-semibold">{fmt(e.amount)}</span>
-                            <span className="text-zinc-600"> · {pct.toFixed(0)}%</span>
-                          </span>
-                        </div>
-                        <div className="h-1.5 rounded-full bg-black/25 overflow-hidden">
-                          <div className="h-full rounded-full" style={{ width: `${Math.max(pct, 2)}%`, background: '#199e70' }} />
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
+          {/* Segundo nivel — qué sobres lo componen */}
+          {ahorroBreakdownThisMonth.length > 0 && (
+            <div className="mt-2 pt-2 border-t border-white/[0.06] space-y-1.5">
+              {ahorroBreakdownThisMonth.map(e => {
+                const pct = ahorroGrossThisMonth > 0 ? (e.amount / ahorroGrossThisMonth) * 100 : 0
+                return (
+                  <div key={e.name}>
+                    <div className="flex items-center justify-between gap-2 mb-0.5">
+                      <span className="text-[10px] text-zinc-400 truncate">{e.name}</span>
+                      <span className="text-[10px] tabular-nums shrink-0">
+                        <span className="text-zinc-300 font-semibold">{fmt(e.amount)}</span>
+                        <span className="text-zinc-600"> · {pct.toFixed(0)}%</span>
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-black/25 overflow-hidden">
+                      <div className="h-full rounded-full" style={{ width: `${Math.max(pct, 2)}%`, background: '#199e70' }} />
+                    </div>
+                  </div>
+                )
+              })}
             </div>
+          )}
+        </div>
 
-            {/* Tendencia histórica — mismo Ahorro bruto, 12 meses, para
-                seguir la tendencia en vez de un snapshot de un solo mes. */}
-            <AhorroTrendChart data={trendData} />
-          </div>
-        )}
-      </div>
+        {/* Tendencia histórica — mismo Ahorro bruto, 12 meses, para
+            seguir la tendencia en vez de un snapshot de un solo mes. */}
+        <AhorroTrendChart data={trendData} />
+      </Section>
 
       {/* Transfer summary */}
       <TransferSummary budgets={optimisticBudgets} envelopes={envelopes} year={year} month={month} />

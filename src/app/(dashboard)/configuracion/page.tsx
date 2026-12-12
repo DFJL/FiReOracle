@@ -10,18 +10,7 @@ import { PaymentRemindersManager } from './PaymentRemindersManager'
 import { getPaymentReminders, suggestPaymentReminders } from '@/app/actions/inbox'
 import { getTelegramConfig } from '@/app/actions/telegram'
 import { buildOutlierRootCodeMap, cleanLifestyleOutliers, avgMonthlyInWindow } from '@/lib/lifestyleExpenses'
-
-function Section({ label, sub, children }: { label: string; sub?: string; children: React.ReactNode }) {
-  return (
-    <div className="space-y-4">
-      <div>
-        <p className="text-[9px] font-black text-[#a3e635]/50 uppercase tracking-[0.18em]">{label}</p>
-        {sub && <p className="text-[10px] text-zinc-600 mt-0.5">{sub}</p>}
-      </div>
-      {children}
-    </div>
-  )
-}
+import { Section } from '@/components/ui/Section'
 
 export default async function ConfiguracionPage() {
   const supabase = await createClient()
@@ -98,50 +87,35 @@ export default async function ConfiguracionPage() {
         } : undefined}
       />
 
-      <div className="px-4 md:px-6 pb-12 max-w-xl mx-auto space-y-10">
+      <div className="px-4 md:px-6 pb-12 max-w-xl mx-auto space-y-4">
 
-        {/* ── 1. Perfil & FIRE ─────────────────────── */}
-        <Section label="Perfil & FIRE" sub="Parámetros iniciales — actualizalos cuando cambien tus metas o ingresos.">
+        <Section
+          title="Perfil & FIRE"
+          subtitle="Parámetros iniciales — actualizalos cuando cambien tus metas o ingresos."
+          sectionId="configuracion.perfil-fire"
+        >
           <FireConfigManager existing={fireConfig ?? null} avgMonthlyExpenses={avgMonthlyExpenses} />
         </Section>
 
-        {/* ── 2. Alertas & Recordatorios ───────────── */}
-        <div className="border-t border-white/[0.06] pt-8 space-y-8">
-          <Section label="Alertas & Recordatorios" sub="Notificaciones y pagos recurrentes — mantenimiento regular.">
+        <Section title="Telegram" sectionId="configuracion.telegram">
+          <TelegramManager initial={telegramConfig} />
+        </Section>
 
-            <div className="space-y-1.5">
-              <p className="text-[10px] font-bold text-zinc-400">Telegram</p>
-              <TelegramManager initial={telegramConfig} />
-            </div>
+        <Section title="Recordatorios de pago" sectionId="configuracion.recordatorios-pago">
+          <PaymentRemindersManager
+            initialReminders={paymentReminders}
+            loans={loans ?? []}
+            suggestions={reminderSuggestions}
+          />
+        </Section>
 
-            <div className="space-y-1.5 pt-2 border-t border-white/[0.04]">
-              <p className="text-[10px] font-bold text-zinc-400">Recordatorios de pago</p>
-              <PaymentRemindersManager
-                initialReminders={paymentReminders}
-                loans={loans ?? []}
-                suggestions={reminderSuggestions}
-              />
-            </div>
+        <Section title="Liquidez — Sobres" sectionId="configuracion.sobres">
+          <EnvelopeManager envelopes={envelopes ?? []} />
+        </Section>
 
-          </Section>
-        </div>
-
-        {/* ── 3. Módulos ───────────────────────────── */}
-        <div className="border-t border-white/[0.06] pt-8 space-y-10">
-          <Section label="Módulos" sub="Setup de instrumentos financieros — configuración inicial, rara vez cambia.">
-
-            <div className="space-y-1.5">
-              <p className="text-[10px] font-bold text-zinc-400">Liquidez — Sobres</p>
-              <EnvelopeManager envelopes={envelopes ?? []} />
-            </div>
-
-            <div className="space-y-1.5 pt-2 border-t border-white/[0.04]">
-              <p className="text-[10px] font-bold text-zinc-400">Portafolio — Cubetas de inversión</p>
-              <BucketManager buckets={buckets ?? []} accounts={accounts ?? []} />
-            </div>
-
-          </Section>
-        </div>
+        <Section title="Portafolio — Cubetas de inversión" sectionId="configuracion.cubetas">
+          <BucketManager buckets={buckets ?? []} accounts={accounts ?? []} />
+        </Section>
 
       </div>
     </>

@@ -8,6 +8,7 @@ import { CryptoLinksPanel } from '@/components/CryptoLinksPanel'
 import { upsertPortfolioTarget, type PortfolioTarget } from '@/app/actions/portfolio'
 import { syncCryptoFundedInvestments } from '@/app/actions/cryptoSync'
 import { useCurrency } from '@/lib/currency'
+import { Section } from '@/components/ui/Section'
 
 function fmtCRC(n: number) {
   if (Math.abs(n) >= 1_000_000) return `₡${(n / 1_000_000).toFixed(2)}M`
@@ -360,14 +361,16 @@ export function PortfolioView({ buckets, liquidBalance, totalInvested, totalPatr
       </div>
 
       {/* Donut + item list */}
-      <div className="rounded-2xl bg-[#0d120d] border border-[#a3e635]/[0.10] p-5">
-        <div className="flex items-center justify-between mb-4">
-          <p className="text-[9px] font-black text-[#a3e635]/50 uppercase tracking-[0.18em]">Distribución</p>
+      <Section
+        title="Distribución"
+        sectionId="inversiones.distribucion"
+        headerRight={
           <button onClick={() => setEditingTargets(v => !v)}
             className="text-[9px] font-black text-zinc-500 hover:text-zinc-300 transition-colors">
             {editingTargets ? 'Cerrar' : targets.length === 0 ? '+ Metas' : 'Editar metas'}
           </button>
-        </div>
+        }
+      >
         <div className="flex gap-6 items-center flex-wrap">
           <Donut slices={donutSlices} selected={selected} onSelect={toggle} />
           <div className="flex-1 min-w-0 space-y-1.5">
@@ -425,7 +428,7 @@ export function PortfolioView({ buckets, liquidBalance, totalInvested, totalPatr
             />
           </div>
         )}
-      </div>
+      </Section>
 
       {/* Detail panel */}
       {sel && (

@@ -1,7 +1,8 @@
 'use client'
 
 import { useState, useMemo, useTransition, useEffect, useRef } from 'react'
-import { ChevronDown, Pencil, Trash2, X, Loader2 } from 'lucide-react'
+import { Pencil, Trash2, X, Loader2 } from 'lucide-react'
+import { Section } from '@/components/ui/Section'
 import { inferCategory, displayCategory, getGroupLabel, isLoanPayment } from './categoryUtils'
 import { classifyTransactions } from '@/app/actions/classify'
 import { IncomeFunnel, DRILL_BUCKET_LABEL, isIncomeSourceBucket, type DrillBucket } from './IncomeFunnel'
@@ -1199,9 +1200,6 @@ export function InteractiveSection({ transactions, categories, buckets, accounts
   const [selCat, setSelCat]         = useState<string | null>(null)
   const [selSub, setSelSub]         = useState<string | null>(null)
   const { currency } = useCurrency()
-  const [showTrend, setShowTrend]   = useState(true)
-  const [showFunnel, setShowFunnel] = useState(true)
-  const [showLatest, setShowLatest] = useState(true)
 
   const tcSell = exchangeRate?.sell ?? 515
   const toUSD  = (crc: number) => crc / tcSell
@@ -1593,42 +1591,26 @@ export function InteractiveSection({ transactions, categories, buckets, accounts
       </div>
 
       {/* ── Trend chart ───────────────────────────────────────────────────── */}
-      <div className="rounded-2xl bg-white/[0.03] border border-white/[0.06] mb-4 overflow-hidden">
-        <button onClick={() => setShowTrend(v => !v)}
-          className="w-full flex items-center justify-between px-4 py-3 hover:bg-white/[0.02] transition-colors">
-          <div>
-            <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em] text-left">Tendencia mensual</p>
-            {showTrend && <p className="text-[9px] text-zinc-600 mt-0.5 text-left">Ingresos, gastos y balance por mes · {trendPoints.length} meses</p>}
-          </div>
-          <ChevronDown size={14} className={`text-zinc-600 transition-transform ${showTrend ? 'rotate-180' : ''}`} />
-        </button>
-        {showTrend && (
-          <div className="px-4 pb-4">
-            {trendPoints.length > 1
-              ? <MultiTrendChart points={trendPoints} />
-              : <p className="text-center text-xs text-zinc-600 py-6">Sin datos para este período</p>
-            }
-          </div>
-        )}
-      </div>
+      <Section
+        title="Tendencia mensual"
+        subtitle={`Ingresos, gastos y balance por mes · ${trendPoints.length} meses`}
+        sectionId="resumen.trend"
+        className="mb-4"
+      >
+        {trendPoints.length > 1
+          ? <MultiTrendChart points={trendPoints} />
+          : <p className="text-center text-xs text-zinc-600 py-6">Sin datos para este período</p>
+        }
+      </Section>
 
       {/* ── Últimos movimientos — fast path to "¿qué fue lo último que
           registré?" without drilling through el funnel → categoría →
           subcategoría. Mismo TxTable que el detalle de abajo, sin filtrar
           por bucket/categoría, siempre con lo más reciente primero. ── */}
-      <div className="rounded-2xl bg-white/[0.03] border border-white/[0.06] mb-4 overflow-hidden">
-        <button onClick={() => setShowLatest(v => !v)}
-          className="w-full flex items-center justify-between px-4 py-3 hover:bg-white/[0.02] transition-colors">
-          <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em] text-left">Últimos movimientos</p>
-          <ChevronDown size={14} className={`text-zinc-600 transition-transform ${showLatest ? 'rotate-180' : ''}`} />
-        </button>
-        {showLatest && (
-          <div className="px-4 pb-4">
-            <TxTable rows={txList} title="Últimos movimientos" vMap={vMap} cMap={cMap} currency={currency} tcSell={tcSell}
-              categories={categories} buckets={buckets} onTxUpdated={handleTxUpdated} onTxDeleted={handleTxDeleted} />
-          </div>
-        )}
-      </div>
+      <Section title="Últimos movimientos" sectionId="resumen.latest-tx" className="mb-4">
+        <TxTable rows={txList} title="Últimos movimientos" vMap={vMap} cMap={cMap} currency={currency} tcSell={tcSell}
+          categories={categories} buckets={buckets} onTxUpdated={handleTxUpdated} onTxDeleted={handleTxDeleted} />
+      </Section>
 
       {/* ── Income funnel — Ingreso narrows to Egresos, which is made of
           Gasto/Ahorro e inversión/Deuda (all from computeFlowWindow), each
@@ -1641,27 +1623,19 @@ export function InteractiveSection({ transactions, categories, buckets, accounts
           into one "Gastos" list, where the cards above kept Deuda
           separate) — same split, two navs that could show different
           numbers for "Préstamos". One selection now drives both. ── */}
-      <div className="mb-4">
-        {showFunnel
-          ? (
-            <IncomeFunnel
-              transactions={periodTxs} flow={flowWindow} fmtAmt={(n) => fmtAmt(n)} onCollapse={() => setShowFunnel(false)}
-              selectedBucket={selectedBucket} onSelectBucket={selectBucket}
-              trendByBucket={trendByBucket}
-            />
-          )
-          : (
-            <button onClick={() => setShowFunnel(true)}
-              className="w-full flex items-center justify-between px-4 py-3 rounded-2xl bg-white/[0.03] border border-white/[0.06] hover:bg-white/[0.02] transition-colors">
-              <div>
-                <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em] text-left">Flujo de ingresos</p>
-                <p className="text-[9px] text-zinc-600 mt-0.5 text-left">De dónde viene y cuánto es gasto, ahorro, inversión o abono extra a deuda</p>
-              </div>
-              <ChevronDown size={14} className="text-zinc-600" />
-            </button>
-          )
-        }
-      </div>
+      <Section
+        title="Flujo de ingresos"
+        subtitle="De dónde viene y cuánto es gasto, ahorro, inversión o abono extra a deuda"
+        sectionId="resumen.income-funnel"
+        accent="lime"
+        className="mb-4"
+      >
+        <IncomeFunnel
+          transactions={periodTxs} flow={flowWindow} fmtAmt={(n) => fmtAmt(n)}
+          selectedBucket={selectedBucket} onSelectBucket={selectBucket}
+          trendByBucket={trendByBucket}
+        />
+      </Section>
 
       {/* ── Detail — category → subcategory → transaction, for whichever
           card item above is selected. ── */}

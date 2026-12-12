@@ -1,3 +1,5 @@
+import { Section } from '@/components/ui/Section'
+
 export type RentalAssetView = {
   id: string
   name: string
@@ -95,8 +97,7 @@ export function RentalPerformanceSection({ assets }: { assets: RentalAssetView[]
   if (assets.length === 0) return null
 
   return (
-    <div className="rounded-2xl bg-white/[0.02] border border-white/[0.06] p-5 space-y-5">
-      <h2 className="text-sm font-black text-white tracking-tight">Rendimiento de alquiler</h2>
+    <Section title="Rendimiento de alquiler" sectionId="inversiones.rendimiento-alquiler" bodyClassName="space-y-5">
       <div className="space-y-4">
         {assets.map(a => (
           <div key={a.id} className="rounded-xl bg-white/[0.02] border border-white/[0.05] p-4 space-y-3">
@@ -138,6 +139,6 @@ export function RentalPerformanceSection({ assets }: { assets: RentalAssetView[]
           </div>
         ))}
       </dl>
-    </div>
+    </Section>
   )
 }

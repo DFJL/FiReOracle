@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { ChevronDown, ChevronUp } from 'lucide-react'
+import { ChevronDown } from 'lucide-react'
 import { isValuationConcept } from '@/lib/incomeAllocation'
 import { type FlowWindow } from '@/lib/ahorroInversionFlow'
 import { Sparkline } from '@/components/Sparkline'
@@ -291,7 +291,6 @@ export function IncomeFunnel({
   transactions,
   flow,
   fmtAmt,
-  onCollapse,
   selectedBucket,
   onSelectBucket,
   trendByBucket,
@@ -299,7 +298,6 @@ export function IncomeFunnel({
   transactions: TxClient[]
   flow: FlowWindow
   fmtAmt: (n: number) => string
-  onCollapse?: () => void
   selectedBucket: DrillBucket | null
   onSelectBucket: (key: DrillBucket) => void
   // % of income trailing-12m, one point per of the last ~13 months — keyed
@@ -354,19 +352,7 @@ export function IncomeFunnel({
   }
 
   return (
-    <div className="rounded-2xl bg-[#0d120d] border border-[#a3e635]/[0.10] p-5">
-      <div className="flex items-start justify-between mb-1">
-        <p className="text-[9px] font-black text-[#a3e635]/50 uppercase tracking-[0.18em]">Flujo de ingresos</p>
-        {onCollapse && (
-          <button onClick={onCollapse} className="text-zinc-600 hover:text-zinc-400 transition-colors -mt-0.5 -mr-1 p-1" title="Colapsar">
-            <ChevronUp size={14} />
-          </button>
-        )}
-      </div>
-      <p className="text-xs text-zinc-500 mb-4">
-        De los ingresos, cuánto se va en egresos — y de eso, cuánto es gasto, ahorro, inversión o abono extra a deuda
-      </p>
-
+    <div>
       {/* ── Funnel: Ingreso (100%) narrows to Egresos (% que realmente salió) ──
           Both steps also show the typical monthly average for the selected
           window, not just the total — a "Todo"/"5A" total alone doesn't say

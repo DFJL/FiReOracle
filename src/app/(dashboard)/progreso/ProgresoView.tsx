@@ -9,6 +9,7 @@ import { dismissTrendInsight, type TrendInsight } from '@/app/actions/expenseTre
 import { displayCategory } from '../resumen/categoryUtils'
 import { useCurrency, formatCurrency } from '@/lib/currency'
 import { Sparkline } from '@/components/Sparkline'
+import { Section } from '@/components/ui/Section'
 
 export type Milestone = { date: string; label: string; kind: 'auto' | 'fire' | 'manual'; amount?: number; id?: string }
 
@@ -1987,9 +1988,8 @@ function CombinedChart({
   }
 
   return (
-    <div className="bg-white/[0.03] rounded-xl border border-white/[0.06] p-4 space-y-3">
-      <div className="flex items-center justify-between">
-        <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em]">Líquido + invertido · histórico y proyección FIRE</p>
+    <Section title="Líquido + invertido · histórico y proyección FIRE" sectionId="progreso.combined-chart" bodyClassName="space-y-3">
+      <div className="flex items-center justify-end">
         <div className="flex items-center gap-4 text-[9px] text-zinc-500">
           {histPoints.length >= 2 && (
             <span className="flex items-center gap-1.5">
@@ -2163,7 +2163,7 @@ function CombinedChart({
           </text>
         ))}
       </svg>
-    </div>
+    </Section>
   )
 }
 
@@ -2173,7 +2173,6 @@ function CombinedChart({
 // and FIRE crossings (★) on the charts above.
 
 function MilestonesPanel({ milestones }: { milestones: Milestone[] }) {
-  const [expanded, setExpanded]   = useState(false)
   const [showAdd, setShowAdd]     = useState(false)
   const [newDate, setNewDate]     = useState(new Date().toISOString().slice(0, 10))
   const [newLabel, setNewLabel]   = useState('')
@@ -2197,68 +2196,64 @@ function MilestonesPanel({ milestones }: { milestones: Milestone[] }) {
   }
 
   return (
-    <div className="bg-white/[0.03] rounded-xl border border-white/[0.06] p-4 space-y-3">
-      <button onClick={() => setExpanded(v => !v)}
-        className="w-full flex items-center justify-between text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em] hover:text-zinc-400 transition-colors">
-        <span>Notas y milestones {milestones.length > 0 ? `(${milestones.length})` : ''}</span>
-        <span>{expanded ? '−' : '+'}</span>
-      </button>
-      {expanded && (
-        <div className="space-y-2">
-          {milestones.length === 0 && (
-            <p className="text-xs text-zinc-600">Sin milestones todavía — ni grandes movimientos detectados ni notas tuyas.</p>
-          )}
-          {[...milestones].reverse().map((m, i) => (
-            <div key={`${m.kind}-${m.date}-${i}`} className="flex items-center gap-2.5 px-3 py-2 rounded-lg bg-white/[0.02]">
-              <span className="shrink-0" style={{ color: MILESTONE_COLOR[m.kind] }}>{MILESTONE_ICON[m.kind]}</span>
-              <span className="text-[10px] text-zinc-500 shrink-0 tabular-nums">
-                {new Date(m.date + 'T12:00:00').toLocaleDateString('es-CR', { day: '2-digit', month: 'short', year: '2-digit' })}
-              </span>
-              <span className="text-xs text-zinc-300 flex-1 min-w-0 truncate">{m.label}</span>
-              {m.kind === 'manual' && m.id && (
-                <button onClick={() => handleDelete(m.id!)} disabled={isPending}
-                  className="shrink-0 text-zinc-700 hover:text-rose-400 transition-colors">
-                  <X size={12} />
-                </button>
-              )}
-            </div>
-          ))}
-
-          {showAdd ? (
-            <div className="flex flex-wrap gap-2 items-end pt-1">
-              <div>
-                <label className="block text-[9px] text-zinc-600 mb-1">Fecha</label>
-                <input type="date" value={newDate} onChange={e => setNewDate(e.target.value)}
-                  className="bg-white/[0.04] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#a3e635]/40" />
-              </div>
-              <div className="flex-1 min-w-[140px]">
-                <label className="block text-[9px] text-zinc-600 mb-1">Nota</label>
-                <input type="text" value={newLabel} onChange={e => setNewLabel(e.target.value)}
-                  placeholder="Cambio de trabajo, compra casa…"
-                  className="w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-zinc-600 focus:outline-none focus:border-[#a3e635]/40" />
-              </div>
-              <button onClick={handleAdd} disabled={isPending}
-                className="px-3 py-1.5 rounded-lg bg-[#a3e635] text-black text-xs font-black disabled:opacity-50 transition-opacity">
-                {isPending ? '…' : 'Agregar'}
-              </button>
-              <button onClick={() => { setShowAdd(false); setError(null) }}
-                className="px-3 py-1.5 text-xs text-zinc-500 hover:text-zinc-300 transition-colors">
-                Cancelar
-              </button>
-            </div>
-          ) : (
-            <button onClick={() => setShowAdd(true)}
-              className="text-[10px] font-black text-[#a3e635]/70 hover:text-[#a3e635] transition-colors">
-              + Nota manual
+    <Section
+      title={`Notas y milestones${milestones.length > 0 ? ` (${milestones.length})` : ''}`}
+      sectionId="progreso.notas-milestones"
+      defaultOpen={false}
+      bodyClassName="space-y-2"
+    >
+      {milestones.length === 0 && (
+        <p className="text-xs text-zinc-600">Sin milestones todavía — ni grandes movimientos detectados ni notas tuyas.</p>
+      )}
+      {[...milestones].reverse().map((m, i) => (
+        <div key={`${m.kind}-${m.date}-${i}`} className="flex items-center gap-2.5 px-3 py-2 rounded-lg bg-white/[0.02]">
+          <span className="shrink-0" style={{ color: MILESTONE_COLOR[m.kind] }}>{MILESTONE_ICON[m.kind]}</span>
+          <span className="text-[10px] text-zinc-500 shrink-0 tabular-nums">
+            {new Date(m.date + 'T12:00:00').toLocaleDateString('es-CR', { day: '2-digit', month: 'short', year: '2-digit' })}
+          </span>
+          <span className="text-xs text-zinc-300 flex-1 min-w-0 truncate">{m.label}</span>
+          {m.kind === 'manual' && m.id && (
+            <button onClick={() => handleDelete(m.id!)} disabled={isPending}
+              className="shrink-0 text-zinc-700 hover:text-rose-400 transition-colors">
+              <X size={12} />
             </button>
           )}
-          {error && <p className="text-xs text-rose-400">{error}</p>}
-          {manual.length === 0 && !showAdd && (
-            <p className="text-[9px] text-zinc-700">Agregá eventos de vida (cambio de trabajo, mudanza…) para verlos marcados en los gráficos.</p>
-          )}
         </div>
+      ))}
+
+      {showAdd ? (
+        <div className="flex flex-wrap gap-2 items-end pt-1">
+          <div>
+            <label className="block text-[9px] text-zinc-600 mb-1">Fecha</label>
+            <input type="date" value={newDate} onChange={e => setNewDate(e.target.value)}
+              className="bg-white/[0.04] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#a3e635]/40" />
+          </div>
+          <div className="flex-1 min-w-[140px]">
+            <label className="block text-[9px] text-zinc-600 mb-1">Nota</label>
+            <input type="text" value={newLabel} onChange={e => setNewLabel(e.target.value)}
+              placeholder="Cambio de trabajo, compra casa…"
+              className="w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-zinc-600 focus:outline-none focus:border-[#a3e635]/40" />
+          </div>
+          <button onClick={handleAdd} disabled={isPending}
+            className="px-3 py-1.5 rounded-lg bg-[#a3e635] text-black text-xs font-black disabled:opacity-50 transition-opacity">
+            {isPending ? '…' : 'Agregar'}
+          </button>
+          <button onClick={() => { setShowAdd(false); setError(null) }}
+            className="px-3 py-1.5 text-xs text-zinc-500 hover:text-zinc-300 transition-colors">
+            Cancelar
+          </button>
+        </div>
+      ) : (
+        <button onClick={() => setShowAdd(true)}
+          className="text-[10px] font-black text-[#a3e635]/70 hover:text-[#a3e635] transition-colors">
+          + Nota manual
+        </button>
       )}
-    </div>
+      {error && <p className="text-xs text-rose-400">{error}</p>}
+      {manual.length === 0 && !showAdd && (
+        <p className="text-[9px] text-zinc-700">Agregá eventos de vida (cambio de trabajo, mudanza…) para verlos marcados en los gráficos.</p>
+      )}
+    </Section>
   )
 }
 

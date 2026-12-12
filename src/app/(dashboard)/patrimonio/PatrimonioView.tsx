@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useTransition, useRef } from 'react'
-import { Plus, Pencil, History, Trash2, TrendingUp, Download, Upload, Camera } from 'lucide-react'
+import { Plus, Pencil, History, Trash2, Download, Upload, Camera } from 'lucide-react'
 import {
   createAsset,
   updateAssetValue,
@@ -22,6 +22,7 @@ import type { NetWorthItem } from '@/app/actions/netWorthItems'
 import type { Milestone } from '@/lib/milestones'
 import { ComposicionDetallada } from './ComposicionDetallada'
 import { useCurrency, formatCurrency } from '@/lib/currency'
+import { Section } from '@/components/ui/Section'
 
 type Asset = {
   id: string; name: string; asset_type: string
@@ -1079,19 +1080,17 @@ export function PatrimonioView({
       </div>
 
       {/* Breakdown */}
-      <div className="bg-white/[0.03] rounded-xl p-4 border border-white/[0.06] space-y-4">
-        <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em]">Composición</p>
+      <Section title="Composición" sectionId="patrimonio.composicion">
         <BreakdownBar
           liquidBalance={dispLiq} totalInvested={dispInv}
           iliquidTotal={dispIliq} totalLiabilities={dispPasivos}
           totalActivos={dispActivos}
         />
-      </div>
+      </Section>
 
       {/* Composición detallada */}
       {netWorthItems.length > 0 && (
-        <div className="bg-white/[0.03] rounded-xl p-4 border border-white/[0.06] space-y-4">
-          <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em]">Composición Detallada</p>
+        <Section title="Composición Detallada" sectionId="patrimonio.composicion-detallada">
           <ComposicionDetallada
             items={netWorthItems}
             fmt={fmt}
@@ -1105,43 +1104,42 @@ export function PatrimonioView({
               balance: l.currencyCode === 'USD' ? l.currentBalance * rate : l.currentBalance,
             }))}
           />
-        </div>
+        </Section>
       )}
 
       {/* Net worth trend + deltas */}
-      <div className="bg-white/[0.03] rounded-xl p-4 border border-white/[0.06] space-y-3">
-        <div className="flex items-center justify-between flex-wrap gap-2">
-          <div className="flex items-center gap-2">
-            <TrendingUp size={12} className="text-[#a3e635]" />
-            <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em]">Evolución Histórica</p>
-            {snapshots.length > 0 && (
-              <span className="text-[9px] text-zinc-600">{snapshots.length} meses</span>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
-            {momDelta !== null && (
-              <span className={`text-xs font-bold ${momDelta >= 0 ? 'text-[#a3e635]' : 'text-rose-400'}`}>
-                {momDelta >= 0 ? '▲' : '▼'} {fmtShort(Math.abs(momDelta))} vs mes ant.
-              </span>
-            )}
-            {yoyDelta !== null && (
-              <span className={`text-xs font-bold ${yoyDelta >= 0 ? 'text-blue-400' : 'text-rose-400'}`}>
-                {yoyDelta >= 0 ? '▲' : '▼'} {fmtShort(Math.abs(yoyDelta))} vs 12m
-              </span>
-            )}
-          </div>
+      <Section
+        title="Evolución Histórica"
+        subtitle={snapshots.length > 0 ? `${snapshots.length} meses` : undefined}
+        sectionId="patrimonio.evolucion-historica"
+      >
+        <div className="space-y-3">
+          {(momDelta !== null || yoyDelta !== null) && (
+            <div className="flex items-center justify-end gap-2">
+              {momDelta !== null && (
+                <span className={`text-xs font-bold ${momDelta >= 0 ? 'text-[#a3e635]' : 'text-rose-400'}`}>
+                  {momDelta >= 0 ? '▲' : '▼'} {fmtShort(Math.abs(momDelta))} vs mes ant.
+                </span>
+              )}
+              {yoyDelta !== null && (
+                <span className={`text-xs font-bold ${yoyDelta >= 0 ? 'text-blue-400' : 'text-rose-400'}`}>
+                  {yoyDelta >= 0 ? '▲' : '▼'} {fmtShort(Math.abs(yoyDelta))} vs 12m
+                </span>
+              )}
+            </div>
+          )}
+          <NetWorthChart snapshots={snapshots} fallback={monthlyTrend} fmt={fmt} assets={assets} liabilities={liabilities} loans={loans} milestones={milestones} />
         </div>
-        <NetWorthChart snapshots={snapshots} fallback={monthlyTrend} fmt={fmt} assets={assets} liabilities={liabilities} loans={loans} milestones={milestones} />
-      </div>
+      </Section>
 
       {/* ── Historial Mensual ── */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between flex-wrap gap-2">
-          <div>
-            <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em]">Historial Mensual</p>
-            <p className="text-[10px] text-zinc-600 mt-0.5">Patrimonio neto registrado mes a mes</p>
-          </div>
-          <div className="flex items-center gap-2">
+      <Section
+        title="Historial Mensual"
+        subtitle="Patrimonio neto registrado mes a mes"
+        sectionId="patrimonio.historial-mensual"
+      >
+        <div className="space-y-3">
+          <div className="flex items-center justify-end flex-wrap gap-2">
             <button onClick={() => setShowImport(v => !v)}
               className="flex items-center gap-1.5 text-xs font-bold text-zinc-400 hover:text-white transition-colors px-3 py-1.5 rounded-lg border border-white/[0.08] hover:bg-white/[0.04]">
               <Upload size={11} />
@@ -1317,7 +1315,7 @@ export function PatrimonioView({
             Sin snapshots aún. Importá tu historial desde Google Sheets o guardá el estado actual.
           </div>
         )}
-      </div>
+      </Section>
 
       {/* ── Activos Ilíquidos ── */}
       <div className="space-y-3">

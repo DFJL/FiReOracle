@@ -4,6 +4,7 @@ import { useState, useTransition, useRef } from 'react'
 import type { ExchangeRate } from '@/lib/exchange-rate'
 import { recomputeYieldHistory } from '@/app/actions/computeYieldHistory'
 import { useCurrency } from '@/lib/currency'
+import { Section } from '@/components/ui/Section'
 
 type YieldRow = {
   product_name: string
@@ -205,29 +206,30 @@ export function PortfolioYield({ rows, exchangeRate, rentalAssets }: Props) {
   }
 
   if (N < 2) return (
-    <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-6 text-center space-y-3">
-      <p className="text-[10px] font-black text-zinc-500 uppercase tracking-[0.14em]">Rendimiento por Instrumento</p>
-      <p className="text-xs text-zinc-600">Sin historial de rendimientos calculado aún.</p>
-      <button
-        onClick={handleRecalculate}
-        disabled={isPending}
-        className="px-4 py-2 rounded-lg bg-[#a3e635]/10 text-[#a3e635] text-xs font-black border border-[#a3e635]/20 hover:bg-[#a3e635]/20 disabled:opacity-50 transition-all"
-      >
-        {isPending ? 'Calculando…' : 'Calcular rendimientos desde transacciones'}
-      </button>
-      {recalcMsg && (
-        <p className={`text-[10px] px-3 py-1.5 rounded-lg ${
-          recalcMsg.startsWith('Error') ? 'text-rose-400 bg-rose-400/10' : 'text-[#a3e635] bg-[#a3e635]/10'
-        }`}>{recalcMsg}</p>
-      )}
-    </div>
+    <Section title="Rendimiento por Instrumento" sectionId="inversiones.rendimiento-instrumento">
+      <div className="text-center space-y-3">
+        <p className="text-xs text-zinc-600">Sin historial de rendimientos calculado aún.</p>
+        <button
+          onClick={handleRecalculate}
+          disabled={isPending}
+          className="px-4 py-2 rounded-lg bg-[#a3e635]/10 text-[#a3e635] text-xs font-black border border-[#a3e635]/20 hover:bg-[#a3e635]/20 disabled:opacity-50 transition-all"
+        >
+          {isPending ? 'Calculando…' : 'Calcular rendimientos desde transacciones'}
+        </button>
+        {recalcMsg && (
+          <p className={`text-[10px] px-3 py-1.5 rounded-lg ${
+            recalcMsg.startsWith('Error') ? 'text-rose-400 bg-rose-400/10' : 'text-[#a3e635] bg-[#a3e635]/10'
+          }`}>{recalcMsg}</p>
+        )}
+      </div>
+    </Section>
   )
 
   return (
-    <div className="space-y-4">
-      {/* Header + range selector + recalculate button */}
-      <div className="flex items-center justify-between flex-wrap gap-2">
-        <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em]">Rendimiento por Instrumento</p>
+    <Section
+      title="Rendimiento por Instrumento"
+      sectionId="inversiones.rendimiento-instrumento"
+      headerRight={
         <div className="flex items-center gap-2 flex-wrap">
           {/* Range selector */}
           <div className="flex items-center gap-0.5 bg-white/[0.04] rounded-lg p-0.5 border border-white/[0.06]">
@@ -260,8 +262,9 @@ export function PortfolioYield({ rows, exchangeRate, rentalAssets }: Props) {
             {isPending ? 'Calculando…' : 'Recalcular Rendimientos'}
           </button>
         </div>
-      </div>
-
+      }
+      bodyClassName="space-y-4"
+    >
       {/* Recalculate feedback */}
       {recalcMsg && (
         <p className={`text-[10px] px-3 py-1.5 rounded-lg ${
@@ -469,6 +472,6 @@ export function PortfolioYield({ rows, exchangeRate, rentalAssets }: Props) {
           ))}
         </div>
       </div>
-    </div>
+    </Section>
   )
 }

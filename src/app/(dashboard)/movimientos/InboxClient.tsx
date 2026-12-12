@@ -11,6 +11,7 @@ import type { InboxItem, ExtractedFields } from '@/app/actions/inbox'
 import { processStatementPaste, confirmStatementRows, discardStatementDraft, type ReviewRow } from '@/app/actions/investmentStatements'
 import Link from 'next/link'
 import { isCreditCardEmail, extractSenderDomain } from '@/lib/inbox-utils'
+import { Section } from '@/components/ui/Section'
 import {
   CheckCircle, XCircle, Mail, Clock, ChevronDown, ChevronUp, Inbox,
   ClipboardPaste, Loader2, RefreshCw, Plus, Trash2,
@@ -1205,7 +1206,6 @@ function fileToBase64(file: File): Promise<string> {
 
 function PastePanel() {
   const router = useRouter()
-  const [open, setOpen]         = useState(false)
   const [text, setText]         = useState('')
   const [file, setFile]         = useState<File | null>(null)
   const [dragOver, setDragOver] = useState(false)
@@ -1253,7 +1253,6 @@ function PastePanel() {
     } else {
       setMsg({ ok: true, text: `Transacción extraída: ${extracted.vendor} · ${extracted.amount} ${extracted.currency}` })
       setText('')
-      setOpen(false)
       router.refresh()
     }
   }
@@ -1298,21 +1297,10 @@ function PastePanel() {
   }
 
   return (
-    <div className="bg-white/[0.03] rounded-xl border border-white/[0.06]">
-      <button
-        onClick={() => setOpen(o => !o)}
-        className="w-full flex items-center gap-2 px-4 py-3 text-left hover:bg-white/[0.02] transition-colors rounded-xl"
-      >
-        <ClipboardPaste size={14} className="text-zinc-500 shrink-0" />
-        <span className="text-xs font-semibold text-zinc-400">Pegar correo o estado de cuenta</span>
-        <span className="ml-auto text-[9px] text-zinc-600">texto, PDF o imagen</span>
-        {open ? <ChevronUp size={13} className="text-zinc-600 shrink-0" /> : <ChevronDown size={13} className="text-zinc-600 shrink-0" />}
-      </button>
-
-      {open && (
-        <div className="border-t border-white/[0.06] p-4 space-y-3">
+    <Section title="Pegar correo o estado de cuenta" subtitle="texto, PDF o imagen" sectionId="movimientos.paste-panel" defaultOpen={false}>
+      <div className="space-y-3">
           {statement ? (
-            <StatementReview draft={statement} onDone={() => { reset(); setOpen(false); router.refresh() }} onBack={reset} />
+            <StatementReview draft={statement} onDone={() => { reset(); router.refresh() }} onBack={reset} />
           ) : (
             <>
               <textarea
@@ -1365,9 +1353,8 @@ function PastePanel() {
               </button>
             </>
           )}
-        </div>
-      )}
-    </div>
+      </div>
+    </Section>
   )
 }
 

@@ -17,6 +17,7 @@ import {
 } from '@/app/actions/portfolioModel'
 import { useCurrency } from '@/lib/currency'
 import type { ExchangeRate } from '@/lib/exchange-rate'
+import { Section } from '@/components/ui/Section'
 
 function fmtCRC(n: number) {
   if (Math.abs(n) >= 1_000_000) return `₡${(n / 1_000_000).toFixed(2)}M`
@@ -198,16 +199,11 @@ export function PortfolioModelPanel({
   }
 
   return (
-    <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5 space-y-5">
-      <div className="flex items-start justify-between gap-3 flex-wrap">
-        <div>
-          <h3 className="text-sm font-black text-zinc-100">Modelo de portafolio</h3>
-          <p className="text-xs text-zinc-500 mt-1 max-w-md">
-            Tu asignación real comparada contra tus propias metas — mapeado a tus instrumentos tal
-            cual son, no a &quot;acciones/bonos/oro&quot; genéricos (inspirado en Golden Butterfly).
-            Desmarcá lo que no querés que cuente ahora mismo.
-          </p>
-        </div>
+    <Section
+      title="Modelo de portafolio"
+      subtitle={'Tu asignación real comparada contra tus propias metas — mapeado a tus instrumentos tal cual son, no a "acciones/bonos/oro" genéricos (inspirado en Golden Butterfly). Desmarcá lo que no querés que cuente ahora mismo.'}
+      sectionId="inversiones.modelo-portafolio"
+      headerRight={
         <div className="flex items-center gap-1 bg-zinc-900 rounded-lg p-0.5 shrink-0">
           {(['gap', 'size', 'name'] as SortMode[]).map(m => (
             <button
@@ -221,8 +217,9 @@ export function PortfolioModelPanel({
             </button>
           ))}
         </div>
-      </div>
-
+      }
+      bodyClassName="space-y-5"
+    >
       <div className="space-y-4">
         {orderedCategories.map(category => {
           const isChecked = included[category]
@@ -354,7 +351,7 @@ export function PortfolioModelPanel({
           ))}
         </div>
       )}
-    </div>
+    </Section>
   )
 }
 

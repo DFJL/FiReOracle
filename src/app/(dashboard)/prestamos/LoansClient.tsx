@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from 'react'
 import { ChevronUp, ChevronDown, Plus, X, Loader2, Pencil, Trash2 } from 'lucide-react'
+import { Section } from '@/components/ui/Section'
 import {
   computeSchedule,
   simulateCombined,
@@ -628,13 +629,11 @@ function LoanCard({ loan: initialLoan }: { loan: LoanData }) {
   return (
     <div className="space-y-4">
       {/* Summary card */}
-      <div className="rounded-2xl bg-white/[0.03] border border-white/[0.06] p-5 space-y-4">
-        {/* Header */}
-        <div className="flex items-start justify-between gap-4 flex-wrap">
-          <div>
-            <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em]">{loan.lender}</p>
-            <p className="text-2xl font-black text-white mt-0.5">{loan.name}</p>
-          </div>
+      <Section
+        title={loan.name}
+        subtitle={loan.lender}
+        sectionId="prestamos.resumen"
+        headerRight={
           <div className="text-right">
             <p className="text-[9px] text-zinc-500 uppercase tracking-wider">Saldo actual</p>
             <div className="flex items-baseline gap-2 justify-end mt-0.5">
@@ -648,8 +647,9 @@ function LoanCard({ loan: initialLoan }: { loan: LoanData }) {
             </div>
             <p className="text-[10px] text-zinc-600 mt-0.5">de {fmt(loan.originalAmount)} original</p>
           </div>
-        </div>
-
+        }
+        bodyClassName="space-y-4"
+      >
         {/* Progress bar */}
         <div className="space-y-1">
           <div className="h-2 rounded-full bg-white/[0.06] overflow-hidden">
@@ -735,7 +735,7 @@ function LoanCard({ loan: initialLoan }: { loan: LoanData }) {
             </div>
           </div>
         )}
-      </div>
+      </Section>
 
       {/* Tab bar */}
       <div className="flex gap-0.5 bg-white/[0.03] rounded-xl p-0.5 border border-white/[0.05] w-fit">

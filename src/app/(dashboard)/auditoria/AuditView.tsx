@@ -3,6 +3,7 @@
 import { useState, useTransition } from 'react'
 import { runAudit } from '@/app/actions/audit'
 import { addMovement } from '@/app/(dashboard)/liquidez/actions'
+import { Section } from '@/components/ui/Section'
 import {
   deleteTransactions,
   fixPassiveIncomeFlag,
@@ -153,27 +154,6 @@ function ReconcileModal({
           </button>
         )}
       </div>
-    </div>
-  )
-}
-
-// ── Section wrapper ────────────────────────────────────────────────────────
-
-function Section({ title, subtitle, children, defaultOpen = true }: {
-  title: string; subtitle?: string; children: React.ReactNode; defaultOpen?: boolean
-}) {
-  const [open, setOpen] = useState(defaultOpen)
-  return (
-    <div className="rounded-2xl bg-[#0d120d] border border-white/[0.08] overflow-hidden">
-      <button onClick={() => setOpen(v => !v)}
-        className="w-full flex items-center justify-between px-4 py-3 border-b border-white/[0.06] hover:bg-white/[0.02] transition-colors text-left">
-        <div>
-          <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.16em]">{title}</p>
-          {subtitle && <p className="text-[10px] text-zinc-600 mt-0.5">{subtitle}</p>}
-        </div>
-        <span className="text-zinc-600 text-[10px] ml-4 shrink-0">{open ? '−' : '+'}</span>
-      </button>
-      {open && <div>{children}</div>}
     </div>
   )
 }
@@ -1294,11 +1274,11 @@ export function AuditView({ custodios, flowData }: {
         <p className="text-xs text-zinc-500 mt-1">Cuadre de flujos · Cuadre por cuenta · Auditoría de datos</p>
       </div>
 
-      <Section title="Cuadre de flujos" subtitle="Ledger de transacciones vs saldo en sobres">
+      <Section title="Cuadre de flujos" subtitle="Ledger de transacciones vs saldo en sobres" sectionId="auditoria.cuadre-flujos" bodyClassName="!px-0 !pb-0">
         <FlowSection flowData={flowData} />
       </Section>
 
-      <Section title="Cuadre por cuenta" subtitle="Compará el saldo de cada custodio contra tu banco">
+      <Section title="Cuadre por cuenta" subtitle="Compará el saldo de cada custodio contra tu banco" sectionId="auditoria.cuadre-cuenta" bodyClassName="!px-0 !pb-0">
         <div className="p-4 space-y-2">
           {custodios.length === 0 ? (
             <p className="text-[10px] text-zinc-600 text-center py-4">Sin sobres configurados.</p>
@@ -1317,13 +1297,13 @@ export function AuditView({ custodios, flowData }: {
         </div>
       </Section>
 
-      <Section title="Historial de cambios" subtitle="Cambios recientes en transacciones — con opción de deshacer" defaultOpen={false}>
+      <Section title="Historial de cambios" subtitle="Cambios recientes en transacciones — con opción de deshacer" sectionId="auditoria.historial-cambios" defaultOpen={false} bodyClassName="!px-0 !pb-0">
         <div className="p-4">
           <AuditLogSection />
         </div>
       </Section>
 
-      <Section title="Auditoría de datos" subtitle="10 verificaciones automáticas de calidad" defaultOpen={false}>
+      <Section title="Auditoría de datos" subtitle="10 verificaciones automáticas de calidad" sectionId="auditoria.verificaciones" defaultOpen={false} bodyClassName="!px-0 !pb-0">
         <div className="p-4 space-y-4">
           <button onClick={runAuditAction} disabled={isPending}
             className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-[#a3e635] text-black text-sm font-black disabled:opacity-50 hover:bg-[#b4f040] transition-colors">

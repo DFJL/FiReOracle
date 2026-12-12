@@ -4,6 +4,7 @@ import { useState, useRef, useCallback } from 'react'
 import type { ExchangeRate } from '@/lib/exchange-rate'
 import type { Milestone } from '@/lib/milestones'
 import { useCurrency, formatCurrency } from '@/lib/currency'
+import { Section } from '@/components/ui/Section'
 
 export type HistoryPoint = {
   month: string  // "YYYY-MM"
@@ -138,23 +139,21 @@ export function PortfolioHistory({
     .filter(m => m.idx >= 0)
 
   return (
-    <div className="rounded-2xl bg-[#0d120d] border border-[#a3e635]/[0.10] p-5 space-y-4">
-      {/* Header */}
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <p className="text-[9px] font-black text-[#a3e635]/50 uppercase tracking-[0.18em]">Evolución histórica</p>
-        <div className="flex items-center gap-2">
-          {/* Range */}
-          <div className="flex items-center gap-0.5 bg-white/[0.04] rounded-lg p-0.5 border border-white/[0.06]">
-            {RANGE_OPTIONS.map(r => (
-              <button key={r.label} onClick={() => setRangeMonths(r.months)}
-                className={`px-2.5 py-0.5 rounded-md text-[9px] font-black tracking-wider transition-all ${
-                  rangeMonths === r.months ? 'bg-white/[0.10] text-zinc-200' : 'text-zinc-500 hover:text-zinc-300'
-                }`}>{r.label}</button>
-            ))}
-          </div>
+    <Section
+      title="Evolución histórica"
+      sectionId="inversiones.evolucion-historica"
+      headerRight={
+        <div className="flex items-center gap-0.5 bg-white/[0.04] rounded-lg p-0.5 border border-white/[0.06]">
+          {RANGE_OPTIONS.map(r => (
+            <button key={r.label} onClick={() => setRangeMonths(r.months)}
+              className={`px-2.5 py-0.5 rounded-md text-[9px] font-black tracking-wider transition-all ${
+                rangeMonths === r.months ? 'bg-white/[0.10] text-zinc-200' : 'text-zinc-500 hover:text-zinc-300'
+              }`}>{r.label}</button>
+          ))}
         </div>
-      </div>
-
+      }
+      bodyClassName="space-y-4"
+    >
       {milestoneMarkers.length > 0 && (
         <div className="flex items-center gap-3 text-[8px] text-zinc-600">
           <span className="flex items-center gap-1"><span style={{ color: MILESTONE_COLOR.auto }}>{MILESTONE_ICON.auto}</span> Movimiento grande</span>
@@ -313,6 +312,6 @@ export function PortfolioHistory({
           )
         })}
       </div>
-    </div>
+    </Section>
   )
 }

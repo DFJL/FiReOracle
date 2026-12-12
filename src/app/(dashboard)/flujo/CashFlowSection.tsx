@@ -3,6 +3,7 @@
 import { useState, useMemo, useCallback } from 'react'
 import { MonthlyBarsChart, SavingsHeatmap, MonthData } from './CashFlowChart'
 import { isDepositTx, isValuationConcept, isActiveIncome } from '@/lib/incomeAllocation'
+import { Section } from '@/components/ui/Section'
 
 // ── types ─────────────────────────────────────────────────────────────────────
 
@@ -181,30 +182,18 @@ export function CashFlowSection({ transactions }: { transactions: TxRow[] }) {
       )}
 
       {/* Bar chart */}
-      <div className="rounded-2xl bg-[#0d120d] border border-[#a3e635]/[0.10] p-5">
-        <p className="text-[9px] font-black text-[#a3e635]/50 uppercase tracking-[0.18em] mb-1">
-          Ingresos vs Egresos
-        </p>
-        <p className="text-xs text-zinc-500 mb-3">{periodFull}</p>
+      <Section title="Ingresos vs Egresos" subtitle={periodFull} sectionId="flujo.bars-chart">
         <MonthlyBarsChart data={chartData} />
-      </div>
+      </Section>
 
       {/* Heatmap — filtered by selected period */}
-      <div className="rounded-2xl bg-[#0d120d] border border-[#a3e635]/[0.10] p-5">
-        <p className="text-[9px] font-black text-[#a3e635]/50 uppercase tracking-[0.18em] mb-1">
-          Margen neto mensual
-        </p>
-        <p className="text-xs text-zinc-500 mb-3">{periodFull}</p>
+      <Section title="Margen neto mensual" subtitle={periodFull} sectionId="flujo.heatmap">
         <SavingsHeatmap data={chartData} />
-      </div>
+      </Section>
 
       {/* Monthly table */}
       {activeMonths.length > 0 && (
-        <div className="rounded-2xl bg-[#0d120d] border border-[#a3e635]/[0.10] overflow-hidden">
-          <div className="px-5 py-4 border-b border-[#a3e635]/[0.10]">
-            <p className="text-[9px] font-black text-[#a3e635]/50 uppercase tracking-[0.18em]">Detalle mensual</p>
-            <p className="text-sm font-black text-white mt-0.5">{periodFull}</p>
-          </div>
+        <Section title="Detalle mensual" subtitle={periodFull} sectionId="flujo.monthly-table" bodyClassName="!px-0 !pb-0">
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
@@ -276,7 +265,7 @@ export function CashFlowSection({ transactions }: { transactions: TxRow[] }) {
               </tfoot>
             </table>
           </div>
-        </div>
+        </Section>
       )}
 
       <p className="text-[10px] text-zinc-700">

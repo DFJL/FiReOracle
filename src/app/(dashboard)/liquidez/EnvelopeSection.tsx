@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useTransition } from 'react'
 import { Pencil, Trash2, Loader2, Plus, X, RefreshCw } from 'lucide-react'
+import { Section } from '@/components/ui/Section'
 import type { Envelope, SubEnvelope } from './page'
 import {
   addMovement, distributeInterest, transferBetweenEnvelopes,
@@ -1311,24 +1312,22 @@ export function EnvelopeSection({
       </div>
 
       {/* Envelope table */}
-      <div className="rounded-2xl bg-[#0d120d] border border-[#a3e635]/[0.10] overflow-hidden">
-        <div className="px-4 py-3 border-b border-[#a3e635]/[0.08] flex items-center justify-between gap-3">
-          <div>
-            <p className="text-[9px] font-black text-[#a3e635]/50 uppercase tracking-[0.18em]">
-              Sobres de ahorro{filterCustodio ? ` · ${filterCustodio}` : ''}
-            </p>
-            <p className="text-xs text-zinc-500 mt-0.5">
-              {filterCustodio
-                ? `${visibleEnvelopes.length} de ${envelopes.length} — toca el custodio para quitar filtro`
-                : 'Toca un sobre para ver historial y registrar movimientos'}
-            </p>
-          </div>
+      <Section
+        title={`Sobres de ahorro${filterCustodio ? ` · ${filterCustodio}` : ''}`}
+        subtitle={filterCustodio
+          ? `${visibleEnvelopes.length} de ${envelopes.length} — toca el custodio para quitar filtro`
+          : 'Toca un sobre para ver historial y registrar movimientos'}
+        sectionId="liquidez.sobres"
+        accent="lime"
+        headerRight={
           <button
             onClick={() => setShowAdd(v => !v)}
             className="shrink-0 text-[9px] font-black text-[#a3e635]/60 hover:text-[#a3e635] transition-colors px-2.5 py-1.5 rounded-lg border border-[#a3e635]/[0.12] hover:border-[#a3e635]/30">
             + Sobre
           </button>
-        </div>
+        }
+        bodyClassName="!px-0 !pb-0"
+      >
         {visibleEnvelopes.map((env, i) => {
           const hasChildren = env.children.length > 0
           const isExpanded  = expandedId === env.id
@@ -1441,7 +1440,7 @@ export function EnvelopeSection({
             </div>
           )
         })}
-      </div>
+      </Section>
 
       {showAddEnvelope && (
         <AddEnvelopePanel custodios={custodios} onClose={() => setShowAdd(false)} />

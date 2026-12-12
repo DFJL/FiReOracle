@@ -139,13 +139,10 @@ export function MonthlyBarsChart({
   ]
 
   return (
-    <div className="rounded-2xl bg-white/[0.03] border border-white/[0.06] p-5">
+    <div>
       {/* Header */}
       <div className="flex items-start justify-between gap-4 mb-3">
         <div>
-          <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em]">
-            Ingresos vs Egresos
-          </p>
           {hp ? (
             <div className="flex flex-wrap items-center gap-3 mt-1">
               <span className="text-xs text-zinc-500">{monthLabel(hp.month)}</span>
@@ -359,10 +356,9 @@ export function SavingsHeatmap({ data }: { data: MonthData[] }) {
   const hp = hovered !== null ? data[hovered] : null
 
   return (
-    <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-5">
+    <div>
       <div className="flex items-start justify-between mb-3">
         <div>
-          <p className="text-sm font-semibold text-zinc-200 tracking-tight">Margen neto mensual</p>
           {hp ? (
             <p className="text-xs text-zinc-400 mt-1">
               <span className="text-zinc-500 mr-2">{monthLabel(hp.month)}</span>

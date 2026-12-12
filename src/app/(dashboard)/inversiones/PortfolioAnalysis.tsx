@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import type { PortfolioTarget } from '@/app/actions/portfolio'
 import type { BucketData } from './buckets'
+import { Section } from '@/components/ui/Section'
 
 // ── types ─────────────────────────────────────────────────────────────────────
 
@@ -226,14 +227,12 @@ export function PortfolioAnalysis({
   const [tab, setTab] = useState<Tab>('Contribuciones')
 
   return (
-    <div className="rounded-2xl bg-white/[0.02] border border-white/[0.06] p-5 space-y-5">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-sm font-black text-white tracking-tight">Análisis de portafolio</h2>
-          <p className="text-[10px] text-zinc-600 mt-0.5">Contribuciones históricas · Liquidez — metas de asignación en Distribución</p>
-        </div>
-      </div>
-
+    <Section
+      title="Análisis de portafolio"
+      subtitle="Contribuciones históricas · Liquidez — metas de asignación en Distribución"
+      sectionId="inversiones.analisis-portafolio"
+      bodyClassName="space-y-5"
+    >
       {/* Tabs */}
       <div className="flex gap-1 bg-white/[0.03] rounded-lg p-0.5 w-fit">
         {TABS.map(t => (
@@ -341,6 +340,6 @@ export function PortfolioAnalysis({
           <EnvelopeClusters clusters={clusters} />
         </div>
       )}
-    </div>
+    </Section>
   )
 }
