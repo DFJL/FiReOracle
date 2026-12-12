@@ -201,11 +201,12 @@ function computeYieldRows(
   return rows
 }
 
-// Shared by both snapshot-bucket paths below: balance change minus net new
-// capital for the month is the actual gain. Only covers months where the
-// bucket already has two consecutive monthly snapshots, so it starts
-// accumulating from the first full month of history forward; it doesn't
-// back-fill before that.
+// Used by the non-linked (IBKR-style) snapshot_based path below: balance
+// change minus net new capital for the month is the actual gain. Only covers
+// months where the bucket already has two consecutive monthly snapshots, so
+// it starts accumulating from the first full month of history forward; it
+// doesn't back-fill before that. The crypto-linked path uses
+// buildEarnYieldRows instead — see there for why.
 function buildSnapshotYieldRows(
   bucket: { id: string; name: string },
   userId: string,
@@ -242,25 +243,62 @@ function buildSnapshotYieldRows(
   return rows
 }
 
+// Crypto-linked snapshot_based path: yield_usd is a straight sum of that
+// month's `earn` transactions (see the caller for why, not a balance delta).
+// Unlike buildSnapshotYieldRows, a month needs no snapshot pair to appear —
+// an `earn` event is self-contained — so this can report the very first
+// month of history. invested_usd/yield_pct still borrow the prior month's
+// snapshot purely for percentage context; they're 0 if none exists yet.
+function buildEarnYieldRows(
+  bucket: { id: string; name: string },
+  userId: string,
+  currentYearMonth: string,
+  exchangeRate: number,
+  monthlyBalance: Map<string, number>,
+  monthlyEarnUsd: Map<string, number>,
+): YieldRow[] {
+  const rows: YieldRow[] = []
+  for (const ym of [...monthlyEarnUsd.keys()].sort()) {
+    const ymFull = `${ym}-01`
+    if (ymFull >= currentYearMonth) continue
+
+    const yieldUsd = monthlyEarnUsd.get(ym)!
+    if (Math.abs(yieldUsd) < 0.005) continue
+
+    const prevMonthDate = new Date(`${ym}-01T00:00:00Z`)
+    prevMonthDate.setUTCMonth(prevMonthDate.getUTCMonth() - 1)
+    const startBal = monthlyBalance.get(prevMonthDate.toISOString().slice(0, 7)) ?? 0
+
+    rows.push({
+      user_id: userId,
+      bucket_id: bucket.id,
+      product_name: bucket.name,
+      year_month: ymFull,
+      yield_usd: yieldUsd,
+      invested_usd: startBal,
+      yield_pct: startBal > 0 ? (yieldUsd / startBal) * 100 : 0,
+      exchange_rate: exchangeRate,
+      source: 'computed',
+    })
+  }
+  return rows
+}
+
 // snapshot_based buckets have no concept_map to replay — computeYieldRows
-// above always skips them. Two flavors of "net new capital" for the month,
-// depending on how this bucket is funded:
-//   - crypto_portfolio_links present (e.g. Crypto/DeFi): flow comes from the
-//     linked DeFiReTracker portfolios' transfer_in/transfer_out/deposit txs
-//     (real capital entering/leaving the tracked wallets), weighted by
-//     ownership %. `buy`/`sell` are excluded — they're swaps *within* the
-//     portfolio (e.g. selling HYPE to buy HYBR, an LP rebalance, a dust
-//     cleanup) and the resulting value change is already inside the balance
-//     delta, not new capital. The one exception: a `sell` whose
-//     funds_bucket_id is set means the proceeds left this portfolio to fund
-//     a different FireOracle bucket (e.g. "Compra mensual IBKR (Venta
-//     virtual de crypto)") — that's a real outflow, same as transfer_out.
-//   - no links (e.g. IBKR): flow comes from this bucket's own regular
-//     `transactions` rows (investment_bucket_id = bucket.id) — the deposit/
-//     mirror rows written by cryptoSync.ts and any manual "Inversión IBKR"
-//     entries. Passive-income rows (dividends) are excluded from flow since
-//     they're the yield itself, already inside the balance change, not new
-//     capital from outside.
+// above always skips them. Two different yield methods depending on how
+// this bucket is funded:
+//   - crypto_portfolio_links present (e.g. Crypto/DeFi): yield is a straight
+//     sum of `earn` transactions (see buildEarnYieldRows) — real rewards
+//     received, not a balance delta, so unrealized price swings on what's
+//     already held never show up as "ingreso pasivo."
+//   - no links (e.g. IBKR): no per-reward transaction type exists to sum, so
+//     this falls back to balance-delta-minus-flow (buildSnapshotYieldRows).
+//     Flow comes from this bucket's own regular `transactions` rows
+//     (investment_bucket_id = bucket.id) — the deposit/mirror rows written
+//     by cryptoSync.ts and any manual "Inversión IBKR" entries.
+//     Passive-income rows (dividends) are excluded from flow since they're
+//     the yield itself, already inside the balance change, not new capital
+//     from outside.
 async function computeSnapshotBucketYieldRows(
   admin: ReturnType<typeof createAdminClient>,
   bucket: { id: string; name: string },
@@ -295,55 +333,59 @@ async function computeSnapshotBucketYieldRows(
     .eq('bucket_id', bucket.id)
     .eq('is_active', true)
 
-  const monthlyFlowUsd = new Map<string, number>()
-
   if (links && links.length > 0) {
+    // Real passive income, not balance-delta: a straight sum of `earn`
+    // transactions (airdrops, LP fees, staking rewards) valued at the price
+    // when received, weighted by ownership %. endBal - startBal - flow (the
+    // old approach, still used below for IBKR-style buckets) also captures
+    // unrealized mark-to-market swings on everything already held and any
+    // one-off reconciliation write-off/top-up — neither of those is income
+    // the user actually received, so a month with a big HYPE price drop (or
+    // a correction entry) must not show as negative "ingreso pasivo" here.
+    // Bucketed by the transaction's real date — unlike the flow case, this
+    // never reads account_balance_snapshots, so there's no snapshot-vs-entry
+    // consistency to preserve, and the real receipt date is what the user
+    // actually means by "this month's rewards." Reconciliation entries are
+    // excluded by notes — they true up tracked vs. real holdings, not income.
     const crypto = createCryptoAdminClient()
     const portfolioIds = links.map(l => l.portfolio_id)
     const { data: txs } = await crypto
       .from('transactions')
-      .select('portfolio_id, type, qty, price_usd, fee_usd, date, funds_bucket_id, created_at')
+      .select('portfolio_id, type, qty, price_usd, date, notes')
       .in('portfolio_id', portfolioIds)
       .range(0, 49999)
 
     const pctByPortfolio = new Map(links.map(l => [l.portfolio_id, Number(l.ownership_pct) / 100]))
-    for (const t of (txs ?? []) as { portfolio_id: string; type: string; qty: number; price_usd: number; fee_usd: number | null; date: string; funds_bucket_id: string | null; created_at: string }[]) {
+    const monthlyEarnUsd = new Map<string, number>()
+    for (const t of (txs ?? []) as { portfolio_id: string; type: string; qty: number; price_usd: number; date: string; notes: string | null }[]) {
       const pct = pctByPortfolio.get(t.portfolio_id)
-      if (pct == null || !t.date) continue
-      // Bucketed by created_at, not date: the daily snapshot cron replays all
-      // of crypto.transactions with no date filter, so a backdated entry only
-      // ever shows up in snapshots from its insertion day onward — never in
-      // an already-closed month's snapshot. Flow must land in the same month
-      // the snapshot actually moved, or endBal - startBal - flow fabricates a
-      // phantom gain/loss in whichever past month the entry claims. For a
-      // same-day entry this is identical to date.
-      const ym = (t.created_at ?? t.date).slice(0, 7)
-      const qty = Number(t.qty), price = Number(t.price_usd), fee = Number(t.fee_usd ?? 0)
-      let flow = 0
-      if (t.type === 'transfer_in' || t.type === 'deposit') flow = (qty * price + fee) * pct
-      else if (t.type === 'transfer_out') flow = -(qty * price - fee) * pct
-      else if (t.type === 'sell' && t.funds_bucket_id) flow = -(qty * price - fee) * pct
-      else continue
-      monthlyFlowUsd.set(ym, (monthlyFlowUsd.get(ym) ?? 0) + flow)
+      if (pct == null || !t.date || t.type !== 'earn') continue
+      if (/reconciliaci|cost-neutral/i.test(t.notes ?? '')) continue
+      const ym = t.date.slice(0, 7)
+      const usd = Number(t.qty) * Number(t.price_usd) * pct
+      monthlyEarnUsd.set(ym, (monthlyEarnUsd.get(ym) ?? 0) + usd)
     }
-  } else {
-    const { data: bucketTxs } = await admin
-      .from('transactions')
-      .select('movement_type, is_settlement, is_passive_income, amount, amount_usd, date, created_at')
-      .eq('investment_bucket_id', bucket.id)
-      .range(0, 49999)
 
-    for (const t of (bucketTxs ?? []) as { movement_type: string | null; is_settlement: boolean | null; is_passive_income: boolean | null; amount: number | null; amount_usd: number | null; date: string | null; created_at: string }[]) {
-      if (!t.date || t.amount == null || t.is_passive_income) continue
-      // Same created_at-bucketing rationale as the linked-portfolio branch above.
-      const ym = (t.created_at ?? t.date).slice(0, 7)
-      const usd = t.amount_usd != null ? Number(t.amount_usd) : Number(t.amount) / exchangeRate
-      let flow = 0
-      if (t.movement_type === 'expense') flow = usd
-      else if (t.movement_type === 'income' && t.is_settlement) flow = -usd
-      else continue
-      monthlyFlowUsd.set(ym, (monthlyFlowUsd.get(ym) ?? 0) + flow)
-    }
+    return buildEarnYieldRows(bucket, userId, currentYearMonth, exchangeRate, monthlyBalance, monthlyEarnUsd)
+  }
+
+  const monthlyFlowUsd = new Map<string, number>()
+  const { data: bucketTxs } = await admin
+    .from('transactions')
+    .select('movement_type, is_settlement, is_passive_income, amount, amount_usd, date, created_at')
+    .eq('investment_bucket_id', bucket.id)
+    .range(0, 49999)
+
+  for (const t of (bucketTxs ?? []) as { movement_type: string | null; is_settlement: boolean | null; is_passive_income: boolean | null; amount: number | null; amount_usd: number | null; date: string | null; created_at: string }[]) {
+    if (!t.date || t.amount == null || t.is_passive_income) continue
+    // Same created_at-bucketing rationale as the linked-portfolio branch above.
+    const ym = (t.created_at ?? t.date).slice(0, 7)
+    const usd = t.amount_usd != null ? Number(t.amount_usd) : Number(t.amount) / exchangeRate
+    let flow = 0
+    if (t.movement_type === 'expense') flow = usd
+    else if (t.movement_type === 'income' && t.is_settlement) flow = -usd
+    else continue
+    monthlyFlowUsd.set(ym, (monthlyFlowUsd.get(ym) ?? 0) + flow)
   }
 
   return buildSnapshotYieldRows(bucket, userId, currentYearMonth, exchangeRate, monthlyBalance, monthlyFlowUsd)
