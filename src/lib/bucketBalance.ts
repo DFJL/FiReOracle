@@ -89,6 +89,22 @@ export function computeBucketTotals(def: BucketDef, txs: BucketTxRow[]): BucketT
       else if (ciIncludes(cm.rendimientosConcepts))    rendimientos += amt
       else if (ciIncludes(cm.valorizacionConcepts))    passiveValuation += amt
       else if (ciIncludes(cm.liquidacionConcepts))     liquidaciones += amt
+    } else if (def.bucket_type === 'snapshot_based') {
+      // Mirrors classifyBucketTx's snapshot_based branch below — match by
+      // explicit link or by the bucket's own name. balance is meaningless
+      // here (snapshot_based buckets get it from account_balance_snapshots,
+      // never from this function) but deposits/liquidaciones/rendimientos
+      // are real: the only public.transactions rows that land here are
+      // manually-tagged entries and the yield-mirror rows computeYieldHistory
+      // writes. A crypto-linked bucket's real DCA/funding flow lives only in
+      // crypto.transactions and is never mirrored here — the caller adds it.
+      const linked = tx.investment_bucket_id === def.id || normalizeVendor(tx.vendor ?? '') === normalizeVendor(def.name ?? '')
+      if (!linked) continue
+      if (tx.expense_group === 'objetivos_financieros' && !tx.is_settlement) deposits += amt
+      else if (tx.is_settlement) liquidaciones += amt
+      else if (tx.is_passive_income && tx.movement_type === 'income') rendimientos += amt
+      else if (tx.is_passive_income) passiveValuation += amt
+      else if (tx.movement_type === 'expense') directSpend += amt
     } else if (def.bucket_type === 'vendor_based') {
       const txVendor = normalizeVendor(tx.vendor ?? '')
       const vendors = (def.vendors ?? []).map(v => normalizeVendor(v))

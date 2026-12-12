@@ -1,5 +1,6 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { createClient } from '@/lib/supabase/server'
+import { createClient as createSupabaseClient } from '@supabase/supabase-js'
 import { redirect } from 'next/navigation'
 import type { BucketData, BucketTx, BucketTxType } from './buckets'
 import { PortfolioView } from './PortfolioView'
@@ -313,24 +314,71 @@ export default async function InversionesPage() {
   // IBKR) get the ownership-%/live-sync panel instead of the manual form.
   const { data: cryptoLinkedBucketRows } = await admin
     .from('crypto_portfolio_links')
-    .select('bucket_id')
+    .select('bucket_id, portfolio_id, ownership_pct')
     .eq('user_id', user.id)
     .eq('is_active', true)
   const cryptoLinkedBucketIds = new Set((cryptoLinkedBucketRows ?? []).map(r => r.bucket_id))
+
+  // Real capital flow (DCA to/from another bucket, IBKR funding sells) for a
+  // crypto-linked bucket only ever lives in crypto.transactions — it's never
+  // mirrored into public.transactions, unlike the earn-based "rendimientos"
+  // computeBucketTotals picks up below. Deposits/liquidaciones tiles would
+  // otherwise always read $0.00 for every crypto-linked bucket, regardless
+  // of real DCA activity.
+  const cryptoFlowCrcByBucket: Record<string, { deposits: number; liquidaciones: number }> = {}
+  if (cryptoLinkedBucketRows && cryptoLinkedBucketRows.length > 0) {
+    const cryptoAdmin = createSupabaseClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.SUPABASE_SERVICE_ROLE_KEY!,
+      { auth: { autoRefreshToken: false, persistSession: false }, db: { schema: 'crypto' } }
+    )
+    const portfolioIds = [...new Set(cryptoLinkedBucketRows.map(r => r.portfolio_id))]
+    const { data: cryptoFlowTxs } = await cryptoAdmin
+      .from('transactions')
+      .select('portfolio_id, type, qty, price_usd, fee_usd, funds_bucket_id')
+      .in('portfolio_id', portfolioIds)
+      .range(0, 49999)
+
+    for (const link of cryptoLinkedBucketRows) {
+      const pct = Number(link.ownership_pct) / 100
+      let depositsUsd = 0, liquidacionesUsd = 0
+      for (const t of (cryptoFlowTxs ?? []) as { portfolio_id: string; type: string; qty: number; price_usd: number; fee_usd: number | null; funds_bucket_id: string | null }[]) {
+        if (t.portfolio_id !== link.portfolio_id) continue
+        const qty = Number(t.qty), price = Number(t.price_usd), fee = Number(t.fee_usd ?? 0)
+        if (t.type === 'transfer_in' || t.type === 'deposit') depositsUsd += (qty * price + fee) * pct
+        else if (t.type === 'transfer_out') liquidacionesUsd += (qty * price - fee) * pct
+        else if (t.type === 'sell' && t.funds_bucket_id) liquidacionesUsd += (qty * price - fee) * pct
+      }
+      const acc = cryptoFlowCrcByBucket[link.bucket_id] ?? { deposits: 0, liquidaciones: 0 }
+      acc.deposits += depositsUsd * exchangeRate.sell
+      acc.liquidaciones += liquidacionesUsd * exchangeRate.sell
+      cryptoFlowCrcByBucket[link.bucket_id] = acc
+    }
+  }
 
   // Compute bucket balances (current)
   const buckets: BucketData[] = (bucketRows ?? []).map(def => {
     if (def.bucket_type === 'snapshot_based') {
       const balance = snapshotBalances[def.id] ?? 0
+      // Rendimientos/valorización still come from public.transactions (the
+      // computeYieldHistory mirror + any manually-tagged entries) — only
+      // deposits/liquidaciones get the crypto.transactions flow added on top,
+      // since that's the one thing never mirrored there.
+      const totals = computeBucketTotals({ ...def, concept_map: def.concept_map as unknown as ConceptMap | null }, txs ?? [])
+      const flow = cryptoFlowCrcByBucket[def.id]
       return {
         key: def.id,
         name: def.name,
         industry: def.industry ?? '',
         color: def.color ?? '#888',
         vendors: [],
-        deposits: 0, liquidaciones: 0, rendimientos: 0,
-        passiveValuation: 0, markToMarketLoss: 0, directSpend: 0,
-        balance, valorizationNet: 0,
+        deposits: totals.deposits + (flow?.deposits ?? 0),
+        liquidaciones: totals.liquidaciones + (flow?.liquidaciones ?? 0),
+        rendimientos: totals.rendimientos,
+        passiveValuation: totals.passiveValuation,
+        markToMarketLoss: totals.markToMarketLoss,
+        directSpend: totals.directSpend,
+        balance, valorizationNet: totals.passiveValuation - totals.markToMarketLoss,
         balanceNative: snapshotBalanceNative[def.id] ?? undefined,
         balanceHistory: snapshotHistory[def.id] ?? [],
         positions: snapshotPositions[def.id] ?? [],
