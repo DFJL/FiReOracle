@@ -356,16 +356,33 @@ export default async function InversionesPage() {
     }
   }
 
+  // "Rendimientos" for a snapshot_based bucket must be the total-return
+  // number (yield_usd: balance-delta, includes unrealized price swings),
+  // never the computeYieldHistory mirror — that mirror now carries
+  // realized_income_usd for crypto-linked buckets (real earn-only passive
+  // income, for /progreso), a different number on purpose. Summed straight
+  // from investment_yield_history instead of through the mirror/
+  // computeBucketTotals round-trip, CRC-converted via each row's own
+  // exchange_rate (the rate at the time that month was computed, not
+  // today's).
+  const yieldUsdCrcByBucket: Record<string, number> = {}
+  for (const r of (yieldRows ?? []) as { bucket_id: string | null; yield_usd: number; exchange_rate: number }[]) {
+    if (!r.bucket_id) continue
+    yieldUsdCrcByBucket[r.bucket_id] = (yieldUsdCrcByBucket[r.bucket_id] ?? 0) + Number(r.yield_usd) * Number(r.exchange_rate)
+  }
+
   // Compute bucket balances (current)
   const buckets: BucketData[] = (bucketRows ?? []).map(def => {
     if (def.bucket_type === 'snapshot_based') {
       const balance = snapshotBalances[def.id] ?? 0
-      // Rendimientos/valorización still come from public.transactions (the
-      // computeYieldHistory mirror + any manually-tagged entries) — only
-      // deposits/liquidaciones get the crypto.transactions flow added on top,
-      // since that's the one thing never mirrored there.
+      // Deposits/liquidaciones still come from public.transactions (manually-
+      // tagged entries) plus the crypto.transactions flow added on top, since
+      // that's the one thing never mirrored there. Rendimientos comes
+      // straight from investment_yield_history (yieldUsdCrcByBucket above),
+      // not from this mirror-derived total.
       const totals = computeBucketTotals({ ...def, concept_map: def.concept_map as unknown as ConceptMap | null }, txs ?? [])
       const flow = cryptoFlowCrcByBucket[def.id]
+      const rendimientoCrc = yieldUsdCrcByBucket[def.id] ?? 0
       return {
         key: def.id,
         name: def.name,
@@ -374,11 +391,11 @@ export default async function InversionesPage() {
         vendors: [],
         deposits: totals.deposits + (flow?.deposits ?? 0),
         liquidaciones: totals.liquidaciones + (flow?.liquidaciones ?? 0),
-        rendimientos: totals.rendimientos,
-        passiveValuation: totals.passiveValuation,
+        rendimientos: 0,
+        passiveValuation: rendimientoCrc,
         markToMarketLoss: totals.markToMarketLoss,
         directSpend: totals.directSpend,
-        balance, valorizationNet: totals.passiveValuation - totals.markToMarketLoss,
+        balance, valorizationNet: rendimientoCrc - totals.markToMarketLoss,
         balanceNative: snapshotBalanceNative[def.id] ?? undefined,
         balanceHistory: snapshotHistory[def.id] ?? [],
         positions: snapshotPositions[def.id] ?? [],

@@ -1479,6 +1479,7 @@ export type Database = {
           id: string
           invested_usd: number
           product_name: string
+          realized_income_usd: number | null
           source: string
           user_id: string
           year_month: string
@@ -1493,6 +1494,7 @@ export type Database = {
           id?: string
           invested_usd?: number
           product_name: string
+          realized_income_usd?: number | null
           source?: string
           user_id: string
           year_month: string
@@ -1506,6 +1508,7 @@ export type Database = {
           id?: string
           invested_usd?: number
           product_name?: string
+          realized_income_usd?: number | null
           source?: string
           user_id?: string
           year_month?: string

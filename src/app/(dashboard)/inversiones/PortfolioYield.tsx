@@ -73,6 +73,20 @@ export function PortfolioYield({ rows, exchangeRate, rentalAssets }: Props) {
 
   const rangeLabel = rangeMonths === 0 ? 'todo' : `${rangeMonths}m`
 
+  // A single month of history is too little to multiply by 12 — a bucket
+  // with a gap in its snapshot history (e.g. one missing monthly balance)
+  // can end up with just one yield_usd row, and extrapolating that one
+  // noisy month to a full year produces nonsense (a few hundred dollars of
+  // mixed price-swing + cash-flow accounting on a small base turning into a
+  // triple-digit "annualized" return). Below this threshold, show the plain
+  // unannualized return over whatever window actually has data instead.
+  const MIN_MONTHS_TO_ANNUALIZE = 2
+  function moneyWeightedReturn(totalUsd: number, avgInvestedUsd: number, months: number): number {
+    if (avgInvestedUsd <= 0 || months <= 0) return 0
+    const periodPct = (totalUsd / avgInvestedUsd) * 100
+    return months < MIN_MONTHS_TO_ANNUALIZE ? periodPct : periodPct * (12 / months)
+  }
+
   // Summary cards — only products with yield data in the selected range.
   // Money-weighted real return, not a compounded average of monthly %s:
   // total $ earned over the window ÷ average capital invested over that
@@ -89,9 +103,7 @@ export function PortfolioYield({ rows, exchangeRate, rentalAssets }: Props) {
     const avgInvestedUsd = monthsWithData > 0
       ? pr.reduce((s, r) => s + r.invested_usd, 0) / monthsWithData
       : 0
-    const ann = avgInvestedUsd > 0 && monthsWithData > 0
-      ? (totalUsd / avgInvestedUsd) * (12 / monthsWithData) * 100
-      : 0
+    const ann = moneyWeightedReturn(totalUsd, avgInvestedUsd, monthsWithData)
     const lastRow = [...pr].reverse().find(r => r.invested_usd > 0)
     return { name, ann, totalUsd, avgInvestedUsd, lastInvestedUsd: lastRow?.invested_usd ?? 0, months: monthsWithData }
   }).filter(s => s.months > 0)
@@ -104,9 +116,7 @@ export function PortfolioYield({ rows, exchangeRate, rentalAssets }: Props) {
   const totalInvested = summaries.reduce((s, r) => s + r.avgInvestedUsd, 0)
   const blendedTotalUsd = summaries.reduce((s, r) => s + r.totalUsd, 0)
   const blendedMonths = Math.max(...summaries.map(s => s.months), 0)
-  const blendedAnn = totalInvested > 0 && blendedMonths > 0
-    ? (blendedTotalUsd / totalInvested) * (12 / blendedMonths) * 100
-    : 0
+  const blendedAnn = moneyWeightedReturn(blendedTotalUsd, totalInvested, blendedMonths)
 
   // Real estate has no monthly yield history (equity/cap-rate data is a
   // single current snapshot, not a time series) — pro-rate its already-
@@ -128,7 +138,7 @@ export function PortfolioYield({ rows, exchangeRate, rentalAssets }: Props) {
   const combinedInvested = totalInvested + rentalSummaries.reduce((s, r) => s + r.avgInvestedUsd, 0)
   const combinedTotalUsd = blendedTotalUsd + rentalSummaries.reduce((s, r) => s + r.totalUsd, 0)
   const combinedAnn = combinedInvested > 0 && blendedMonths > 0
-    ? (combinedTotalUsd / combinedInvested) * (12 / blendedMonths) * 100
+    ? moneyWeightedReturn(combinedTotalUsd, combinedInvested, blendedMonths)
     : blendedAnn
 
   // displayEntries folds the real-estate row (when toggled on) into the
