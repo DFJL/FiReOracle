@@ -58,8 +58,9 @@ REGLAS:
 - Un estado de TARJETA DE CRÉDITO real solo tiene cargos a comercios bajo el número/nombre de esa tarjeta — NUNCA incluye movimientos de SINPE Móvil, transferencias entre cuentas, depósitos ni retiros de cajero, porque esos son exclusivos de una cuenta bancaria (corriente/ahorros) pagada con tarjeta de DÉBITO, no de crédito.
 - Si el documento trae CUALQUIER línea de SINPE, transferencia, depósito o retiro de cajero, o se titula "estado de cuenta bancaria"/"cuenta(s) bancaria(s)" en vez de tarjeta de crédito, es un estado de CUENTA BANCARIA (débito) — respondé transactions: [] aunque algunas líneas parezcan compras, porque esas compras se hicieron con tarjeta de débito, no la de crédito que estás procesando.
 - Si el documento NO es en realidad un estado de cuenta de tarjeta de crédito (ej. es un estado de cuenta bancaria regular, sin cargos de compra), respondé con transactions vacío en vez de inventar líneas.
+- Buscá en el documento la fecha de corte/cierre del estado (ej. "Fecha de corte: 10/01/2027", "Corte: 10 Ene 2027", encabezado "Enero 2027") y agregá un campo top-level "statement_month" con el nombre de ESE mes en español, mayúscula inicial (ej. "Enero") — no el mes de las compras individuales. Si no la encontrás, omití el campo.
 FORMATO — respondé SOLO con JSON:
-{"transactions":[{"date":"2026-11-03","vendor":"Automercado Plaza","concept":"Compra supermercado","amount":21960,"currency":"CRC","type":"gasto","category_code":"FOOD_MARKET"}]}
+{"statement_month":"Enero","transactions":[{"date":"2026-11-03","vendor":"Automercado Plaza","concept":"Compra supermercado","amount":21960,"currency":"CRC","type":"gasto","category_code":"FOOD_MARKET"}]}
 Si no encontrás ninguna línea de cargo: {"transactions":[]}`
 
 export async function extractStatementRows(
@@ -97,8 +98,9 @@ export async function extractStatementRows(
     const raw = aiRes.content[0]?.type === 'text' ? aiRes.content[0].text.trim() : ''
     const match = raw.match(/\{[\s\S]*\}/)
     if (!match) return []
-    const parsed = JSON.parse(match[0]) as { transactions?: Record<string, unknown>[] }
+    const parsed = JSON.parse(match[0]) as { transactions?: Record<string, unknown>[]; statement_month?: string }
     if (!Array.isArray(parsed.transactions)) return []
+    const detectedLabel = typeof parsed.statement_month === 'string' ? parsed.statement_month : ''
     return parsed.transactions
       .map((t): ImportDraftRow => ({
         date:        typeof t.date === 'string' ? t.date : today,
@@ -112,7 +114,7 @@ export async function extractStatementRows(
         suggested_envelope_id: '',
         is_credit:   t.type === 'ingreso',
         excluded:    t.type === 'ingreso',
-        statement_label: '',
+        statement_label: detectedLabel,
       }))
       .filter(r => r.amount > 0)
   } catch (err) {

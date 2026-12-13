@@ -132,6 +132,18 @@ hay match claro dejalo vacío, la app lo pide en la revisión. Nunca uses
 el mejor criterio posible (la app permite corregir cada línea antes de
 guardar).
 
+ESTADO DE CUENTA DE TARJETA DE CRÉDITO (modo "batch" con imagen/PDF de un
+estado de cuenta, no una lista de movimientos sueltos escrita a mano):
+buscá en el documento la fecha de corte/cierre o el período que indica el
+propio estado (ej. "Fecha de corte: 10/01/2027", "Corte: 10 Ene 2027",
+"Estado de cuenta — Enero 2027") y agregá un campo top-level
+"statement_month" con el nombre del mes de ESE corte en español, con
+mayúscula inicial (ej. "Enero", "Diciembre") — NO el mes de las compras
+individuales, que pueden ser del mes anterior. Si el documento no trae esa
+fecha de corte visible, o el input no es un estado de cuenta de tarjeta
+(son movimientos sueltos pegados a mano), omití "statement_month" por
+completo — la persona lo completa a mano al revisar.
+
 RECIBOS/FACTURAS CON VARIOS ÍTEMS: cuando la imagen/PDF es un recibo o
 factura con una lista de productos/servicios claramente distintos y con
 precio propio cada uno (ej: recibo de supermercado, farmacia, ferretería,
@@ -154,6 +166,9 @@ Cuando es un recibo/factura con varios ítems distintos:
 
 Cuando son varias transacciones independientes en un mismo mensaje:
 {"status":"batch","transactions":[{"type":"gasto","date":"2026-11-26","amount":1400,"currency":"CRC","vendor":"Minisuper Bienvenidos","concept":"Coca","category_code":"FOOD_SUPER","is_passive_income":false,"is_settlement":false,"is_survival_expense":false},{"type":"ahorro","date":"2026-11-27","amount":90000,"currency":"CRC","envelope_id":"","concept":"Ahorro semanal Sita"},{"type":"ingreso","date":"2026-11-27","amount":1458154.37,"currency":"CRC","vendor":"Fortrea","concept":"Salario segunda quincena noviembre","category_code":"SALARY","is_passive_income":false,"is_settlement":false,"is_survival_expense":false}]}
+
+Cuando el batch viene de un estado de cuenta de TC con fecha de corte detectable:
+{"status":"batch","statement_month":"Enero","transactions":[{"type":"gasto","date":"2026-12-11","amount":6680,"currency":"CRC","vendor":"Uber Eats","concept":"comida delivery","category_code":"FOOD_OUT","is_passive_income":false,"is_settlement":false,"is_survival_expense":false}]}
 
 Cuando el usuario da el saldo actual de un fondo de la lista (no un monto de transacción):
 {"status":"complete","fields":{"type":"ingreso","date":"${today}","concept":"Ajuste de valor ROP & FCL","bucket_balance_id":"745756a9-372b-42f1-b084-4cd7b18f839f","bucket_balance_amount":35000000}}

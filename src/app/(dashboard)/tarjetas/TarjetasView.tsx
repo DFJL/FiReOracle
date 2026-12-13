@@ -457,9 +457,11 @@ function ImportStatementPanel({
       const data = await res.json() as {
         status: string
         transactions?: Record<string, unknown>[]
+        statement_month?: string
         message?: string
       }
       if (data.status === 'batch' && Array.isArray(data.transactions)) {
+        const detectedLabel = typeof data.statement_month === 'string' ? data.statement_month : ''
         const parsed: ImportRow[] = data.transactions
           .map((t): ImportRow => ({
             date: typeof t.date === 'string' ? t.date : today(),
@@ -473,7 +475,7 @@ function ImportStatementPanel({
             suggested_envelope_id: '',
             is_credit: t.type === 'ingreso',
             excluded: t.type === 'ingreso',
-            statement_label: '',
+            statement_label: detectedLabel,
           }))
           .filter(r => r.amount > 0)
         if (parsed.length === 0) { setParseError('No se detectaron líneas. Probá con más texto o revisá el archivo.'); setParsing(false); return }
