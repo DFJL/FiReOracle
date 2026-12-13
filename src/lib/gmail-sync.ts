@@ -111,6 +111,7 @@ export async function extractStatementRows(
         suggested_envelope_id: '',
         is_credit:   t.type === 'ingreso',
         excluded:    t.type === 'ingreso',
+        statement_label: '',
       }))
       .filter(r => r.amount > 0)
   } catch (err) {

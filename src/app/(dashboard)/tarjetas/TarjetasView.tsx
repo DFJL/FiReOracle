@@ -302,6 +302,10 @@ type ImportRow = {
   suggested_envelope_id: string
   excluded: boolean
   is_credit: boolean
+  // Free-text grouping label (e.g. "Corte 10-ene") — purely a review-panel
+  // organizer so rows from different statements can sit in the same draft
+  // without getting mixed up; never sent to addCreditCardCharge.
+  statement_label: string
 }
 
 function timeAgo(iso: string): string {
@@ -463,6 +467,7 @@ function ImportStatementPanel({
             suggested_envelope_id: '',
             is_credit: t.type === 'ingreso',
             excluded: t.type === 'ingreso',
+            statement_label: '',
           }))
           .filter(r => r.amount > 0)
         if (parsed.length === 0) { setParseError('No se detectaron líneas. Probá con más texto o revisá el archivo.'); setParsing(false); return }
@@ -621,53 +626,89 @@ function ImportStatementPanel({
             <input type="number" step="any" placeholder="Tipo de cambio USD→CRC (aplica a todas las líneas en $)"
               value={fxRate} onChange={e => setFxRate(e.target.value)} className={`w-full ${inp}`} />
           )}
-          <div className="space-y-1.5 max-h-[50vh] overflow-y-auto pr-0.5">
-            {rows.map((r, i) => (
-              <div key={i} className={`rounded-lg border p-2 space-y-1 ${r.excluded ? 'border-white/[0.04] opacity-40' : 'border-white/[0.08] bg-white/[0.02]'}`}>
-                <div className="flex items-center gap-1.5">
-                  <input type="checkbox" checked={!r.excluded} onChange={e => updateRow(i, { excluded: !e.target.checked })} />
-                  <input type="date" value={r.date} onChange={e => updateRow(i, { date: e.target.value, aguinaldo_id: '' })}
-                    className="w-[108px] shrink-0 bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200" />
-                  <input type="text" value={r.vendor} onChange={e => updateRow(i, { vendor: e.target.value })}
-                    placeholder="Comercio" className="flex-1 min-w-0 bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200" />
-                  <input type="number" step="any" value={r.amount || ''} onChange={e => updateRow(i, { amount: parseFloat(e.target.value) || 0 })}
-                    className="w-20 shrink-0 bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200" />
-                  <span className="text-[9px] text-zinc-600 w-3 shrink-0">{r.currency === 'USD' ? '$' : '₡'}</span>
-                  <button type="button" onClick={() => removeRow(i)} title="Eliminar esta línea del borrador"
-                    className="shrink-0 text-zinc-600 hover:text-rose-400">
-                    <Trash2 size={11} />
-                  </button>
-                </div>
-                <div className="flex gap-1.5">
-                  <select value={r.category_code} onChange={e => updateRow(i, { category_code: e.target.value })}
-                    className="flex-1 bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200">
-                    <option value="">Categoría…</option>
-                    {categories.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
-                  </select>
-                  {(() => {
-                    const rowYear = aguinaldoYearFor(r.date)
-                    const rowOptions = aguinaldoOptions.filter(a => a.year === rowYear)
-                    return rowOptions.length > 0 && (
-                      <select value={r.aguinaldo_id} onChange={e => updateRow(i, { aguinaldo_id: e.target.value })}
-                        className="flex-1 bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200">
-                        <option value="">Sin aguinaldo</option>
-                        {rowOptions.map(a => <option key={a.id} value={a.id}>🎁 {a.year} · {a.label}</option>)}
-                      </select>
-                    )
-                  })()}
-                </div>
-                <select value={r.suggested_envelope_id} onChange={e => updateRow(i, { suggested_envelope_id: e.target.value })}
-                  className="w-full bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200">
-                  <option value="">💭 Sobre sugerido (opcional)</option>
-                  {leafEnvelopes.map(e => (
-                    <option key={e.id} value={e.id}>{e.displayName}{e.custodio ? ` (${e.custodio})` : ''}</option>
-                  ))}
-                </select>
-                {r.is_credit && (
-                  <p className="text-[8px] text-amber-400">Detectado como abono/crédito — excluido por defecto, revisalo manualmente.</p>
-                )}
-              </div>
-            ))}
+          <div className="space-y-2.5 max-h-[50vh] overflow-y-auto pr-0.5">
+            {(() => {
+              // Groups rows by statement_label purely for review — a free-text
+              // tag so lines staged from different cortes/estados de cuenta
+              // can share one draft without getting mixed up visually. Keyed
+              // by the group's first row index (stable while typing) rather
+              // than by the label itself, which changes on every keystroke.
+              const groupOrder: string[] = []
+              const groupIndices = new Map<string, number[]>()
+              rows.forEach((r, i) => {
+                const label = r.statement_label || 'Sin agrupar'
+                if (!groupIndices.has(label)) { groupIndices.set(label, []); groupOrder.push(label) }
+                groupIndices.get(label)!.push(i)
+              })
+              function renameGroup(oldLabel: string, newLabel: string) {
+                const indices = groupIndices.get(oldLabel) ?? []
+                updateRows(rs => rs ? rs.map((r, idx) => indices.includes(idx) ? { ...r, statement_label: newLabel } : r) : rs)
+              }
+              return groupOrder.map(label => {
+                const indices = groupIndices.get(label)!
+                return (
+                  <div key={indices[0]} className="space-y-1.5">
+                    <input
+                      type="text"
+                      defaultValue={label === 'Sin agrupar' ? '' : label}
+                      placeholder="Sin agrupar — escribí un estado de cuenta (ej. Corte 10-ene) para todas estas líneas"
+                      onBlur={e => { const v = e.target.value.trim(); if (v !== (label === 'Sin agrupar' ? '' : label)) renameGroup(label, v) }}
+                      onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }}
+                      className="w-full bg-transparent border-b border-white/[0.08] px-1 py-1 text-[9px] font-black text-zinc-500 uppercase tracking-wider focus:outline-none focus:border-[#a3e635]/40 focus:text-zinc-300"
+                    />
+                    {indices.map(i => {
+                      const r = rows[i]
+                      return (
+                        <div key={i} className={`rounded-lg border p-2 space-y-1 ${r.excluded ? 'border-white/[0.04] opacity-40' : 'border-white/[0.08] bg-white/[0.02]'}`}>
+                          <div className="flex items-center gap-1.5">
+                            <input type="checkbox" checked={!r.excluded} onChange={e => updateRow(i, { excluded: !e.target.checked })} />
+                            <input type="date" value={r.date} onChange={e => updateRow(i, { date: e.target.value, aguinaldo_id: '' })}
+                              className="w-[108px] shrink-0 bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200" />
+                            <input type="text" value={r.vendor} onChange={e => updateRow(i, { vendor: e.target.value })}
+                              placeholder="Comercio" className="flex-1 min-w-0 bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200" />
+                            <input type="number" step="any" value={r.amount || ''} onChange={e => updateRow(i, { amount: parseFloat(e.target.value) || 0 })}
+                              className="w-20 shrink-0 bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200" />
+                            <span className="text-[9px] text-zinc-600 w-3 shrink-0">{r.currency === 'USD' ? '$' : '₡'}</span>
+                            <button type="button" onClick={() => removeRow(i)} title="Eliminar esta línea del borrador"
+                              className="shrink-0 text-zinc-600 hover:text-rose-400">
+                              <Trash2 size={11} />
+                            </button>
+                          </div>
+                          <div className="flex gap-1.5">
+                            <select value={r.category_code} onChange={e => updateRow(i, { category_code: e.target.value })}
+                              className="flex-1 bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200">
+                              <option value="">Categoría…</option>
+                              {categories.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
+                            </select>
+                            {(() => {
+                              const rowYear = aguinaldoYearFor(r.date)
+                              const rowOptions = aguinaldoOptions.filter(a => a.year === rowYear)
+                              return rowOptions.length > 0 && (
+                                <select value={r.aguinaldo_id} onChange={e => updateRow(i, { aguinaldo_id: e.target.value })}
+                                  className="flex-1 bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200">
+                                  <option value="">Sin aguinaldo</option>
+                                  {rowOptions.map(a => <option key={a.id} value={a.id}>🎁 {a.year} · {a.label}</option>)}
+                                </select>
+                              )
+                            })()}
+                          </div>
+                          <select value={r.suggested_envelope_id} onChange={e => updateRow(i, { suggested_envelope_id: e.target.value })}
+                            className="w-full bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200">
+                            <option value="">💭 Sobre sugerido (opcional)</option>
+                            {leafEnvelopes.map(e => (
+                              <option key={e.id} value={e.id}>{e.displayName}{e.custodio ? ` (${e.custodio})` : ''}</option>
+                            ))}
+                          </select>
+                          {r.is_credit && (
+                            <p className="text-[8px] text-amber-400">Detectado como abono/crédito — excluido por defecto, revisalo manualmente.</p>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )
+              })
+            })()}
           </div>
           {parseError && <p className="text-[9px] text-rose-400">{parseError}</p>}
           <div className="flex gap-2">

@@ -337,6 +337,10 @@ export type ImportDraftRow = {
   suggested_envelope_id: string
   excluded: boolean
   is_credit: boolean
+  // Free-text grouping label (e.g. "Corte 10-ene") so rows staged from
+  // different statements can sit in the same draft without mixing —
+  // review-panel organization only, never sent to addCreditCardCharge.
+  statement_label: string
 }
 
 export async function getImportDraft(accountId: string): Promise<{ rows: ImportDraftRow[]; updated_at: string; source: string } | null> {
