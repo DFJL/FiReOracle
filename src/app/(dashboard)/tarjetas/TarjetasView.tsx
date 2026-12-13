@@ -299,6 +299,11 @@ type ImportRow = {
   currency: 'CRC' | 'USD'
   category_code: string
   aguinaldo_id: string
+  // Non-empty overrides aguinaldo_id — splits this one charge across several
+  // aguinaldo categories (e.g. a shirt for yourself + one gifted to someone
+  // else), each getting its own bitácora line on confirm, all linked to the
+  // same transaction.
+  aguinaldo_splits: { allocation_id: string; amount: number; description?: string }[]
   suggested_envelope_id: string
   excluded: boolean
   is_credit: boolean
@@ -464,6 +469,7 @@ function ImportStatementPanel({
             currency: t.currency === 'USD' ? 'USD' : 'CRC',
             category_code: typeof t.category_code === 'string' ? t.category_code : '',
             aguinaldo_id: '',
+            aguinaldo_splits: [],
             suggested_envelope_id: '',
             is_credit: t.type === 'ingreso',
             excluded: t.type === 'ingreso',
@@ -487,6 +493,49 @@ function ImportStatementPanel({
 
   function removeRow(i: number) {
     updateRows(rs => rs ? rs.filter((_, idx) => idx !== i) : rs)
+  }
+
+  // Splitting a charge across aguinaldo categories: starts from the row's
+  // single aguinaldo pick (if any) plus one blank line, each defaulting to
+  // half the charge — adjusted by hand from there. Clearing it goes back to
+  // the single-select UI with nothing picked, rather than guessing.
+  function startSplit(i: number) {
+    updateRows(rs => {
+      if (!rs) return rs
+      const r = rs[i]
+      if (!r) return rs
+      const half = Math.round(r.amount / 2)
+      return rs.map((row, idx) => idx === i ? {
+        ...row,
+        aguinaldo_id: '',
+        aguinaldo_splits: [
+          { allocation_id: row.aguinaldo_id, amount: half },
+          { allocation_id: '', amount: row.amount - half },
+        ],
+      } : row)
+    })
+  }
+
+  function cancelSplit(i: number) {
+    updateRow(i, { aguinaldo_splits: [] })
+  }
+
+  function updateSplitLine(i: number, splitIdx: number, patch: Partial<{ allocation_id: string; amount: number; description?: string }>) {
+    updateRows(rs => rs ? rs.map((r, idx) => idx === i
+      ? { ...r, aguinaldo_splits: r.aguinaldo_splits.map((sp, si) => si === splitIdx ? { ...sp, ...patch } : sp) }
+      : r) : rs)
+  }
+
+  function addSplitLine(i: number) {
+    updateRows(rs => rs ? rs.map((r, idx) => idx === i
+      ? { ...r, aguinaldo_splits: [...r.aguinaldo_splits, { allocation_id: '', amount: 0 }] }
+      : r) : rs)
+  }
+
+  function removeSplitLine(i: number, splitIdx: number) {
+    updateRows(rs => rs ? rs.map((r, idx) => idx === i
+      ? { ...r, aguinaldo_splits: r.aguinaldo_splits.filter((_, si) => si !== splitIdx) }
+      : r) : rs)
   }
 
   function discardAll() {
@@ -513,6 +562,7 @@ function ImportStatementPanel({
         exchange_rate: r.currency === 'USD' ? parseFloat(fxRate) : undefined,
         category_code: r.category_code || undefined,
         aguinaldo_allocation_id: r.aguinaldo_id || undefined,
+        aguinaldo_splits: r.aguinaldo_splits.length > 0 ? r.aguinaldo_splits : undefined,
         suggested_envelope_id: r.suggested_envelope_id || undefined,
         force,
       }))
@@ -535,6 +585,7 @@ function ImportStatementPanel({
         amount: row.amount, currency_code: row.currency,
         exchange_rate: row.currency === 'USD' ? parseFloat(fxRate) : undefined,
         category_code: row.category_code || undefined, aguinaldo_allocation_id: row.aguinaldo_id || undefined,
+        aguinaldo_splits: row.aguinaldo_splits.length > 0 ? row.aguinaldo_splits : undefined,
         suggested_envelope_id: row.suggested_envelope_id || undefined,
         force: true,
       })
@@ -683,15 +734,61 @@ function ImportStatementPanel({
                             {(() => {
                               const rowYear = aguinaldoYearFor(r.date)
                               const rowOptions = aguinaldoOptions.filter(a => a.year === rowYear)
-                              return rowOptions.length > 0 && (
-                                <select value={r.aguinaldo_id} onChange={e => updateRow(i, { aguinaldo_id: e.target.value })}
-                                  className="flex-1 bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200">
-                                  <option value="">Sin aguinaldo</option>
-                                  {rowOptions.map(a => <option key={a.id} value={a.id}>🎁 {a.year} · {a.label}</option>)}
-                                </select>
+                              if (rowOptions.length === 0 || r.aguinaldo_splits.length > 0) return null
+                              return (
+                                <>
+                                  <select value={r.aguinaldo_id} onChange={e => updateRow(i, { aguinaldo_id: e.target.value })}
+                                    className="flex-1 bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200">
+                                    <option value="">Sin aguinaldo</option>
+                                    {rowOptions.map(a => <option key={a.id} value={a.id}>🎁 {a.year} · {a.label}</option>)}
+                                  </select>
+                                  <button type="button" onClick={() => startSplit(i)} title="Partir este cargo entre varias categorías de aguinaldo"
+                                    className="shrink-0 px-2 rounded bg-white/[0.04] text-zinc-500 hover:text-[#a3e635] text-[9px] font-black">
+                                    Partir
+                                  </button>
+                                </>
                               )
                             })()}
                           </div>
+                          {r.aguinaldo_splits.length > 0 && (() => {
+                            const rowYear = aguinaldoYearFor(r.date)
+                            const rowOptions = aguinaldoOptions.filter(a => a.year === rowYear)
+                            const splitTotal = r.aguinaldo_splits.reduce((s, sp) => s + (sp.amount || 0), 0)
+                            const remaining = r.amount - splitTotal
+                            return (
+                              <div className="space-y-1 rounded-lg border border-[#a3e635]/20 bg-[#a3e635]/[0.03] p-1.5">
+                                <div className="flex items-center justify-between">
+                                  <p className="text-[8px] font-black text-[#a3e635] uppercase tracking-wider">Cargo partido en aguinaldo</p>
+                                  <button type="button" onClick={() => cancelSplit(i)} className="text-[8px] text-zinc-600 hover:text-rose-400">
+                                    Quitar partición
+                                  </button>
+                                </div>
+                                {r.aguinaldo_splits.map((sp, si) => (
+                                  <div key={si} className="flex items-center gap-1">
+                                    <select value={sp.allocation_id} onChange={e => updateSplitLine(i, si, { allocation_id: e.target.value })}
+                                      className="flex-1 bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200">
+                                      <option value="">Elegí categoría…</option>
+                                      {rowOptions.map(a => <option key={a.id} value={a.id}>🎁 {a.label}</option>)}
+                                    </select>
+                                    <input type="number" step="any" value={sp.amount || ''}
+                                      onChange={e => updateSplitLine(i, si, { amount: parseFloat(e.target.value) || 0 })}
+                                      className="w-20 shrink-0 bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200" />
+                                    <button type="button" onClick={() => removeSplitLine(i, si)} className="shrink-0 text-zinc-600 hover:text-rose-400">
+                                      <Trash2 size={11} />
+                                    </button>
+                                  </div>
+                                ))}
+                                <div className="flex items-center justify-between">
+                                  <button type="button" onClick={() => addSplitLine(i)} className="text-[9px] font-black text-zinc-500 hover:text-[#a3e635]">
+                                    + línea
+                                  </button>
+                                  <span className={`text-[9px] font-bold tabular-nums ${Math.abs(remaining) < 1 ? 'text-zinc-600' : 'text-amber-400'}`}>
+                                    {Math.abs(remaining) < 1 ? '✓ cuadra' : `falta asignar ${remaining.toLocaleString('es-CR')}`}
+                                  </span>
+                                </div>
+                              </div>
+                            )
+                          })()}
                           <select value={r.suggested_envelope_id} onChange={e => updateRow(i, { suggested_envelope_id: e.target.value })}
                             className="w-full bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200">
                             <option value="">💭 Sobre sugerido (opcional)</option>

@@ -42,6 +42,13 @@ export type AddCreditCardChargeInput = {
   category_code?: string
   notes?: string
   aguinaldo_allocation_id?: string  // optional: also logs this charge in the aguinaldo bitácora, linked back to the tx (no double-booking on re-import)
+  // One charge covering several aguinaldo categories (e.g. one PULL&BEAR
+  // charge = a shirt for yourself + a shirt gifted to someone else). Each
+  // split gets its own bitácora line, all pointing at the same tx — nothing
+  // stops two bitácora rows sharing a linked_transaction_id. Takes priority
+  // over aguinaldo_allocation_id when non-empty (a charge is split OR
+  // single-tagged, never both). Amounts must add up to `amount` (±1 unit).
+  aguinaldo_splits?: { allocation_id: string; amount: number; description?: string }[]
   suggested_envelope_id?: string    // optional: which sobre/subsobre this will likely be paid from — a hint only, doesn't move money
   force?: boolean           // skip the duplicate check (user already confirmed it's not a dupe)
 }
@@ -107,6 +114,7 @@ export async function addCreditCardCharge(input: AddCreditCardChargeInput): Prom
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { error: 'No autenticado' }
+  const userId = user.id // captured so a nested closure doesn't lose TS's null-check narrowing of `user`
   if (!input.amount || input.amount <= 0) return { error: 'Monto inválido' }
   if (input.currency_code === 'USD' && !input.exchange_rate) return { error: 'Falta el tipo de cambio' }
 
@@ -153,27 +161,38 @@ export async function addCreditCardCharge(input: AddCreditCardChargeInput): Prom
   })
   if (result.error) return { error: result.error }
 
-  if (input.aguinaldo_allocation_id && result.id) {
-    // Guard against a stale picker (page left open across the Dec 1 cutoff,
-    // or a row whose date got edited after the aguinaldo tag was picked):
-    // refuse the tag rather than silently filing it under the wrong cycle.
+  // Guards against a stale picker (page left open across the Dec 1 cutoff,
+  // or a row whose date got edited after the aguinaldo tag was picked) and
+  // links/creates one bitácora line — shared by the single-tag path and by
+  // each line of a split charge.
+  async function tagAguinaldo(allocationId: string, amount: number, description: string): Promise<{ error: string | null }> {
     const { data: allocation } = await admin
       .from('aguinaldo_allocations')
       .select('year')
-      .eq('id', input.aguinaldo_allocation_id)
+      .eq('id', allocationId)
       .maybeSingle()
     if (allocation && allocation.year !== aguinaldoYearFor(input.date)) {
+      return { error: `la fecha ${input.date} pertenece al ciclo ${aguinaldoYearFor(input.date)}, no al ${allocation.year} de esa asignación` }
+    }
+    return linkOrCreateAguinaldoItem(admin, userId, allocationId, input.date, description, amount, input.currency_code, result.id as string)
+  }
+
+  const nativeAmount = isUSD ? input.amount : crcAmount
+
+  if (input.aguinaldo_splits && input.aguinaldo_splits.length > 0 && result.id) {
+    const splitTotal = input.aguinaldo_splits.reduce((s, sp) => s + sp.amount, 0)
+    if (Math.abs(splitTotal - nativeAmount) > 1) {
       return {
-        error: `Transacción creada (₡${crcAmount.toLocaleString('es-CR')}), pero NO se etiquetó en aguinaldo: la fecha ${input.date} pertenece al ciclo ${aguinaldoYearFor(input.date)}, no al ${allocation.year} de esa asignación.`,
+        error: `Transacción creada (₡${crcAmount.toLocaleString('es-CR')}), pero NO se partió en aguinaldo: las líneas suman ${splitTotal.toLocaleString('es-CR')} y el cargo es ${nativeAmount.toLocaleString('es-CR')}.`,
         id: result.id,
       }
     }
-
-    const nativeAmount = isUSD ? input.amount : crcAmount
-    const { error: aguErr } = await linkOrCreateAguinaldoItem(
-      admin, user.id, input.aguinaldo_allocation_id, input.date,
-      input.concept || input.vendor, nativeAmount, input.currency_code, result.id,
-    )
+    for (const split of input.aguinaldo_splits) {
+      const { error: aguErr } = await tagAguinaldo(split.allocation_id, split.amount, split.description || input.concept || input.vendor)
+      if (aguErr) return { error: `Transacción creada, pero falló una línea de la bitácora de aguinaldo: ${aguErr}`, id: result.id }
+    }
+  } else if (input.aguinaldo_allocation_id && result.id) {
+    const { error: aguErr } = await tagAguinaldo(input.aguinaldo_allocation_id, nativeAmount, input.concept || input.vendor)
     if (aguErr) return { error: `Transacción creada, pero falló el registro en bitácora de aguinaldo: ${aguErr}`, id: result.id }
   }
 
@@ -334,6 +353,9 @@ export type ImportDraftRow = {
   currency: 'CRC' | 'USD'
   category_code: string
   aguinaldo_id: string
+  // Non-empty overrides aguinaldo_id — one charge split across several
+  // aguinaldo categories, each getting its own bitácora line on confirm.
+  aguinaldo_splits: { allocation_id: string; amount: number; description?: string }[]
   suggested_envelope_id: string
   excluded: boolean
   is_credit: boolean

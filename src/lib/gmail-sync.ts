@@ -108,6 +108,7 @@ export async function extractStatementRows(
         currency:    t.currency === 'USD' ? 'USD' : 'CRC',
         category_code: typeof t.category_code === 'string' ? t.category_code : '',
         aguinaldo_id: '',
+        aguinaldo_splits: [],
         suggested_envelope_id: '',
         is_credit:   t.type === 'ingreso',
         excluded:    t.type === 'ingreso',
