@@ -564,6 +564,7 @@ function ImportStatementPanel({
         aguinaldo_allocation_id: r.aguinaldo_id || undefined,
         aguinaldo_splits: r.aguinaldo_splits.length > 0 ? r.aguinaldo_splits : undefined,
         suggested_envelope_id: r.suggested_envelope_id || undefined,
+        statement_label: r.statement_label || undefined,
         force,
       }))
       const res = await addCreditCardChargesBulk(charges)
@@ -587,6 +588,7 @@ function ImportStatementPanel({
         category_code: row.category_code || undefined, aguinaldo_allocation_id: row.aguinaldo_id || undefined,
         aguinaldo_splits: row.aguinaldo_splits.length > 0 ? row.aguinaldo_splits : undefined,
         suggested_envelope_id: row.suggested_envelope_id || undefined,
+        statement_label: row.statement_label || undefined,
         force: true,
       })
       setResults(rs => rs ? rs.map(r => r.index === index ? { index, result } : r) : rs)
@@ -854,6 +856,7 @@ type PendingGroup = {
   key: string
   envelopeId: string | null
   envelopeName: string | null
+  statementLabel: string | null
   currency: 'CRC' | 'USD'
   charges: CardCharge[]
 }
@@ -1072,6 +1075,9 @@ function SobrePayGroup({
           <button onClick={() => setExpanded(e => !e)} className="flex items-center gap-1 text-left">
             {expanded ? <ChevronUp size={10} className="text-zinc-500 shrink-0" /> : <ChevronDown size={10} className="text-zinc-500 shrink-0" />}
             <span className="text-[10px] font-bold text-zinc-300">{group.envelopeName ?? '💭 Sin sobre sugerido'}</span>
+            {group.statementLabel && (
+              <span className="text-[9px] text-zinc-500 ml-1.5 px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/[0.08]">{group.statementLabel}</span>
+            )}
             <span className="text-[9px] text-zinc-600 ml-1.5">
               {group.currency === 'USD' ? '$ Dólares' : '₡ Colones'} · {group.charges.length} cargo{group.charges.length !== 1 ? 's' : ''}
             </span>
@@ -1239,16 +1245,18 @@ function PendingChargesTable({
   const byKey = new Map<string, PendingGroup>()
   for (const c of pending) {
     const currency: 'CRC' | 'USD' = c.currency_code === 'USD' ? 'USD' : 'CRC'
-    const key = `${c.suggested_envelope_id ?? 'none'}_${currency}`
+    const key = `${c.suggested_envelope_id ?? 'none'}_${currency}_${c.statement_label ?? ''}`
     let g = byKey.get(key)
     if (!g) {
-      g = { key, envelopeId: c.suggested_envelope_id, envelopeName: c.suggested_envelope_name, currency, charges: [] }
+      g = { key, envelopeId: c.suggested_envelope_id, envelopeName: c.suggested_envelope_name, statementLabel: c.statement_label, currency, charges: [] }
       byKey.set(key, g)
       groups.push(g)
     }
     g.charges.push(c)
   }
-  groups.sort((a, b) => (a.envelopeName ?? '￿').localeCompare(b.envelopeName ?? '￿') || a.currency.localeCompare(b.currency))
+  groups.sort((a, b) => (a.envelopeName ?? '￿').localeCompare(b.envelopeName ?? '￿')
+    || (a.statementLabel ?? '￿').localeCompare(b.statementLabel ?? '￿')
+    || a.currency.localeCompare(b.currency))
 
   return (
     <div className="rounded-xl border border-white/[0.06] overflow-x-auto">

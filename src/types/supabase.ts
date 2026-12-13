@@ -2731,6 +2731,7 @@ export type Database = {
           period_cut: string | null
           raw_label: string | null
           source: string
+          statement_label: string | null
           suggested_envelope_id: string | null
           updated_at: string
           user_id: string | null
@@ -2770,6 +2771,7 @@ export type Database = {
           period_cut?: string | null
           raw_label?: string | null
           source?: string
+          statement_label?: string | null
           suggested_envelope_id?: string | null
           updated_at?: string
           user_id?: string | null
@@ -2808,6 +2810,7 @@ export type Database = {
           period_cut?: string | null
           raw_label?: string | null
           source?: string
+          statement_label?: string | null
           suggested_envelope_id?: string | null
           updated_at?: string
           user_id?: string | null

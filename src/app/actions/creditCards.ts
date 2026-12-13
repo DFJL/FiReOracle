@@ -50,6 +50,7 @@ export type AddCreditCardChargeInput = {
   // single-tagged, never both). Amounts must add up to `amount` (±1 unit).
   aguinaldo_splits?: { allocation_id: string; amount: number; description?: string }[]
   suggested_envelope_id?: string    // optional: which sobre/subsobre this will likely be paid from — a hint only, doesn't move money
+  statement_label?: string  // optional: which credit-card statement/corte this charge belongs to (free text from the import draft)
   force?: boolean           // skip the duplicate check (user already confirmed it's not a dupe)
 }
 
@@ -157,6 +158,7 @@ export async function addCreditCardCharge(input: AddCreditCardChargeInput): Prom
     category_code: input.category_code || undefined,
     account_id: input.account_id,
     suggested_envelope_id: input.suggested_envelope_id || undefined,
+    statement_label: input.statement_label || undefined,
     notes: input.notes,
   })
   if (result.error) return { error: result.error }
