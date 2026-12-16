@@ -898,10 +898,29 @@ function ConsolidatePanel({
     setChecked(prev => ({ ...prev, [id]: !prev[id] }))
   }
 
+  // Rounded once and reused everywhere (display, "Máx" prefill, validation) —
+  // same reasoning as InterestModal's sourceAvailable: comparing the rounded
+  // figure the user sees/types against the raw decimal balance can reject an
+  // amount that matches exactly what's on screen (e.g. shows ₡6,901 but the
+  // real balance is ₡6,900.6, so typing the displayed 6901 used to fail).
+  function availOf(id: string) {
+    const env = leafEnvelopes.find(e => e.id === id)
+    return env ? Math.round(env.balance + env.interest) : 0
+  }
+
+  function setMax(id: string) {
+    setChecked(prev => ({ ...prev, [id]: true }))
+    setAmounts(a => ({ ...a, [id]: String(availOf(id)) }))
+  }
+
+  const toEnvelope = sortedEnvelopes.find(e => e.id === toId) ?? null
   const sourceIds = Object.entries(checked).filter(([id, v]) => v && id !== toId).map(([id]) => id)
   const parsedAmounts = sourceIds.map(id => parseFloat((amounts[id] ?? '').replace(/,/g, '')) || 0)
   const totalAmount = parsedAmounts.reduce((s, a) => s + a, 0)
   const selectedCount = parsedAmounts.filter(a => a > 0).length
+  const summaryRows = sourceIds
+    .map(id => ({ id, name: leafEnvelopes.find(e => e.id === id)?.name ?? '', amount: parseFloat((amounts[id] ?? '').replace(/,/g, '')) || 0 }))
+    .filter(r => r.amount > 0)
 
   function submit() {
     if (!toId) { setError('Seleccioná el sobre destino'); return }
@@ -910,9 +929,9 @@ function ConsolidatePanel({
       .filter(s => s.amount > 0)
     if (valid.length === 0) { setError('Marcá al menos un sobre origen y ponele un monto'); return }
     for (const s of valid) {
-      const env = leafEnvelopes.find(e => e.id === s.envelopeId)
-      const avail = env ? env.balance + env.interest : 0
-      if (s.amount > avail + 0.01) {
+      const avail = availOf(s.envelopeId)
+      if (s.amount > avail) {
+        const env = leafEnvelopes.find(e => e.id === s.envelopeId)
         setError(`"${env?.name}" solo tiene ${fmtCRC(avail)} disponible`)
         return
       }
@@ -957,7 +976,7 @@ function ConsolidatePanel({
         <div className="rounded-xl bg-white/[0.03] border border-white/[0.05] max-h-60 overflow-y-auto divide-y divide-white/[0.03]">
           {sortedEnvelopes.filter(e => e.id !== toId).map(e => {
             const isChecked = !!checked[e.id]
-            const avail = e.balance + e.interest
+            const avail = availOf(e.id)
             return (
               <div key={e.id} className="flex items-center gap-2 px-3 py-2">
                 <input type="checkbox" checked={isChecked} onChange={() => toggle(e.id)}
@@ -966,6 +985,13 @@ function ConsolidatePanel({
                   <p className="text-[11px] text-zinc-300 truncate">{e.name}</p>
                   <p className="text-[9px] text-zinc-600">{e.custodio} · disponible {fmtCRC(avail)}</p>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setMax(e.id)}
+                  disabled={avail <= 0}
+                  className="shrink-0 text-[8px] font-black text-[#a3e635]/60 hover:text-[#a3e635] uppercase tracking-wider px-1.5 py-1 rounded border border-[#a3e635]/[0.15] hover:border-[#a3e635]/40 disabled:opacity-30 disabled:pointer-events-none transition-colors">
+                  Máx
+                </button>
                 <input
                   type="number"
                   disabled={!isChecked}
@@ -979,6 +1005,22 @@ function ConsolidatePanel({
           })}
         </div>
       </div>
+
+      {toEnvelope && summaryRows.length > 0 && (
+        <div className="rounded-xl bg-[#a3e635]/[0.04] border border-[#a3e635]/[0.12] p-3 space-y-1">
+          <p className="text-[9px] font-black text-[#a3e635]/70 uppercase tracking-wider">Resumen</p>
+          {summaryRows.map(r => (
+            <div key={r.id} className="flex items-center justify-between gap-2 text-[10px]">
+              <span className="text-zinc-400 truncate">{r.name}</span>
+              <span className="text-zinc-300 tabular-nums shrink-0">{fmtCRC(r.amount)}</span>
+            </div>
+          ))}
+          <div className="flex items-center justify-between gap-2 text-[10px] pt-1 border-t border-white/[0.06] mt-1">
+            <span className="text-zinc-500">→ {toEnvelope.name}</span>
+            <span className="text-[#a3e635] font-black tabular-nums shrink-0">{fmtCRC(totalAmount)}</span>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-2">
         <div>
