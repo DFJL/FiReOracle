@@ -8,6 +8,31 @@ import { fetchExchangeRate } from '@/lib/exchange-rate'
 import { isExtraLoanPrincipalPayment } from '@/lib/lifestyleExpenses'
 import type { GoalTotalSource } from '@/app/actions/goals'
 
+// Average monthly deltas after dropping statistical outliers (more than
+// 2.5x the median absolute deviation from the median, with a floor so a
+// near-flat series doesn't flag everything). This keeps a single one-off
+// month — a lump-sum withdrawal, a sharp but temporary market swing — from
+// getting projected forward as if it were the new ongoing rate; the
+// remaining months still carry the real underlying trend (e.g. a sustained
+// market decline spread across several months is kept, not excluded).
+// Falls back to the plain average when there isn't enough data to tell an
+// outlier apart from the trend itself.
+function robustMonthlyRate(deltas: number[]): number {
+  if (deltas.length === 0) return 0
+  if (deltas.length < 4) return deltas.reduce((s, d) => s + d, 0) / deltas.length
+  const sorted = [...deltas].sort((a, b) => a - b)
+  const median = (arr: number[]) => {
+    const mid = Math.floor(arr.length / 2)
+    return arr.length % 2 ? arr[mid] : (arr[mid - 1] + arr[mid]) / 2
+  }
+  const med = median(sorted)
+  const mad = median(deltas.map(d => Math.abs(d - med)).sort((a, b) => a - b))
+  const threshold = Math.max(mad * 2.5, Math.abs(med) * 0.5)
+  const kept = threshold > 0 ? deltas.filter(d => Math.abs(d - med) <= threshold) : deltas
+  const effective = kept.length > 0 ? kept : deltas
+  return effective.reduce((s, d) => s + d, 0) / effective.length
+}
+
 export default async function MetasPage() {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
@@ -268,16 +293,18 @@ export default async function MetasPage() {
       monthlyRhythm = recentPayments.reduce((s, p) => s + p.amount, 0) / 3
     } else if (totalSource) {
       currentAmount = totalSourceMap[totalSource] ?? 0
-      // Prefer the real recent trend (last up to 3 monthly snapshots, same
-      // "últimos 3 meses" window as every other rhythm above) over checkins
-      // — an auto-fed total rarely gets manual checkins, so without this a
-      // goal like this would never get a rhythm (or a projection) at all.
+      // Prefer the real recent trend over checkins — an auto-fed total
+      // rarely gets manual checkins, so without this a goal like this would
+      // never get a rhythm (or a projection) at all. Uses up to the last 6
+      // monthly deltas (not just last-vs-first over 3 months) and drops
+      // outlier months via robustMonthlyRate, so a one-off intervention
+      // (e.g. a lump-sum withdrawal) doesn't get projected forward as the
+      // ongoing rate while a genuine sustained trend still comes through.
       if (trend.length >= 2) {
-        const recent = trend.slice(-4)
-        const first = recent[0]
-        const last = recent[recent.length - 1]
-        const monthsBetween = Math.max(1, recent.length - 1)
-        monthlyRhythm = (last.value - first.value) / monthsBetween
+        const recent = trend.slice(-7)
+        const deltas: number[] = []
+        for (let i = 1; i < recent.length; i++) deltas.push(recent[i].value - recent[i - 1].value)
+        monthlyRhythm = robustMonthlyRate(deltas)
       } else if (history.length >= 2) {
         const first = history[0]
         const last = history[history.length - 1]
