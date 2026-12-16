@@ -146,9 +146,14 @@ export async function consolidateEnvelopes(
   const toName = nameOf(toId)
 
   for (const s of valid) {
-    const current = Math.round((balances.get(s.envelopeId) ?? 0) * 100) / 100
-    if (current - s.amount < 0) {
-      return { error: `"${nameOf(s.envelopeId)}" tiene ₡${Math.round(current).toLocaleString('es-CR')} y el monto pedido es ₡${Math.round(s.amount).toLocaleString('es-CR')}` }
+    // Rounded to the whole colón, same as the client's availOf (which mirrors
+    // what fmtCRC displays and what the "Máx" button prefills) — comparing
+    // against the raw decimal sum instead could reject an amount that matches
+    // exactly what the user saw and typed (e.g. shows/types ₡6,901 but the
+    // true balance is ₡6,900.6, failing a strict "current - amount < 0").
+    const current = Math.round(balances.get(s.envelopeId) ?? 0)
+    if (current < s.amount) {
+      return { error: `"${nameOf(s.envelopeId)}" tiene ₡${current.toLocaleString('es-CR')} y el monto pedido es ₡${Math.round(s.amount).toLocaleString('es-CR')}` }
     }
   }
 
