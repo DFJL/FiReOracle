@@ -162,6 +162,64 @@ export default async function MetasPage() {
   const MS_PER_DAY = 1000 * 60 * 60 * 24
   const todayStr = now.toISOString().slice(0, 10)
 
+  // Monthly history for the auto-fed totals (liquidez/inversiones/patrimonio)
+  // a goal can point to — the same real snapshots the monthly cron writes,
+  // not a replay, so it reflects what each month's balance actually was
+  // (a bucket seeded mid-year can't retroactively have held money before it
+  // existed, the way a transaction replay would get wrong).
+  const { data: netWorthSnapshotRows } = await admin
+    .from('net_worth_snapshots')
+    .select('snapshot_date, liquid_crc, invested_crc, net_worth_crc')
+    .eq('user_id', user.id)
+    .order('snapshot_date', { ascending: true })
+
+  const totalSourceTrendField: Record<GoalTotalSource, 'liquid_crc' | 'invested_crc' | 'net_worth_crc'> = {
+    liquidez: 'liquid_crc',
+    inversiones: 'invested_crc',
+    patrimonio: 'net_worth_crc',
+  }
+
+  function envelopeSubtreeIds(rootId: string): string[] {
+    const ids = [rootId]
+    for (const child of childrenByParent[rootId] ?? []) ids.push(...envelopeSubtreeIds(child.id))
+    return ids
+  }
+
+  // A running-balance trend for an envelope-linked goal, built the same way
+  // its current_amount is (rollupBalance) but incrementally per month instead
+  // of once as of today — so the line is exactly what the balance actually
+  // was each month, not an approximation.
+  function computeEnvelopeTrend(envelopeId: string): { date: string; value: number }[] {
+    const subtreeIds = new Set(envelopeSubtreeIds(envelopeId))
+    const relevant = (envelopeMovements ?? [])
+      .filter(m => subtreeIds.has(m.envelope_id) && countableIds.has(m.envelope_id) && m.movement_type !== 'interes' && m.date)
+      .sort((a, b) => (a.date as string).localeCompare(b.date as string))
+    if (relevant.length === 0) return []
+    const monthlyDelta = new Map<string, number>()
+    for (const m of relevant) {
+      const month = (m.date as string).slice(0, 7)
+      monthlyDelta.set(month, (monthlyDelta.get(month) ?? 0) + Number(m.amount))
+    }
+    let running = 0
+    return [...monthlyDelta.keys()].sort().map(month => {
+      running += monthlyDelta.get(month)!
+      return { date: `${month}-01`, value: running }
+    })
+  }
+
+  // Cumulative extra-principal-paid trend for a debt-paydown goal, same
+  // payments/cutoff rule as its current_amount above.
+  function computeLoanTrend(loanId: string, createdAtDate: string): { date: string; value: number }[] {
+    const payments = (extraPaymentsByLoan[loanId] ?? [])
+      .filter(p => p.date >= createdAtDate)
+      .sort((a, b) => a.date.localeCompare(b.date))
+    let running = 0
+    return payments.map(p => {
+      running += p.amount
+      return { date: p.date, value: running }
+    })
+  }
+
   // Compute current_amount, monthly rhythm, and last-checkin staleness for each goal
   const enrichedGoals = (goals ?? []).map(g => {
     let currentAmount = 0
@@ -211,6 +269,24 @@ export default async function MetasPage() {
       ? Math.floor((new Date(todayStr).getTime() - new Date(lastCheckinDate).getTime()) / MS_PER_DAY)
       : null
 
+    // How this goal's value has actually moved over time — same branch
+    // order as current_amount above, each one backed by real history
+    // instead of a snapshot of today: envelope_movements replayed monthly,
+    // the real monthly net_worth_snapshots row, extra loan payments summed
+    // cumulatively, or this goal's own checkin log.
+    let trend: { date: string; value: number }[] = []
+    if (g.linked_envelope_id) {
+      trend = computeEnvelopeTrend(g.linked_envelope_id)
+    } else if (g.linked_loan_id) {
+      const createdAtDate = ((g as { created_at?: string }).created_at ?? '').slice(0, 10)
+      trend = computeLoanTrend(g.linked_loan_id, createdAtDate)
+    } else if (totalSource) {
+      const field = totalSourceTrendField[totalSource]
+      trend = (netWorthSnapshotRows ?? []).map(r => ({ date: r.snapshot_date as string, value: Number(r[field]) }))
+    } else if (!g.linked_bucket_id) {
+      trend = history.map(h => ({ date: h.checkin_date, value: h.amount_crc }))
+    }
+
     const referenceEnvelopeId = g.reference_envelope_id as string | null
     const referenceEnvelope = referenceEnvelopeId
       ? (envelopes ?? []).find(e => e.id === referenceEnvelopeId)
@@ -237,6 +313,7 @@ export default async function MetasPage() {
       last_checkin_date: lastCheckinDate,
       days_since_checkin: daysSinceCheckin,
       serves: g.serves as 'vision' | 'anti_vision' | null,
+      trend,
     }
   })
 

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useState, useRef, useTransition } from 'react'
 import Link from 'next/link'
 import {
   createGoal, updateGoal, deleteGoal, logGoalCheckin, updateLifeVision,
@@ -32,6 +32,7 @@ type Goal = {
   last_checkin_date: string | null
   days_since_checkin: number | null
   serves: GoalServes | null
+  trend: { date: string; value: number }[]
 }
 
 type Envelope = {
@@ -162,6 +163,92 @@ function goalToForm(g: Goal): FormState {
   }
 }
 
+// ── GoalTrendChart ───────────────────────────────────────────────────────────
+// Shown when a goal is selected — how its value has actually moved over
+// time (envelope_movements replayed monthly, a real net_worth_snapshots row,
+// cumulative extra loan payments, or the goal's own checkin log, chosen in
+// page.tsx to match whatever current_amount is backed by).
+
+function GoalTrendChart({
+  points, target, fmt,
+}: {
+  points: { date: string; value: number }[]
+  target: number
+  fmt: (v: number) => string
+}) {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null)
+  const svgRef = useRef<SVGSVGElement>(null)
+
+  if (points.length < 2) {
+    return <p className="text-[10px] text-zinc-600 italic py-2">Sin historial suficiente todavía para graficar la tendencia.</p>
+  }
+
+  const W = 400, H = 130
+  const padL = 8, padR = 8, padT = 10, padB = 18
+  const chartW = W - padL - padR
+  const chartH = H - padT - padB
+  const N = points.length
+
+  const values = points.map(p => p.value)
+  const maxV = Math.max(...values, target, 1)
+  const minV = Math.min(...values, 0)
+  const range = maxV - minV || 1
+
+  const xOf = (i: number) => padL + (i / Math.max(N - 1, 1)) * chartW
+  const yOf = (v: number) => padT + chartH - ((v - minV) / range) * chartH
+  const linePts = points.map((p, i) => `${xOf(i).toFixed(1)},${yOf(p.value).toFixed(1)}`).join(' ')
+  const fmtDate = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString('es-CR', { day: '2-digit', month: 'short', year: 'numeric' })
+  const fmtAxisDate = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString('es-CR', { month: 'short', year: '2-digit' })
+
+  function handleMove(e: React.MouseEvent<SVGSVGElement>) {
+    const rect = svgRef.current?.getBoundingClientRect()
+    if (!rect) return
+    const svgX = ((e.clientX - rect.left) / rect.width) * W
+    let closest = 0, minDist = Infinity
+    points.forEach((_, i) => {
+      const d = Math.abs(xOf(i) - svgX)
+      if (d < minDist) { minDist = d; closest = i }
+    })
+    setHoverIdx(closest)
+  }
+
+  return (
+    <div className="relative mt-1">
+      {hoverIdx !== null && (
+        <div className="absolute z-10 pointer-events-none" style={{ left: `${(xOf(hoverIdx) / W) * 100}%`, top: 0, transform: 'translateX(-50%)' }}>
+          <div className="bg-[#111811] border border-[#a3e635]/20 rounded-lg px-2 py-1.5 shadow-xl whitespace-nowrap text-[10px]">
+            <p className="text-zinc-500">{fmtDate(points[hoverIdx].date)}</p>
+            <p className="font-black text-sky-400">{fmt(points[hoverIdx].value)}</p>
+          </div>
+        </div>
+      )}
+      <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="w-full cursor-crosshair" style={{ height: '130px' }}
+        onMouseMove={handleMove} onMouseLeave={() => setHoverIdx(null)}>
+        {target > 0 && (
+          <>
+            <line x1={padL} x2={W - padR} y1={yOf(target)} y2={yOf(target)}
+              stroke="#a3e635" strokeOpacity={0.35} strokeWidth={1} strokeDasharray="3 3" />
+            <text x={W - padR} y={yOf(target) - 2} textAnchor="end" fontSize="8" fill="#a3e635" opacity={0.7}>meta</text>
+          </>
+        )}
+        <polyline points={linePts} fill="none" stroke="#38bdf8" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+        {hoverIdx === null && (
+          <circle cx={xOf(N - 1)} cy={yOf(points[N - 1].value)} r={3} fill="#38bdf8" />
+        )}
+        {hoverIdx !== null && (
+          <>
+            <line x1={xOf(hoverIdx)} y1={padT} x2={xOf(hoverIdx)} y2={padT + chartH}
+              stroke="rgba(255,255,255,0.12)" strokeWidth={1} strokeDasharray="3 2" />
+            <circle cx={xOf(hoverIdx)} cy={yOf(points[hoverIdx].value)} r={3.5} fill="#38bdf8" stroke="#0d120d" strokeWidth={1.5} />
+          </>
+        )}
+        <text x={padL} y={H - 4} fontSize="8" fill="#3f3f46">{fmtAxisDate(points[0].date)}</text>
+        <text x={W - padR} y={H - 4} textAnchor="end" fontSize="8" fill="#3f3f46">{fmtAxisDate(points[N - 1].date)}</text>
+      </svg>
+    </div>
+  )
+}
+
 // ── GoalCard ──────────────────────────────────────────────────────────────────
 
 const MILESTONES = [0.25, 0.5, 0.75, 1]
@@ -184,6 +271,7 @@ function GoalCard({
   const [showCheckin, setShowCheckin] = useState(false)
   const [checkinAmount, setCheckinAmount] = useState('')
   const [checkinNote, setCheckinNote] = useState('')
+  const [showTrend, setShowTrend] = useState(false)
   const { currency } = useCurrency()
   const fmt = (v: number) => formatCurrency(v, currency, rate, { compact: false })
 
@@ -266,6 +354,15 @@ function GoalCard({
             </button>
           )}
           <button
+            onClick={() => setShowTrend(v => !v)}
+            disabled={isPending}
+            className={`px-2.5 py-1 text-[10px] font-black rounded-lg transition-colors disabled:opacity-40 ${
+              showTrend ? 'text-sky-300 bg-sky-400/[0.14]' : 'text-sky-400/80 hover:text-sky-300 bg-sky-400/[0.06] hover:bg-sky-400/[0.12]'
+            }`}
+          >
+            📈 Tendencia
+          </button>
+          <button
             onClick={onEdit}
             disabled={isPending}
             className="px-2.5 py-1 text-[10px] font-black text-zinc-400 hover:text-white bg-white/[0.04] hover:bg-white/[0.08] rounded-lg transition-colors disabled:opacity-40"
@@ -319,6 +416,13 @@ function GoalCard({
             </button>
           </div>
         </form>
+      )}
+
+      {showTrend && (
+        <div className="bg-white/[0.02] border border-white/[0.06] rounded-xl p-2.5">
+          <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em] mb-1">Tendencia</p>
+          <GoalTrendChart points={goal.trend} target={goal.target_amount_crc} fmt={fmt} />
+        </div>
       )}
 
       {/* Amount display */}
