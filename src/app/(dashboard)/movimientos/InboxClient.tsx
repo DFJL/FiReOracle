@@ -105,36 +105,39 @@ function relativeTime(iso: string | null): string {
 // ── EnvelopePicker ───────────────────────────────────────────────────────────
 // When an account has exactly one matching sobre, there's nothing to choose —
 // show it as a settled chip (still correctable via "cambiar") instead of a
-// dropdown that makes the user pick from a list of one. A dropdown only
-// appears when there's real ambiguity (2+ sobres) or nothing matched at all.
+// dropdown that makes the user pick from a list of one. Once editing (or the
+// match is ambiguous/missing), the dropdown always lists every sobre, with the
+// one(s) matching the detected bank marked ★ and sorted first — a wrong or
+// absent match must never block picking a different one.
 function EnvelopePicker({
-  label, custodio, options, value, onChange, renderLabel = e => e.name,
+  label, custodio, all, recommended, value, onChange, renderLabel = e => e.name,
 }: {
   label: string
   custodio: string | null
-  options: Envelope[]
+  all: Envelope[]
+  recommended: Envelope[]
   value: string
   onChange: (id: string) => void
   renderLabel?: (e: Envelope) => string
 }) {
-  const [editing, setEditing] = useState(options.length !== 1)
+  const [editing, setEditing] = useState(recommended.length !== 1)
   const sublabel = custodio ? ` (${custodio})` : ''
 
-  if (options.length === 0) {
+  if (all.length === 0) {
     return (
       <div>
         <label className="text-[8px] font-black text-zinc-500 uppercase tracking-wider">{label}{sublabel}</label>
-        <p className="mt-1 text-[10px] text-amber-400/80">Sin sobre registrado para {custodio ?? 'esta cuenta'}</p>
+        <p className="mt-1 text-[10px] text-amber-400/80">Sin sobres registrados</p>
       </div>
     )
   }
 
-  if (options.length === 1 && !editing) {
+  if (recommended.length === 1 && !editing) {
     return (
       <div>
         <label className="text-[8px] font-black text-zinc-500 uppercase tracking-wider">{label}{sublabel}</label>
         <div className="mt-1 flex items-center justify-between gap-2 bg-white/[0.04] border border-white/[0.08] rounded-lg px-2 py-1.5">
-          <span className="text-[11px] text-white truncate">{renderLabel(options[0])}</span>
+          <span className="text-[11px] text-white truncate">{renderLabel(recommended[0])}</span>
           <button
             type="button"
             onClick={() => setEditing(true)}
@@ -147,13 +150,20 @@ function EnvelopePicker({
     )
   }
 
+  const recommendedIds = new Set(recommended.map(e => e.id))
+  const rest = all.filter(e => !recommendedIds.has(e.id))
+
   return (
     <div>
       <label className="text-[8px] font-black text-zinc-500 uppercase tracking-wider">{label}{sublabel}</label>
+      {recommended.length === 0 && custodio && (
+        <p className="text-[9px] text-amber-400/70 mt-0.5">Sin sobre en {custodio} — elegí uno abajo</p>
+      )}
       <select value={value} onChange={e => onChange(e.target.value)}
         className="mt-1 w-full bg-white/[0.06] border border-white/[0.08] rounded-lg px-2 py-1.5 text-[11px] text-white focus:outline-none focus:border-sky-400/40">
         <option value="">— elegir —</option>
-        {options.map(e => <option key={e.id} value={e.id}>{renderLabel(e)}</option>)}
+        {recommended.map(e => <option key={e.id} value={e.id}>★ {renderLabel(e)}</option>)}
+        {rest.map(e => <option key={e.id} value={e.id}>{renderLabel(e)}</option>)}
       </select>
     </div>
   )
@@ -233,8 +243,8 @@ function TransferSuggestion({
       )}
 
       <div className="grid grid-cols-2 gap-2">
-        <EnvelopePicker label="Sobre origen" custodio={fromAccount.custodio} options={fromOptions} value={fromEnvelopeId} onChange={setFromEnvelopeId} />
-        <EnvelopePicker label="Sobre destino" custodio={toAccount.custodio} options={toOptions} value={toEnvelopeId} onChange={setToEnvelopeId} />
+        <EnvelopePicker label="Sobre origen" custodio={fromAccount.custodio} all={envelopes} recommended={fromOptions} value={fromEnvelopeId} onChange={setFromEnvelopeId} />
+        <EnvelopePicker label="Sobre destino" custodio={toAccount.custodio} all={envelopes} recommended={toOptions} value={toEnvelopeId} onChange={setToEnvelopeId} />
       </div>
 
       {err && <p className="text-[10px] text-rose-400">{err}</p>}
@@ -330,7 +340,8 @@ function PossibleTransferToggle({
             <EnvelopePicker
               label={isExpense ? 'Sobre origen' : 'Sobre destino'}
               custodio={matched.custodio}
-              options={matchedOptions}
+              all={envelopes}
+              recommended={matchedOptions}
               value={matchedEnvelopeId}
               onChange={setMatchedEnvelopeId}
               renderLabel={e => envelopeLabel(e, envelopes)}
