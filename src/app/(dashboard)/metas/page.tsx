@@ -233,6 +233,26 @@ export default async function MetasPage() {
     const history = checkinsByGoal[g.id] ?? []
     const totalSource = g.linked_total_source as GoalTotalSource | null
 
+    // How this goal's value has actually moved over time — computed before
+    // monthlyRhythm below so a totalSource goal can derive its rhythm from
+    // this same real series instead of checkins it likely never gets (its
+    // current_amount is auto-fed, not manually logged). Envelope: balance
+    // replayed monthly from envelope_movements. Loan: extra payments summed
+    // cumulatively. totalSource: the real monthly net_worth_snapshots row.
+    // Manual: this goal's own checkin log.
+    let trend: { date: string; value: number }[] = []
+    if (g.linked_envelope_id) {
+      trend = computeEnvelopeTrend(g.linked_envelope_id)
+    } else if (g.linked_loan_id) {
+      const createdAtDate = ((g as { created_at?: string }).created_at ?? '').slice(0, 10)
+      trend = computeLoanTrend(g.linked_loan_id, createdAtDate)
+    } else if (totalSource) {
+      const valueOf = totalSourceTrendValue[totalSource]
+      trend = (netWorthSnapshotRows ?? []).map(r => ({ date: r.snapshot_date as string, value: valueOf(r) }))
+    } else if (!g.linked_bucket_id) {
+      trend = history.map(h => ({ date: h.checkin_date, value: h.amount_crc }))
+    }
+
     if (g.linked_envelope_id) {
       currentAmount = envelopeBalanceMap[g.linked_envelope_id] ?? 0
       monthlyRhythm = envelopeMonthlyRhythm[g.linked_envelope_id] ?? 0
@@ -248,9 +268,17 @@ export default async function MetasPage() {
       monthlyRhythm = recentPayments.reduce((s, p) => s + p.amount, 0) / 3
     } else if (totalSource) {
       currentAmount = totalSourceMap[totalSource] ?? 0
-      // No single movement stream backs a blended total — rhythm comes from
-      // its own checkin history instead, same as a manual goal.
-      if (history.length >= 2) {
+      // Prefer the real recent trend (last up to 3 monthly snapshots, same
+      // "últimos 3 meses" window as every other rhythm above) over checkins
+      // — an auto-fed total rarely gets manual checkins, so without this a
+      // goal like this would never get a rhythm (or a projection) at all.
+      if (trend.length >= 2) {
+        const recent = trend.slice(-4)
+        const first = recent[0]
+        const last = recent[recent.length - 1]
+        const monthsBetween = Math.max(1, recent.length - 1)
+        monthlyRhythm = (last.value - first.value) / monthsBetween
+      } else if (history.length >= 2) {
         const first = history[0]
         const last = history[history.length - 1]
         const daysBetween = (new Date(last.checkin_date).getTime() - new Date(first.checkin_date).getTime()) / MS_PER_DAY
@@ -274,24 +302,6 @@ export default async function MetasPage() {
     const daysSinceCheckin = lastCheckinDate
       ? Math.floor((new Date(todayStr).getTime() - new Date(lastCheckinDate).getTime()) / MS_PER_DAY)
       : null
-
-    // How this goal's value has actually moved over time — same branch
-    // order as current_amount above, each one backed by real history
-    // instead of a snapshot of today: envelope_movements replayed monthly,
-    // the real monthly net_worth_snapshots row, extra loan payments summed
-    // cumulatively, or this goal's own checkin log.
-    let trend: { date: string; value: number }[] = []
-    if (g.linked_envelope_id) {
-      trend = computeEnvelopeTrend(g.linked_envelope_id)
-    } else if (g.linked_loan_id) {
-      const createdAtDate = ((g as { created_at?: string }).created_at ?? '').slice(0, 10)
-      trend = computeLoanTrend(g.linked_loan_id, createdAtDate)
-    } else if (totalSource) {
-      const valueOf = totalSourceTrendValue[totalSource]
-      trend = (netWorthSnapshotRows ?? []).map(r => ({ date: r.snapshot_date as string, value: valueOf(r) }))
-    } else if (!g.linked_bucket_id) {
-      trend = history.map(h => ({ date: h.checkin_date, value: h.amount_crc }))
-    }
 
     const referenceEnvelopeId = g.reference_envelope_id as string | null
     const referenceEnvelope = referenceEnvelopeId

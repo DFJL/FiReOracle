@@ -167,13 +167,22 @@ function goalToForm(g: Goal): FormState {
 // Shown when a goal is selected — how its value has actually moved over
 // time (envelope_movements replayed monthly, a real net_worth_snapshots row,
 // cumulative extra loan payments, or the goal's own checkin log, chosen in
-// page.tsx to match whatever current_amount is backed by).
+// page.tsx to match whatever current_amount is backed by) — plus a dashed
+// projection continuing from the last real point at the goal's own monthly
+// rhythm, out to its target_date (or a year out, with no target_date to aim
+// for). Points are placed by real elapsed time, not by index, so the
+// projected segment lines up correctly against irregular real intervals.
+
+const MS_PER_DAY_CHART = 86_400_000
+const MS_PER_MONTH_CHART = MS_PER_DAY_CHART * 30.44
 
 function GoalTrendChart({
-  points, target, fmt,
+  points, target, targetDate, monthlyRhythm, fmt,
 }: {
   points: { date: string; value: number }[]
   target: number
+  targetDate: string | null
+  monthlyRhythm: number
   fmt: (v: number) => string
 }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null)
@@ -183,20 +192,46 @@ function GoalTrendChart({
     return <p className="text-[10px] text-zinc-600 italic py-2">Sin historial suficiente todavía para graficar la tendencia.</p>
   }
 
+  const toT = (d: string) => new Date(d + 'T12:00:00').getTime()
+  const lastReal = points[points.length - 1]
+  const lastT = toT(lastReal.date)
+
+  // Projection: a dashed continuation from the last real point, stepped
+  // monthly at the goal's own rhythm — same "is this goal on track" figure
+  // already shown as text elsewhere on the card, drawn out instead of just
+  // stated. Skipped when there's no rhythm to extrapolate from.
+  const projection: { date: string; value: number }[] = []
+  if (monthlyRhythm !== 0) {
+    const horizonMonths = targetDate
+      ? Math.min(60, Math.max(1, Math.round((toT(targetDate) - lastT) / MS_PER_MONTH_CHART)))
+      : 12
+    for (let m = 0; m <= horizonMonths; m++) {
+      const t = lastT + m * MS_PER_MONTH_CHART
+      projection.push({ date: new Date(t).toISOString().slice(0, 10), value: lastReal.value + monthlyRhythm * m })
+    }
+  }
+
+  const allPoints = [...points, ...projection.slice(1)]
+  const allT = allPoints.map(p => toT(p.date))
+  const minT = Math.min(...allT)
+  const maxT = Math.max(...allT)
+  const tRange = maxT - minT || 1
+
   const W = 400, H = 130
   const padL = 8, padR = 8, padT = 10, padB = 18
   const chartW = W - padL - padR
   const chartH = H - padT - padB
-  const N = points.length
 
-  const values = points.map(p => p.value)
+  const values = allPoints.map(p => p.value)
   const maxV = Math.max(...values, target, 1)
   const minV = Math.min(...values, 0)
   const range = maxV - minV || 1
 
-  const xOf = (i: number) => padL + (i / Math.max(N - 1, 1)) * chartW
+  const xOfT = (t: number) => padL + ((t - minT) / tRange) * chartW
+  const xOf = (d: string) => xOfT(toT(d))
   const yOf = (v: number) => padT + chartH - ((v - minV) / range) * chartH
-  const linePts = points.map((p, i) => `${xOf(i).toFixed(1)},${yOf(p.value).toFixed(1)}`).join(' ')
+  const linePts = points.map(p => `${xOf(p.date).toFixed(1)},${yOf(p.value).toFixed(1)}`).join(' ')
+  const projPts = projection.map(p => `${xOf(p.date).toFixed(1)},${yOf(p.value).toFixed(1)}`).join(' ')
   const fmtDate = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString('es-CR', { day: '2-digit', month: 'short', year: 'numeric' })
   const fmtAxisDate = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString('es-CR', { month: 'short', year: '2-digit' })
 
@@ -206,7 +241,7 @@ function GoalTrendChart({
     const svgX = ((e.clientX - rect.left) / rect.width) * W
     let closest = 0, minDist = Infinity
     points.forEach((_, i) => {
-      const d = Math.abs(xOf(i) - svgX)
+      const d = Math.abs(xOf(points[i].date) - svgX)
       if (d < minDist) { minDist = d; closest = i }
     })
     setHoverIdx(closest)
@@ -215,7 +250,7 @@ function GoalTrendChart({
   return (
     <div className="relative mt-1">
       {hoverIdx !== null && (
-        <div className="absolute z-10 pointer-events-none" style={{ left: `${(xOf(hoverIdx) / W) * 100}%`, top: 0, transform: 'translateX(-50%)' }}>
+        <div className="absolute z-10 pointer-events-none" style={{ left: `${(xOf(points[hoverIdx].date) / W) * 100}%`, top: 0, transform: 'translateX(-50%)' }}>
           <div className="bg-[#111811] border border-[#a3e635]/20 rounded-lg px-2 py-1.5 shadow-xl whitespace-nowrap text-[10px]">
             <p className="text-zinc-500">{fmtDate(points[hoverIdx].date)}</p>
             <p className="font-black text-sky-400">{fmt(points[hoverIdx].value)}</p>
@@ -231,19 +266,29 @@ function GoalTrendChart({
             <text x={W - padR} y={yOf(target) - 2} textAnchor="end" fontSize="8" fill="#a3e635" opacity={0.7}>meta</text>
           </>
         )}
+        {projection.length > 1 && (
+          <>
+            <polyline points={projPts} fill="none" stroke="#38bdf8" strokeOpacity={0.4} strokeWidth={1.5}
+              strokeDasharray="4 3" strokeLinejoin="round" strokeLinecap="round" />
+            <text x={xOf(projection[projection.length - 1].date)} y={yOf(projection[projection.length - 1].value) - 5}
+              textAnchor="end" fontSize="8" fill="#38bdf8" opacity={0.6}>proyección</text>
+          </>
+        )}
         <polyline points={linePts} fill="none" stroke="#38bdf8" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
         {hoverIdx === null && (
-          <circle cx={xOf(N - 1)} cy={yOf(points[N - 1].value)} r={3} fill="#38bdf8" />
+          <circle cx={xOf(lastReal.date)} cy={yOf(lastReal.value)} r={3} fill="#38bdf8" />
         )}
         {hoverIdx !== null && (
           <>
-            <line x1={xOf(hoverIdx)} y1={padT} x2={xOf(hoverIdx)} y2={padT + chartH}
+            <line x1={xOf(points[hoverIdx].date)} y1={padT} x2={xOf(points[hoverIdx].date)} y2={padT + chartH}
               stroke="rgba(255,255,255,0.12)" strokeWidth={1} strokeDasharray="3 2" />
-            <circle cx={xOf(hoverIdx)} cy={yOf(points[hoverIdx].value)} r={3.5} fill="#38bdf8" stroke="#0d120d" strokeWidth={1.5} />
+            <circle cx={xOf(points[hoverIdx].date)} cy={yOf(points[hoverIdx].value)} r={3.5} fill="#38bdf8" stroke="#0d120d" strokeWidth={1.5} />
           </>
         )}
         <text x={padL} y={H - 4} fontSize="8" fill="#3f3f46">{fmtAxisDate(points[0].date)}</text>
-        <text x={W - padR} y={H - 4} textAnchor="end" fontSize="8" fill="#3f3f46">{fmtAxisDate(points[N - 1].date)}</text>
+        <text x={W - padR} y={H - 4} textAnchor="end" fontSize="8" fill="#3f3f46">
+          {fmtAxisDate(projection.length > 1 ? projection[projection.length - 1].date : lastReal.date)}
+        </text>
       </svg>
     </div>
   )
@@ -421,7 +466,13 @@ function GoalCard({
       {showTrend && (
         <div className="bg-white/[0.02] border border-white/[0.06] rounded-xl p-2.5">
           <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em] mb-1">Tendencia</p>
-          <GoalTrendChart points={goal.trend} target={goal.target_amount_crc} fmt={fmt} />
+          <GoalTrendChart
+            points={goal.trend}
+            target={goal.target_amount_crc}
+            targetDate={goal.target_date}
+            monthlyRhythm={goal.monthly_rhythm}
+            fmt={fmt}
+          />
         </div>
       )}
 
