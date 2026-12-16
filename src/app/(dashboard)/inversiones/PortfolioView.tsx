@@ -9,6 +9,7 @@ import { upsertPortfolioTarget, type PortfolioTarget } from '@/app/actions/portf
 import { syncCryptoFundedInvestments } from '@/app/actions/cryptoSync'
 import { useCurrency } from '@/lib/currency'
 import { Section } from '@/components/ui/Section'
+import { SellPlanPanel } from './SellPlanPanel'
 
 function fmtCRC(n: number) {
   if (Math.abs(n) >= 1_000_000) return `₡${(n / 1_000_000).toFixed(2)}M`
@@ -23,11 +24,11 @@ function fmtUSD(n: number) {
 // Full precision, never abbreviated — for the lines that get reconciled against
 // a real account statement. "₡33.31M" hides up to ₡5,000, more than the
 // month-over-month movement being compared.
-function fmtCRCFull(n: number) {
+export function fmtCRCFull(n: number) {
   return `₡${n.toLocaleString('es-CR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
-function fmtUSDFull(n: number) {
+export function fmtUSDFull(n: number) {
   return `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
@@ -40,13 +41,13 @@ function fmtQty(n: number): string {
   return n.toLocaleString('en-US', { maximumFractionDigits: digits })
 }
 
-function fmtPct(n: number) {
+export function fmtPct(n: number) {
   return `${n >= 0 ? '+' : ''}${n.toFixed(1)}%`
 }
 
 // Per-unit USD price — same adaptive-precision idea as fmtQty: a sub-cent
 // token's avg cost rounds to $0.00 at 2 decimals, hiding the number entirely.
-function fmtUnitPriceUSD(n: number): string {
+export function fmtUnitPriceUSD(n: number): string {
   const digits = Math.abs(n) >= 1000 ? 2 : Math.abs(n) >= 1 ? 4 : 6
   return `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: digits })}`
 }
@@ -579,6 +580,16 @@ export function PortfolioView({ buckets, liquidBalance, totalInvested, totalPatr
                                 {fmtPct(gainPct!)}
                               </span>
                             </div>
+                          )}
+                          {sel.accountId && (
+                            <SellPlanPanel
+                              accountId={sel.accountId}
+                              symbol={p.symbol}
+                              quantity={p.quantity}
+                              avgCostUsd={p.avg_cost_usd ?? null}
+                              currentUnitPrice={currentUnitPrice}
+                              plan={sel.sellPlans?.find(sp => sp.symbol === p.symbol) ?? null}
+                            />
                           )}
                         </div>
                       )

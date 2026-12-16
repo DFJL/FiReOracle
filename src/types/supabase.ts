@@ -922,6 +922,105 @@ export type Database = {
           },
         ]
       }
+      crypto_sell_plan_rungs: {
+        Row: {
+          created_at: string
+          executed: boolean
+          executed_at: string | null
+          executed_price: number | null
+          executed_qty: number | null
+          id: string
+          notes: string | null
+          plan_id: string
+          sell_pct: number | null
+          sort_order: number
+          trigger_type: string
+          trigger_value: number | null
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          executed?: boolean
+          executed_at?: string | null
+          executed_price?: number | null
+          executed_qty?: number | null
+          id?: string
+          notes?: string | null
+          plan_id: string
+          sell_pct?: number | null
+          sort_order?: number
+          trigger_type: string
+          trigger_value?: number | null
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          executed?: boolean
+          executed_at?: string | null
+          executed_price?: number | null
+          executed_qty?: number | null
+          id?: string
+          notes?: string | null
+          plan_id?: string
+          sell_pct?: number | null
+          sort_order?: number
+          trigger_type?: string
+          trigger_value?: number | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "crypto_sell_plan_rungs_plan_id_fkey"
+            columns: ["plan_id"]
+            isOneToOne: false
+            referencedRelation: "crypto_sell_plans"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      crypto_sell_plans: {
+        Row: {
+          account_id: string
+          created_at: string
+          id: string
+          is_active: boolean
+          notes: string | null
+          symbol: string
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          account_id: string
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          notes?: string | null
+          symbol: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          account_id?: string
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          notes?: string | null
+          symbol?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "crypto_sell_plans_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "financial_accounts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       currencies: {
         Row: {
           code: string

@@ -2,7 +2,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { createClient } from '@/lib/supabase/server'
 import { createClient as createSupabaseClient } from '@supabase/supabase-js'
 import { redirect } from 'next/navigation'
-import type { BucketData, BucketTx, BucketTxType } from './buckets'
+import type { BucketData, BucketTx, BucketTxType, SellPlan, RungTriggerType } from './buckets'
 import { PortfolioView } from './PortfolioView'
 import { PortfolioHistory } from './PortfolioHistory'
 import type { HistoryPoint, HistorySeries } from './PortfolioHistory'
@@ -273,6 +273,44 @@ export default async function InversionesPage() {
     (snapshotAccounts ?? []).map(a => [a.id, a.currency_code])
   )
 
+  // Take-profit sell plans (one per account+symbol) — fetched once for the
+  // user, then grouped per account below, same N+1-avoidance pattern as
+  // snapshotAccounts above.
+  const { data: sellPlanRows } = await admin
+    .from('crypto_sell_plans')
+    .select('id, account_id, symbol, notes')
+    .eq('user_id', user.id)
+  const sellPlanRungsByPlan: Record<string, SellPlan['rungs']> = {}
+  if (sellPlanRows && sellPlanRows.length > 0) {
+    const { data: rungRows } = await admin
+      .from('crypto_sell_plan_rungs')
+      .select('id, plan_id, sort_order, trigger_type, trigger_value, sell_pct, executed, executed_at, executed_qty, executed_price, notes')
+      .in('plan_id', sellPlanRows.map(p => p.id))
+      .order('sort_order')
+    for (const r of rungRows ?? []) {
+      const arr = sellPlanRungsByPlan[r.plan_id] ?? []
+      arr.push({
+        id: r.id,
+        sort_order: r.sort_order,
+        trigger_type: r.trigger_type as RungTriggerType,
+        trigger_value: r.trigger_value != null ? Number(r.trigger_value) : null,
+        sell_pct: r.sell_pct != null ? Number(r.sell_pct) : null,
+        executed: r.executed,
+        executed_at: r.executed_at,
+        executed_qty: r.executed_qty != null ? Number(r.executed_qty) : null,
+        executed_price: r.executed_price != null ? Number(r.executed_price) : null,
+        notes: r.notes,
+      })
+      sellPlanRungsByPlan[r.plan_id] = arr
+    }
+  }
+  const sellPlansByAccount: Record<string, SellPlan[]> = {}
+  for (const p of sellPlanRows ?? []) {
+    const arr = sellPlansByAccount[p.account_id] ?? []
+    arr.push({ id: p.id, account_id: p.account_id, symbol: p.symbol, notes: p.notes, rungs: sellPlanRungsByPlan[p.id] ?? [] })
+    sellPlansByAccount[p.account_id] = arr
+  }
+
   // Canonical envelope rule, shared with /liquidez, /patrimonio and /auditoria
   const countableIds = countableEnvelopeIds(envelopes ?? [])
   const liquidBalance = sumLiquid(movements ?? [], countableIds)
@@ -399,6 +437,7 @@ export default async function InversionesPage() {
         balanceNative: snapshotBalanceNative[def.id] ?? undefined,
         balanceHistory: snapshotHistory[def.id] ?? [],
         positions: snapshotPositions[def.id] ?? [],
+        sellPlans: def.account_id ? (sellPlansByAccount[def.account_id] ?? []) : [],
         accountId: def.account_id,
         accountCurrency: def.account_id ? (accountCurrencyById[def.account_id] ?? 'CRC') : undefined,
         cryptoLinked: cryptoLinkedBucketIds.has(def.id),

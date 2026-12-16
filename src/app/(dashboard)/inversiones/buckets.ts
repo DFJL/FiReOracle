@@ -5,6 +5,29 @@ export interface BucketPosition {
   avg_cost_usd: number | null
 }
 
+export type RungTriggerType = 'pct_gain' | 'price' | 'cost_recovery'
+
+export interface SellPlanRung {
+  id: string
+  sort_order: number
+  trigger_type: RungTriggerType
+  trigger_value: number | null
+  sell_pct: number | null
+  executed: boolean
+  executed_at: string | null
+  executed_qty: number | null
+  executed_price: number | null
+  notes: string | null
+}
+
+export interface SellPlan {
+  id: string
+  account_id: string
+  symbol: string
+  notes: string | null
+  rungs: SellPlanRung[]
+}
+
 export interface BucketData {
   key: string
   name: string
@@ -20,6 +43,7 @@ export interface BucketData {
   balance: number
   valorizationNet: number
   positions?: BucketPosition[]
+  sellPlans?: SellPlan[]
   accountId?: string | null
   accountCurrency?: string
   cryptoLinked?: boolean
