@@ -869,6 +869,11 @@ export async function updateTransactionEnvelopeLink(
   txAmount: number,
   txConcept: string | null,
   txVendor: string | null,
+  // Optional suffix tagging how this movement was created (e.g. "pago
+  // inteligente") — otherwise indistinguishable from any other "Tx: X"
+  // retiro once it lands in a sobre's history, which made a misdirected
+  // smart-pay batch impossible to find back by anything but the amount.
+  tag?: string,
 ): Promise<{ error: string | null }> {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
@@ -912,7 +917,7 @@ export async function updateTransactionEnvelopeLink(
       movement_type: 'retiro',
       amount:        -Math.abs(txAmount),
       date:          txDate,
-      notes:         `Tx: ${txConcept || txVendor || ''}`.trim(),
+      notes:         `Tx: ${txConcept || txVendor || ''}`.trim() + (tag ? ` · ${tag}` : ''),
       source_tx_id:  txId,
     } as never)
     if (insErr) return { error: insErr.message }

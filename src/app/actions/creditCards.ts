@@ -462,7 +462,7 @@ export async function payCreditCardChargesSmart(
 
   let paidCount = 0
   for (const item of fullItems) {
-    const res = await updateTransactionEnvelopeLink(item.id, envelopeId, item.date, item.amount, item.concept, item.vendor)
+    const res = await updateTransactionEnvelopeLink(item.id, envelopeId, item.date, item.amount, item.concept, item.vendor, 'pago inteligente')
     if (res.error) return { error: `${item.vendor ?? item.concept ?? 'cargo'}: ${res.error}`, paidCount }
     paidCount++
   }
@@ -473,7 +473,7 @@ export async function payCreditCardChargesSmart(
 
     if (remainingAmount <= 0.005) {
       // Rounding landed the split at effectively the full amount — just pay it whole.
-      const res = await updateTransactionEnvelopeLink(partialItem.id, envelopeId, partialItem.date, partialItem.totalAmount, partialItem.concept, partialItem.vendor)
+      const res = await updateTransactionEnvelopeLink(partialItem.id, envelopeId, partialItem.date, partialItem.totalAmount, partialItem.concept, partialItem.vendor, 'pago inteligente')
       if (res.error) return { error: res.error, paidCount }
       paidCount++
     } else {
@@ -508,7 +508,7 @@ export async function payCreditCardChargesSmart(
         .eq('id', partialItem.id).eq('user_id', user.id)
       if (updErr) return { error: updErr.message, paidCount }
 
-      const res = await updateTransactionEnvelopeLink(partialItem.id, envelopeId, partialItem.date, partialItem.payAmount, partialItem.concept, partialItem.vendor)
+      const res = await updateTransactionEnvelopeLink(partialItem.id, envelopeId, partialItem.date, partialItem.payAmount, partialItem.concept, partialItem.vendor, 'pago inteligente')
       if (res.error) return { error: res.error, paidCount }
       paidCount++
     }
