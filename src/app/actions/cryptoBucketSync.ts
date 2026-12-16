@@ -151,15 +151,22 @@ export async function syncCryptoBucketBalance(): Promise<
 
     await admin.from('account_positions').delete().eq('account_id', accountId)
 
-    const posRows = [...positions.values()].filter(p => p.qty > 0).map(p => ({
-      user_id: bucketUserId,
-      account_id: accountId,
-      symbol: p.symbol,
-      quantity: p.qty,
-      market_value_usd: +p.value.toFixed(2),
-      avg_cost_usd: p.qty > 0 ? +(p.cost / p.qty).toFixed(6) : null,
-      portfolio_model_category: categoryBySymbol.get(p.symbol) ?? null,
-    }))
+    // A near-fully-sold position can leave a dust quantity (e.g. 2.2e-9) that
+    // still passes `qty > 0` — its value rounds to $0.00 but cost/qty on that
+    // tiny denominator blows up into a nonsense avg_cost_usd (seen: $2.29M/u
+    // on LAYER). Drop anything whose rounded value is zero; it's not a real
+    // holding to show avg cost or return for.
+    const posRows = [...positions.values()]
+      .filter(p => p.qty > 0 && +p.value.toFixed(2) > 0)
+      .map(p => ({
+        user_id: bucketUserId,
+        account_id: accountId,
+        symbol: p.symbol,
+        quantity: p.qty,
+        market_value_usd: +p.value.toFixed(2),
+        avg_cost_usd: p.qty > 0 ? +(p.cost / p.qty).toFixed(6) : null,
+        portfolio_model_category: categoryBySymbol.get(p.symbol) ?? null,
+      }))
     if (posRows.length > 0) {
       const { error: posError } = await admin.from('account_positions').insert(posRows)
       if (posError) errors.push(posError.message)
