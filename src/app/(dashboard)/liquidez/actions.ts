@@ -112,6 +112,79 @@ export async function transferBetweenEnvelopes(
   return { ok: true }
 }
 
+export async function consolidateEnvelopes(
+  toId: string,
+  sources: { envelopeId: string; amount: number }[],
+  data: { date: string; notes?: string },
+) {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'No autorizado' }
+
+  const valid = sources.filter(s => s.amount > 0 && s.envelopeId !== toId)
+  if (valid.length === 0) return { error: 'Seleccioná al menos un sobre origen con un monto' }
+
+  const ids = [...new Set([toId, ...valid.map(s => s.envelopeId)])]
+  const { data: rows, error: sumErr } = await supabase
+    .from('envelope_movements')
+    .select('envelope_id, amount')
+    .eq('user_id', user.id)
+    .in('envelope_id', ids)
+  if (sumErr) return { error: sumErr.message }
+
+  const balances = new Map<string, number>()
+  for (const r of rows ?? []) {
+    balances.set(r.envelope_id, (balances.get(r.envelope_id) ?? 0) + Number(r.amount))
+  }
+
+  const { data: envs } = await supabase
+    .from('savings_envelopes')
+    .select('id, name')
+    .eq('user_id', user.id)
+    .in('id', ids)
+  const nameOf = (id: string) => envs?.find(e => e.id === id)?.name ?? 'otro sobre'
+  const toName = nameOf(toId)
+
+  for (const s of valid) {
+    const current = Math.round((balances.get(s.envelopeId) ?? 0) * 100) / 100
+    if (current - s.amount < 0) {
+      return { error: `"${nameOf(s.envelopeId)}" tiene ₡${Math.round(current).toLocaleString('es-CR')} y el monto pedido es ₡${Math.round(s.amount).toLocaleString('es-CR')}` }
+    }
+  }
+
+  // Same conservation-respecting pair of legs transferBetweenEnvelopes uses,
+  // just repeated once per selected source envelope and inserted together —
+  // lets several "sobre origen → un mismo destino" transfers happen in one
+  // operation instead of repeating a single transfer per origin.
+  const insertRows = valid.flatMap(s => {
+    const amt = Math.round(s.amount * 100) / 100
+    const fromName = nameOf(s.envelopeId)
+    return [
+      {
+        user_id: user.id,
+        envelope_id: s.envelopeId,
+        date: data.date,
+        amount: -amt,
+        movement_type: 'traslado_out' as MovType,
+        notes: data.notes ? `${data.notes} (→ ${toName})` : `→ ${toName} (consolidación)`,
+      },
+      {
+        user_id: user.id,
+        envelope_id: toId,
+        date: data.date,
+        amount: amt,
+        movement_type: 'traslado_in' as MovType,
+        notes: data.notes ? `${data.notes} (← ${fromName})` : `← ${fromName} (consolidación)`,
+      },
+    ]
+  })
+
+  const { error } = await supabase.from('envelope_movements').insert(insertRows)
+  if (error) return { error: error.message }
+  revalidatePath('/liquidez')
+  return { ok: true }
+}
+
 export async function distributeInterest(
   allocations: { envelopeId: string; amount: number }[],
   date: string,

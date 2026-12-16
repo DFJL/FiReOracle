@@ -5,7 +5,7 @@ import { Pencil, Trash2, Loader2, Plus, X, RefreshCw } from 'lucide-react'
 import { Section } from '@/components/ui/Section'
 import type { Envelope, SubEnvelope } from './page'
 import {
-  addMovement, distributeInterest, transferBetweenEnvelopes,
+  addMovement, distributeInterest, transferBetweenEnvelopes, consolidateEnvelopes,
   getEnvelopeMovements, deleteEnvelopeMovement, updateEnvelopeMovement,
 } from './actions'
 import type { MovType, EnvelopeMovement } from './actions'
@@ -859,6 +859,155 @@ function SubEnvelopeRow({ sub, isOpen, onToggle, leafEnvelopes }: {
   )
 }
 
+// ─── ConsolidatePanel ──────────────────────────────────────────────────────────
+// Picks several source sobres with one amount each, all flowing into a single
+// destination sobre in one submit — the "sobres de ahorro, consolidar en 1"
+// case the user kept having to do one transferBetweenEnvelopes call at a time
+// for. Reuses the exact same conservation-respecting traslado_out/traslado_in
+// pair per source (consolidateEnvelopes), just batched server-side.
+
+function ConsolidatePanel({
+  leafEnvelopes,
+  defaultCustodio,
+  onClose,
+}: {
+  leafEnvelopes: (Envelope | SubEnvelope)[]
+  defaultCustodio: string | null
+  onClose: () => void
+}) {
+  const [toId, setToId]       = useState('')
+  const [date, setDate]       = useState(new Date().toISOString().slice(0, 10))
+  const [notes, setNotes]     = useState('')
+  const [checked, setChecked] = useState<Record<string, boolean>>({})
+  const [amounts, setAmounts] = useState<Record<string, string>>({})
+  const [error, setError]     = useState('')
+  const [isPending, start]    = useTransition()
+
+  const sortedEnvelopes = [...leafEnvelopes].sort((a, b) => {
+    if (a.custodio !== b.custodio) {
+      if (defaultCustodio) {
+        if (a.custodio === defaultCustodio) return -1
+        if (b.custodio === defaultCustodio) return 1
+      }
+      return a.custodio.localeCompare(b.custodio)
+    }
+    return a.name.localeCompare(b.name)
+  })
+
+  function toggle(id: string) {
+    setChecked(prev => ({ ...prev, [id]: !prev[id] }))
+  }
+
+  const sourceIds = Object.entries(checked).filter(([id, v]) => v && id !== toId).map(([id]) => id)
+  const parsedAmounts = sourceIds.map(id => parseFloat((amounts[id] ?? '').replace(/,/g, '')) || 0)
+  const totalAmount = parsedAmounts.reduce((s, a) => s + a, 0)
+  const selectedCount = parsedAmounts.filter(a => a > 0).length
+
+  function submit() {
+    if (!toId) { setError('Seleccioná el sobre destino'); return }
+    const valid = sourceIds
+      .map(id => ({ envelopeId: id, amount: parseFloat((amounts[id] ?? '').replace(/,/g, '')) || 0 }))
+      .filter(s => s.amount > 0)
+    if (valid.length === 0) { setError('Marcá al menos un sobre origen y ponele un monto'); return }
+    for (const s of valid) {
+      const env = leafEnvelopes.find(e => e.id === s.envelopeId)
+      const avail = env ? env.balance + env.interest : 0
+      if (s.amount > avail + 0.01) {
+        setError(`"${env?.name}" solo tiene ${fmtCRC(avail)} disponible`)
+        return
+      }
+    }
+    setError('')
+    start(async () => {
+      const res = await consolidateEnvelopes(toId, valid, { date, notes: notes || undefined })
+      if (res?.error) { setError(res.error); return }
+      onClose()
+    })
+  }
+
+  return (
+    <div className="rounded-2xl bg-[#0d120d] border border-[#a3e635]/[0.15] p-4 space-y-3">
+      <div className="flex items-center justify-between">
+        <p className="text-[9px] font-black text-[#a3e635]/60 uppercase tracking-widest">
+          Consolidar sobres
+          {selectedCount > 0 && (
+            <span className="text-zinc-600 normal-case tracking-normal ml-1.5">
+              · {selectedCount} origen{selectedCount !== 1 ? 'es' : ''} · {fmtCRC(totalAmount)}
+            </span>
+          )}
+        </p>
+        <button onClick={onClose} className="text-zinc-600 hover:text-zinc-400"><X size={12} /></button>
+      </div>
+
+      <div>
+        <p className="text-[9px] text-zinc-500 uppercase tracking-wider mb-1">Sobre destino</p>
+        <select value={toId} onChange={e => setToId(e.target.value)}
+          className="w-full bg-white/[0.06] border border-white/[0.08] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-[#a3e635]/40">
+          <option value="">— Seleccionar sobre —</option>
+          {sortedEnvelopes.map(e => (
+            <option key={e.id} value={e.id}>{e.name} · {e.custodio} · {fmtCRC(e.balance + e.interest)}</option>
+          ))}
+        </select>
+      </div>
+
+      <div>
+        <p className="text-[9px] text-zinc-500 uppercase tracking-wider mb-1.5">
+          Sobres origen <span className="text-zinc-700 normal-case tracking-normal">(marcá los que querés vaciar, con cuánto de cada uno)</span>
+        </p>
+        <div className="rounded-xl bg-white/[0.03] border border-white/[0.05] max-h-60 overflow-y-auto divide-y divide-white/[0.03]">
+          {sortedEnvelopes.filter(e => e.id !== toId).map(e => {
+            const isChecked = !!checked[e.id]
+            const avail = e.balance + e.interest
+            return (
+              <div key={e.id} className="flex items-center gap-2 px-3 py-2">
+                <input type="checkbox" checked={isChecked} onChange={() => toggle(e.id)}
+                  className="accent-[#a3e635] w-3.5 h-3.5 shrink-0" />
+                <div className="flex-1 min-w-0">
+                  <p className="text-[11px] text-zinc-300 truncate">{e.name}</p>
+                  <p className="text-[9px] text-zinc-600">{e.custodio} · disponible {fmtCRC(avail)}</p>
+                </div>
+                <input
+                  type="number"
+                  disabled={!isChecked}
+                  value={amounts[e.id] ?? ''}
+                  onChange={ev => setAmounts(a => ({ ...a, [e.id]: ev.target.value }))}
+                  placeholder="0"
+                  className="w-28 bg-white/[0.06] border border-white/[0.08] rounded-lg px-2 py-1.5 text-xs text-white placeholder-zinc-600 text-right disabled:opacity-30 focus:outline-none focus:border-[#a3e635]/40"
+                />
+              </div>
+            )
+          })}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        <div>
+          <p className="text-[9px] text-zinc-500 uppercase tracking-wider mb-1">Fecha</p>
+          <input type="date" value={date} onChange={e => setDate(e.target.value)}
+            className="w-full bg-white/[0.06] border border-white/[0.08] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-[#a3e635]/40" />
+        </div>
+        <div>
+          <p className="text-[9px] text-zinc-500 uppercase tracking-wider mb-1">Notas (opcional)</p>
+          <input type="text" value={notes} onChange={e => setNotes(e.target.value)}
+            placeholder="..."
+            className="w-full bg-white/[0.06] border border-white/[0.08] rounded-lg px-3 py-2 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-[#a3e635]/40" />
+        </div>
+      </div>
+
+      {error && <p className="text-xs text-rose-400">{error}</p>}
+      <div className="flex gap-2">
+        <button onClick={submit} disabled={isPending}
+          className="px-4 py-2 rounded-lg bg-[#a3e635] text-black text-xs font-black disabled:opacity-50">
+          {isPending ? '...' : 'Consolidar'}
+        </button>
+        <button onClick={onClose} className="px-4 py-2 rounded-lg bg-white/[0.06] text-zinc-400 text-xs">
+          Cancelar
+        </button>
+      </div>
+    </div>
+  )
+}
+
 // ─── AddEnvelopePanel ──────────────────────────────────────────────────────────
 
 const SUB_PRESET_COLORS = ['#a3e635','#60a5fa','#f472b6','#fb923c','#a78bfa','#34d399','#fbbf24','#f87171']
@@ -1219,6 +1368,7 @@ export function EnvelopeSection({
   const [interestCustodio, setInterest] = useState<string | null>(null)
   const [accountsCustodio, setAccountsCustodio] = useState<string | null>(null)
   const [showAddEnvelope, setShowAdd]   = useState(false)
+  const [showConsolidate, setShowConsolidate] = useState(false)
   const [filterCustodio, setFilter]     = useState<string | null>(null)
 
   const custodios      = [...new Set(envelopes.map(e => e.custodio))]
@@ -1320,14 +1470,30 @@ export function EnvelopeSection({
         sectionId="liquidez.sobres"
         accent="lime"
         headerRight={
-          <button
-            onClick={() => setShowAdd(v => !v)}
-            className="shrink-0 text-[9px] font-black text-[#a3e635]/60 hover:text-[#a3e635] transition-colors px-2.5 py-1.5 rounded-lg border border-[#a3e635]/[0.12] hover:border-[#a3e635]/30">
-            + Sobre
-          </button>
+          <div className="flex gap-1.5">
+            <button
+              onClick={() => { setShowConsolidate(v => !v); setShowAdd(false) }}
+              className="shrink-0 text-[9px] font-black text-[#a3e635]/60 hover:text-[#a3e635] transition-colors px-2.5 py-1.5 rounded-lg border border-[#a3e635]/[0.12] hover:border-[#a3e635]/30">
+              ⇄ Consolidar
+            </button>
+            <button
+              onClick={() => { setShowAdd(v => !v); setShowConsolidate(false) }}
+              className="shrink-0 text-[9px] font-black text-[#a3e635]/60 hover:text-[#a3e635] transition-colors px-2.5 py-1.5 rounded-lg border border-[#a3e635]/[0.12] hover:border-[#a3e635]/30">
+              + Sobre
+            </button>
+          </div>
         }
         bodyClassName="!px-0 !pb-0"
       >
+        {showConsolidate && (
+          <div className="p-4">
+            <ConsolidatePanel
+              leafEnvelopes={leafEnvelopes}
+              defaultCustodio={filterCustodio}
+              onClose={() => setShowConsolidate(false)}
+            />
+          </div>
+        )}
         {visibleEnvelopes.map((env, i) => {
           const hasChildren = env.children.length > 0
           const isExpanded  = expandedId === env.id
