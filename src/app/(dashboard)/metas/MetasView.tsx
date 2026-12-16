@@ -211,8 +211,13 @@ function GoalTrendChart({
     }
   }
 
-  const allPoints = [...points, ...projection.slice(1)]
-  const allT = allPoints.map(p => toT(p.date))
+  // Hoverable/combined set — real points plus every projected point after
+  // the shared first one, each tagged so the tooltip can say "(proyectado)".
+  const hoverPoints = [
+    ...points.map(p => ({ ...p, isProjected: false })),
+    ...projection.slice(1).map(p => ({ ...p, isProjected: true })),
+  ]
+  const allT = hoverPoints.map(p => toT(p.date))
   const minT = Math.min(...allT)
   const maxT = Math.max(...allT)
   const tRange = maxT - minT || 1
@@ -222,7 +227,7 @@ function GoalTrendChart({
   const chartW = W - padL - padR
   const chartH = H - padT - padB
 
-  const values = allPoints.map(p => p.value)
+  const values = hoverPoints.map(p => p.value)
   const maxV = Math.max(...values, target, 1)
   const minV = Math.min(...values, 0)
   const range = maxV - minV || 1
@@ -235,25 +240,35 @@ function GoalTrendChart({
   const fmtDate = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString('es-CR', { day: '2-digit', month: 'short', year: 'numeric' })
   const fmtAxisDate = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString('es-CR', { month: 'short', year: '2-digit' })
 
+  // A handful of evenly time-spaced x-axis ticks across the whole span
+  // (real history + projection) — fixed positions in time, not tied to
+  // where an actual data point happens to fall, so the axis reads correctly
+  // even over long sparse gaps (a checkin log) or the monthly-stepped
+  // projection tail.
+  const TICKS = 4
+  const axisTicks = Array.from({ length: TICKS + 1 }, (_, i) => minT + (i / TICKS) * tRange)
+
   function handleMove(e: React.MouseEvent<SVGSVGElement>) {
     const rect = svgRef.current?.getBoundingClientRect()
     if (!rect) return
     const svgX = ((e.clientX - rect.left) / rect.width) * W
     let closest = 0, minDist = Infinity
-    points.forEach((_, i) => {
-      const d = Math.abs(xOf(points[i].date) - svgX)
+    hoverPoints.forEach((p, i) => {
+      const d = Math.abs(xOf(p.date) - svgX)
       if (d < minDist) { minDist = d; closest = i }
     })
     setHoverIdx(closest)
   }
 
+  const hovered = hoverIdx !== null ? hoverPoints[hoverIdx] : null
+
   return (
     <div className="relative mt-1">
-      {hoverIdx !== null && (
-        <div className="absolute z-10 pointer-events-none" style={{ left: `${(xOf(points[hoverIdx].date) / W) * 100}%`, top: 0, transform: 'translateX(-50%)' }}>
-          <div className="bg-[#111811] border border-[#a3e635]/20 rounded-lg px-2 py-1.5 shadow-xl whitespace-nowrap text-[10px]">
-            <p className="text-zinc-500">{fmtDate(points[hoverIdx].date)}</p>
-            <p className="font-black text-sky-400">{fmt(points[hoverIdx].value)}</p>
+      {hovered && (
+        <div className="absolute z-10 pointer-events-none" style={{ left: `${(xOf(hovered.date) / W) * 100}%`, top: 0, transform: 'translateX(-50%)' }}>
+          <div className={`bg-[#111811] border rounded-lg px-2 py-1.5 shadow-xl whitespace-nowrap text-[10px] ${hovered.isProjected ? 'border-sky-400/20' : 'border-[#a3e635]/20'}`}>
+            <p className="text-zinc-500">{fmtDate(hovered.date)}{hovered.isProjected && <span className="text-sky-400/70"> (proyectado)</span>}</p>
+            <p className={`font-black ${hovered.isProjected ? 'text-sky-400/70' : 'text-sky-400'}`}>{fmt(hovered.value)}</p>
           </div>
         </div>
       )}
@@ -268,6 +283,8 @@ function GoalTrendChart({
         )}
         {projection.length > 1 && (
           <>
+            <line x1={xOf(lastReal.date)} x2={xOf(lastReal.date)} y1={padT} y2={padT + chartH}
+              stroke="rgba(255,255,255,0.08)" strokeWidth={1} strokeDasharray="2 2" />
             <polyline points={projPts} fill="none" stroke="#38bdf8" strokeOpacity={0.4} strokeWidth={1.5}
               strokeDasharray="4 3" strokeLinejoin="round" strokeLinecap="round" />
             <text x={xOf(projection[projection.length - 1].date)} y={yOf(projection[projection.length - 1].value) - 5}
@@ -275,20 +292,24 @@ function GoalTrendChart({
           </>
         )}
         <polyline points={linePts} fill="none" stroke="#38bdf8" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-        {hoverIdx === null && (
+        {hovered === null && (
           <circle cx={xOf(lastReal.date)} cy={yOf(lastReal.value)} r={3} fill="#38bdf8" />
         )}
-        {hoverIdx !== null && (
+        {hovered !== null && (
           <>
-            <line x1={xOf(points[hoverIdx].date)} y1={padT} x2={xOf(points[hoverIdx].date)} y2={padT + chartH}
+            <line x1={xOf(hovered.date)} y1={padT} x2={xOf(hovered.date)} y2={padT + chartH}
               stroke="rgba(255,255,255,0.12)" strokeWidth={1} strokeDasharray="3 2" />
-            <circle cx={xOf(points[hoverIdx].date)} cy={yOf(points[hoverIdx].value)} r={3.5} fill="#38bdf8" stroke="#0d120d" strokeWidth={1.5} />
+            <circle cx={xOf(hovered.date)} cy={yOf(hovered.value)} r={3.5}
+              fill={hovered.isProjected ? '#0d120d' : '#38bdf8'}
+              stroke="#38bdf8" strokeWidth={hovered.isProjected ? 1.5 : 1.5} />
           </>
         )}
-        <text x={padL} y={H - 4} fontSize="8" fill="#3f3f46">{fmtAxisDate(points[0].date)}</text>
-        <text x={W - padR} y={H - 4} textAnchor="end" fontSize="8" fill="#3f3f46">
-          {fmtAxisDate(projection.length > 1 ? projection[projection.length - 1].date : lastReal.date)}
-        </text>
+        {axisTicks.map((t, i) => (
+          <text key={i} x={xOfT(t)} y={H - 4} fontSize="8" fill="#3f3f46"
+            textAnchor={i === 0 ? 'start' : i === TICKS ? 'end' : 'middle'}>
+            {fmtAxisDate(new Date(t).toISOString().slice(0, 10))}
+          </text>
+        ))}
       </svg>
     </div>
   )
