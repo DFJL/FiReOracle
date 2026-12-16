@@ -44,6 +44,13 @@ function fmtPct(n: number) {
   return `${n >= 0 ? '+' : ''}${n.toFixed(1)}%`
 }
 
+// Per-unit USD price — same adaptive-precision idea as fmtQty: a sub-cent
+// token's avg cost rounds to $0.00 at 2 decimals, hiding the number entirely.
+function fmtUnitPriceUSD(n: number): string {
+  const digits = Math.abs(n) >= 1000 ? 2 : Math.abs(n) >= 1 ? 4 : 6
+  return `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: digits })}`
+}
+
 const LIQUID_KEY      = '__liquidez__'
 const LIQUID_COLOR    = '#f59e0b'
 const REAL_ESTATE_COLOR = '#b45309'
@@ -550,15 +557,32 @@ export function PortfolioView({ buckets, liquidBalance, totalInvested, totalPatr
                     Posiciones
                   </p>
                   <div className="divide-y divide-white/[0.04]">
-                    {sel.positions.map(p => (
-                      <div key={p.symbol} className="flex items-center gap-3 px-3 py-2">
-                        <span className="text-xs font-bold text-zinc-200 w-16 shrink-0">{p.symbol}</span>
-                        <span className="text-[10px] text-zinc-600 flex-1">{fmtQty(p.quantity)} u.</span>
-                        <span className="text-xs font-black tabular-nums text-zinc-100">
-                          {currency === 'CRC' ? fmtCRCFull(p.market_value_usd * rate) : fmtUSDFull(p.market_value_usd)}
-                        </span>
-                      </div>
-                    ))}
+                    {sel.positions.map(p => {
+                      const currentUnitPrice = p.quantity > 0 ? p.market_value_usd / p.quantity : null
+                      const hasAvgCost = p.avg_cost_usd != null && p.avg_cost_usd > 0 && currentUnitPrice != null
+                      const gainPct = hasAvgCost ? ((currentUnitPrice! - p.avg_cost_usd!) / p.avg_cost_usd!) * 100 : null
+                      return (
+                        <div key={p.symbol} className="px-3 py-2">
+                          <div className="flex items-center gap-3">
+                            <span className="text-xs font-bold text-zinc-200 w-16 shrink-0">{p.symbol}</span>
+                            <span className="text-[10px] text-zinc-600 flex-1">{fmtQty(p.quantity)} u.</span>
+                            <span className="text-xs font-black tabular-nums text-zinc-100">
+                              {currency === 'CRC' ? fmtCRCFull(p.market_value_usd * rate) : fmtUSDFull(p.market_value_usd)}
+                            </span>
+                          </div>
+                          {hasAvgCost && (
+                            <div className="flex items-center gap-2 mt-0.5 pl-[76px]">
+                              <span className="text-[9px] text-zinc-700 tabular-nums">
+                                compra prom. {fmtUnitPriceUSD(p.avg_cost_usd!)} · actual {fmtUnitPriceUSD(currentUnitPrice!)}
+                              </span>
+                              <span className={`text-[9px] font-bold tabular-nums ml-auto ${gainPct! >= 0 ? 'text-[#a3e635]' : 'text-rose-400'}`}>
+                                {fmtPct(gainPct!)}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
                   </div>
                 </div>
               )}
