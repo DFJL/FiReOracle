@@ -169,14 +169,20 @@ export default async function MetasPage() {
   // existed, the way a transaction replay would get wrong).
   const { data: netWorthSnapshotRows } = await admin
     .from('net_worth_snapshots')
-    .select('snapshot_date, liquid_crc, invested_crc, net_worth_crc')
+    .select('snapshot_date, liquid_crc, invested_crc, invested_non_pension_crc, net_worth_crc')
     .eq('user_id', user.id)
     .order('snapshot_date', { ascending: true })
 
-  const totalSourceTrendField: Record<GoalTotalSource, 'liquid_crc' | 'invested_crc' | 'net_worth_crc'> = {
-    liquidez: 'liquid_crc',
-    inversiones: 'invested_crc',
-    patrimonio: 'net_worth_crc',
+  // 'inversiones' means invested_non_pension_crc everywhere else (ROP/FCL/
+  // Pensión Voluntaria excluded — see totalSourceMap below) — the trend has
+  // to match, or the line wouldn't end where the goal's own "today" dot is.
+  // Falls back to the raw total only for a pre-backfill/manual row that was
+  // never given the split figure (none currently, but a future manual entry
+  // could be).
+  const totalSourceTrendValue: Record<GoalTotalSource, (r: NonNullable<typeof netWorthSnapshotRows>[number]) => number> = {
+    liquidez: r => Number(r.liquid_crc),
+    inversiones: r => Number(r.invested_non_pension_crc ?? r.invested_crc),
+    patrimonio: r => Number(r.net_worth_crc),
   }
 
   function envelopeSubtreeIds(rootId: string): string[] {
@@ -281,8 +287,8 @@ export default async function MetasPage() {
       const createdAtDate = ((g as { created_at?: string }).created_at ?? '').slice(0, 10)
       trend = computeLoanTrend(g.linked_loan_id, createdAtDate)
     } else if (totalSource) {
-      const field = totalSourceTrendField[totalSource]
-      trend = (netWorthSnapshotRows ?? []).map(r => ({ date: r.snapshot_date as string, value: Number(r[field]) }))
+      const valueOf = totalSourceTrendValue[totalSource]
+      trend = (netWorthSnapshotRows ?? []).map(r => ({ date: r.snapshot_date as string, value: valueOf(r) }))
     } else if (!g.linked_bucket_id) {
       trend = history.map(h => ({ date: h.checkin_date, value: h.amount_crc }))
     }

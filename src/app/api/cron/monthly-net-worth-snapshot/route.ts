@@ -69,6 +69,7 @@ export async function GET(req: Request) {
             snapshot_date: snapshotDate,
             liquid_crc: totals.liquid_crc,
             invested_crc: totals.invested_crc,
+            invested_non_pension_crc: totals.invested_non_pension_crc,
             iliquid_crc: totals.iliquid_crc,
             liabilities_crc: totals.liabilities_crc,
             source: 'auto',

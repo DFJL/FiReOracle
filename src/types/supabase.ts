@@ -1957,6 +1957,7 @@ export type Database = {
           id: string
           iliquid_crc: number
           invested_crc: number
+          invested_non_pension_crc: number | null
           liabilities_crc: number
           liquid_crc: number
           net_worth_crc: number | null
@@ -1972,6 +1973,7 @@ export type Database = {
           id?: string
           iliquid_crc?: number
           invested_crc?: number
+          invested_non_pension_crc?: number | null
           liabilities_crc?: number
           liquid_crc?: number
           net_worth_crc?: never
@@ -1986,6 +1988,7 @@ export type Database = {
           id?: string
           iliquid_crc?: number
           invested_crc?: number
+          invested_non_pension_crc?: number | null
           liabilities_crc?: number
           liquid_crc?: number
           net_worth_crc?: never
