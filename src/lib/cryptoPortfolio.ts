@@ -43,7 +43,11 @@ export function computeAssetPnl(transactions: CryptoTx[], currentPrice: number |
       grossInvested += qty * price + fee
     } else if (tx.type === 'sell' || tx.type === 'transfer_out') {
       const avgCostNow = totalQty > 0 ? totalCost / totalQty : 0
-      realizedPnl += (price - avgCostNow) * qty - fee
+      // Either type at price=0 means moved to LP/protocol or a pure reconciliation
+      // adjustment, not a real sale — treat as cost-neutral to avoid a phantom
+      // realized loss equal to the full cost basis of the quantity.
+      const effectivePrice = price === 0 ? avgCostNow : price
+      realizedPnl += (effectivePrice - avgCostNow) * qty - fee
       totalCost -= avgCostNow * qty
       totalQty -= qty
     }
