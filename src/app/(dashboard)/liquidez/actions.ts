@@ -33,12 +33,13 @@ export async function addMovement(
       .eq('envelope_id', envelopeId)
 
     if (sumErr) return { error: sumErr.message }
-    // Round to cents — summing many floating-point movements can drift by a
-    // fraction of a cent and fail this check even when the real decimal
-    // balance covers the withdrawal exactly.
-    const current = Math.round((rows ?? []).reduce((s, r) => s + Number(r.amount), 0) * 100) / 100
-    if (current + signed < 0) {
-      return { error: `Saldo insuficiente — el sobre tiene ₡${Math.round(current).toLocaleString('es-CR')} y el retiro es ₡${Math.round(data.amount).toLocaleString('es-CR')}` }
+    // Rounded to the whole colón — same as what the client displays
+    // (fmtCRC) and what the user actually types. Rounding to cents instead
+    // left a gap: a sobre showing "disponible ₡19,009" (real ₡19,008.6)
+    // rejected typing that exact displayed figure as "insuficiente".
+    const current = Math.round((rows ?? []).reduce((s, r) => s + Number(r.amount), 0))
+    if (current < data.amount) {
+      return { error: `Saldo insuficiente — el sobre tiene ₡${current.toLocaleString('es-CR')} y el retiro es ₡${Math.round(data.amount).toLocaleString('es-CR')}` }
     }
   }
 
@@ -72,9 +73,10 @@ export async function transferBetweenEnvelopes(
     .eq('envelope_id', fromId)
 
   if (sumErr) return { error: sumErr.message }
-  const current = Math.round((rows ?? []).reduce((s, r) => s + Number(r.amount), 0) * 100) / 100
-  if (current - data.amount < 0) {
-    return { error: `Saldo insuficiente — el sobre origen tiene ₡${Math.round(current).toLocaleString('es-CR')}` }
+  // Rounded to the whole colón — see addMovement's isDebit check above for why.
+  const current = Math.round((rows ?? []).reduce((s, r) => s + Number(r.amount), 0))
+  if (current < data.amount) {
+    return { error: `Saldo insuficiente — el sobre origen tiene ₡${current.toLocaleString('es-CR')}` }
   }
 
   // Each side's own name goes on the OTHER side's row, so a sobre's own
