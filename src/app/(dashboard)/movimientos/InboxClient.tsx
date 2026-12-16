@@ -863,17 +863,18 @@ function ItemCardBody({
               )}
             </div>
 
-            {/* Envelope — when the account this notification matched to has
-                a sobre at that bank, that's the only place the money can
-                physically be, so those come first; otherwise every active
-                envelope at every nesting level, same as TransactionEntryFAB,
-                so a sub-sobre can be targeted directly. */}
+            {/* Envelope — the sobre(s) at the bank this notification matched
+                to are the recommended default (money can physically only be
+                there), listed first and marked, but every active envelope at
+                every nesting level stays pickable: the match can be wrong, or
+                the user may want a different sobre on purpose. */}
             {envelopes.length > 0 && (() => {
-              const options = matchedEnvelopes.length > 0 ? matchedEnvelopes : envelopes
+              const matchedIds = new Set(matchedEnvelopes.map(e => e.id))
+              const rest = envelopes.filter(e => !matchedIds.has(e.id))
               return (
                 <div className="col-span-2">
                   <label className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em]">
-                    Sobre / Bolsillo{matchedEnvelopes.length > 0 && matchedAccount?.custodio ? ` (${matchedAccount.custodio})` : ''}
+                    Sobre / Bolsillo{matchedEnvelopes.length > 0 && matchedAccount?.custodio ? ` (recomendado: ${matchedAccount.custodio})` : ''}
                   </label>
                   <select
                     value={envelopeId}
@@ -882,7 +883,10 @@ function ItemCardBody({
                     className="mt-1 w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-2 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-[#a3e635]/40 disabled:opacity-50"
                   >
                     <option value="" className="bg-[#111]">(ninguno)</option>
-                    {options.map(env => (
+                    {matchedEnvelopes.map(env => (
+                      <option key={env.id} value={env.id} className="bg-[#111]">★ {envelopeLabel(env, envelopes)}</option>
+                    ))}
+                    {rest.map(env => (
                       <option key={env.id} value={env.id} className="bg-[#111]">{envelopeLabel(env, envelopes)}</option>
                     ))}
                   </select>
