@@ -6,6 +6,7 @@ import remarkGfm from 'remark-gfm'
 import { ShieldAlert } from 'lucide-react'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { computeNetWorthTotals } from '@/lib/netWorthTotals'
+import { computeEnvelopeBalances } from '@/lib/envelopeBalances'
 import {
   verifyEmergencySession,
   EMERGENCY_SESSION_COOKIE,
@@ -56,7 +57,10 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
 
   const userId = access.user_id
 
-  const [totals, { data: accounts }, { data: buckets }, { data: sectionsRaw }, { data: profile }] = await Promise.all([
+  const [
+    totals, { data: accounts }, { data: buckets }, { data: sectionsRaw }, { data: profile },
+    { data: envelopes }, { data: movements }, { data: assets }, { data: loans }, { data: liabilities },
+  ] = await Promise.all([
     computeNetWorthTotals(admin, userId),
     admin.from('financial_accounts')
       .select('name, account_type, bank_name, custodio, last4, currency_code')
@@ -68,9 +72,32 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
       .select('section_key, title, body')
       .eq('user_id', userId),
     admin.from('user_profiles').select('display_name').eq('user_id', userId).maybeSingle(),
+    admin.from('savings_envelopes')
+      .select('id, name, custodio, parent_envelope_id, is_active')
+      .eq('user_id', userId).eq('is_active', true),
+    admin.from('envelope_movements')
+      .select('envelope_id, amount, movement_type')
+      .eq('user_id', userId),
+    admin.from('assets')
+      .select('name, asset_type, value_crc, purchase_date, notes')
+      .eq('user_id', userId).eq('is_active', true).order('sort_order'),
+    admin.from('loans')
+      .select('name, lender, current_balance, currency_code, payment_day, loan_type')
+      .eq('user_id', userId).eq('is_active', true).order('sort_order'),
+    admin.from('liabilities')
+      .select('name, liability_type, current_balance')
+      .eq('user_id', userId).eq('is_active', true),
   ])
 
   const sectionsByKey = new Map((sectionsRaw ?? []).map(s => [s.section_key as EmergencySectionKey, s]))
+
+  const envRows = envelopes ?? []
+  const envBalances = computeEnvelopeBalances(envRows, movements ?? [])
+  const envelopesDisplay = envRows
+    .filter(e => envBalances.countableIds.has(e.id))
+    .map(e => ({ name: e.name, custodio: e.custodio, balance: envBalances.ownBalance[e.id] ?? 0 }))
+    .filter(e => Math.abs(e.balance) > 0.5)
+    .sort((a, b) => b.balance - a.balance)
 
   return (
     <div className="min-h-screen bg-[#080c08] text-[#f0f4ee] pb-16">
@@ -105,6 +132,24 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
             <p className="text-base font-bold mt-0.5">{fmtCRC(totals.patrimonio_total_crc)}</p>
           </div>
         </section>
+
+        {/* Liquidez — sobres */}
+        {envelopesDisplay.length > 0 && (
+          <section>
+            <h2 className="text-[9px] font-black uppercase tracking-[0.18em] text-zinc-600 mb-2">Liquidez — sobres</h2>
+            <div className="space-y-1.5">
+              {envelopesDisplay.map(e => (
+                <div key={e.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold truncate">{e.name}</p>
+                    <p className="text-[10px] text-zinc-500">{e.custodio}</p>
+                  </div>
+                  <p className="text-sm font-bold shrink-0">{fmtCRC(e.balance)}</p>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* Inversiones detalladas */}
         <section>
@@ -144,6 +189,58 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
             ))}
           </div>
         </section>
+
+        {/* Activos ilíquidos */}
+        {(assets ?? []).length > 0 && (
+          <section>
+            <h2 className="text-[9px] font-black uppercase tracking-[0.18em] text-zinc-600 mb-2">Activos ilíquidos</h2>
+            <div className="space-y-1.5">
+              {(assets ?? []).map(a => (
+                <div key={a.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold truncate">{a.name}</p>
+                    <p className="text-[10px] text-zinc-500">
+                      {[a.asset_type, a.purchase_date && `desde ${a.purchase_date}`].filter(Boolean).join(' · ')}
+                    </p>
+                    {a.notes && <p className="text-[11px] text-zinc-400 mt-1">{a.notes}</p>}
+                  </div>
+                  <p className="text-sm font-bold shrink-0">{fmtCRC(a.value_crc)}</p>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Pasivos */}
+        {((loans ?? []).length > 0 || (liabilities ?? []).length > 0) && (
+          <section>
+            <h2 className="text-[9px] font-black uppercase tracking-[0.18em] text-zinc-600 mb-2">Pasivos</h2>
+            <div className="space-y-1.5">
+              {(loans ?? []).map(l => (
+                <div key={l.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold truncate">{l.name}</p>
+                    <p className="text-[10px] text-zinc-500">
+                      {[l.lender, l.loan_type, `paga día ${l.payment_day}`].filter(Boolean).join(' · ')}
+                    </p>
+                  </div>
+                  <p className="text-sm font-bold shrink-0">
+                    {l.currency_code === 'USD' ? '$' + Math.round(l.current_balance).toLocaleString('en-US') : fmtCRC(l.current_balance)}
+                  </p>
+                </div>
+              ))}
+              {(liabilities ?? []).map(l => (
+                <div key={l.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold truncate">{l.name}</p>
+                    <p className="text-[10px] text-zinc-500">{l.liability_type}</p>
+                  </div>
+                  <p className="text-sm font-bold shrink-0">{fmtCRC(l.current_balance)}</p>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* Secciones editables: wallets, instrucciones, procedimientos, contactos */}
         {SECTION_KEYS.map(key => {
