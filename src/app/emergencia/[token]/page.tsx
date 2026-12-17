@@ -1,0 +1,167 @@
+export const dynamic = 'force-dynamic'
+
+import { cookies } from 'next/headers'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import { ShieldAlert } from 'lucide-react'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { computeNetWorthTotals } from '@/lib/netWorthTotals'
+import {
+  verifyEmergencySession,
+  EMERGENCY_SESSION_COOKIE,
+  SECTION_KEYS,
+  SECTION_LABELS,
+  type EmergencySectionKey,
+} from '@/lib/emergencyAccess'
+import { EmergencyPinForm } from './EmergencyPinForm'
+
+function fmtCRC(n: number) {
+  return '₡' + Math.round(n).toLocaleString('es-CR')
+}
+
+const TIER_LABELS: Record<string, string> = {
+  liquid: 'Líquido',
+  semi_liquid: 'Semi-líquido',
+  locked: 'Bloqueado',
+}
+
+function InvalidLink() {
+  return (
+    <div className="min-h-screen bg-[#080c08] text-[#f0f4ee] flex items-center justify-center px-4">
+      <div className="max-w-xs text-center">
+        <ShieldAlert size={24} className="text-zinc-600 mx-auto mb-3" />
+        <p className="text-sm text-zinc-400">Este enlace no es válido o fue revocado.</p>
+      </div>
+    </div>
+  )
+}
+
+export default async function EmergenciaPage({ params }: { params: Promise<{ token: string }> }) {
+  const { token } = await params
+  const admin = createAdminClient()
+
+  const { data: access } = await admin
+    .from('emergency_access')
+    .select('user_id')
+    .eq('token', token)
+    .maybeSingle()
+
+  if (!access) return <InvalidLink />
+
+  const cookieStore = await cookies()
+  const sessionCookie = cookieStore.get(EMERGENCY_SESSION_COOKIE)?.value
+  const authorized = verifyEmergencySession(sessionCookie, token, access.user_id)
+
+  if (!authorized) return <EmergencyPinForm token={token} />
+
+  const userId = access.user_id
+
+  const [totals, { data: accounts }, { data: buckets }, { data: sectionsRaw }, { data: profile }] = await Promise.all([
+    computeNetWorthTotals(admin, userId),
+    admin.from('financial_accounts')
+      .select('name, account_type, bank_name, custodio, last4, currency_code')
+      .eq('user_id', userId).eq('is_active', true).order('name'),
+    admin.from('user_investment_buckets')
+      .select('name, liquidity_tier, thesis, sell_trigger')
+      .eq('user_id', userId).eq('is_active', true).order('sort_order'),
+    admin.from('emergency_sections')
+      .select('section_key, title, body')
+      .eq('user_id', userId),
+    admin.from('user_profiles').select('display_name').eq('user_id', userId).maybeSingle(),
+  ])
+
+  const sectionsByKey = new Map((sectionsRaw ?? []).map(s => [s.section_key as EmergencySectionKey, s]))
+
+  return (
+    <div className="min-h-screen bg-[#080c08] text-[#f0f4ee] pb-16">
+      <header className="px-5 pt-8 pb-5 border-b border-white/[0.06]">
+        <p className="text-[9px] font-black uppercase tracking-[0.18em] text-[#a3e635]/70">Acceso de emergencia</p>
+        <h1 className="text-lg font-bold mt-1">Finanzas de {profile?.display_name || 'la familia'}</h1>
+        <p className="text-xs text-zinc-500 mt-1">
+          Información confidencial. Esta pantalla fue pensada para que sepas qué hay, dónde está, y a quién llamar.
+        </p>
+      </header>
+
+      <div className="px-5 pt-5 max-w-xl mx-auto space-y-5">
+
+        {/* Resumen */}
+        <section>
+          <h2 className="text-[9px] font-black uppercase tracking-[0.18em] text-zinc-600 mb-2">Resumen</h2>
+          <div className="grid grid-cols-2 gap-2">
+            {[
+              ['Líquido (efectivo/sobres)', totals.liquid_crc],
+              ['Inversiones', totals.invested_crc],
+              ['Activos ilíquidos', totals.iliquid_crc],
+              ['Deudas', totals.liabilities_crc],
+            ].map(([label, value]) => (
+              <div key={label as string} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3">
+                <p className="text-[9px] text-zinc-500">{label}</p>
+                <p className="text-sm font-bold mt-0.5">{fmtCRC(value as number)}</p>
+              </div>
+            ))}
+          </div>
+          <div className="rounded-xl bg-[#a3e635]/[0.06] border border-[#a3e635]/[0.15] p-3 mt-2">
+            <p className="text-[9px] text-[#a3e635]/70">Patrimonio neto total</p>
+            <p className="text-base font-bold mt-0.5">{fmtCRC(totals.patrimonio_total_crc)}</p>
+          </div>
+        </section>
+
+        {/* Inversiones detalladas */}
+        <section>
+          <h2 className="text-[9px] font-black uppercase tracking-[0.18em] text-zinc-600 mb-2">Inversiones — detalle</h2>
+          <div className="space-y-2">
+            {totals.bucketBreakdown.map(b => {
+              const extra = (buckets ?? []).find(x => x.name === b.name)
+              return (
+                <div key={b.id} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-semibold">{b.name}</p>
+                    <p className="text-sm font-bold">{fmtCRC(b.balanceCrc)}</p>
+                  </div>
+                  <p className="text-[10px] text-zinc-500 mt-0.5">{TIER_LABELS[b.liquidityTier] ?? b.liquidityTier}</p>
+                  {extra?.thesis && <p className="text-[11px] text-zinc-400 mt-1.5"><span className="text-zinc-600">Por qué existe: </span>{extra.thesis}</p>}
+                  {extra?.sell_trigger && <p className="text-[11px] text-zinc-400 mt-1"><span className="text-zinc-600">Cuándo vender: </span>{extra.sell_trigger}</p>}
+                </div>
+              )
+            })}
+          </div>
+        </section>
+
+        {/* Cuentas */}
+        <section>
+          <h2 className="text-[9px] font-black uppercase tracking-[0.18em] text-zinc-600 mb-2">Cuentas</h2>
+          <div className="space-y-1.5">
+            {(accounts ?? []).map(a => (
+              <div key={a.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold truncate">{a.name}</p>
+                  <p className="text-[10px] text-zinc-500">
+                    {[a.bank_name || a.custodio, a.account_type, a.last4 && `···${a.last4}`].filter(Boolean).join(' · ')}
+                  </p>
+                </div>
+                <p className="text-[10px] text-zinc-600 shrink-0">{a.currency_code}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Secciones editables: wallets, instrucciones, procedimientos, contactos */}
+        {SECTION_KEYS.map(key => {
+          const section = sectionsByKey.get(key)
+          if (!section?.body?.trim()) return null
+          return (
+            <section key={key}>
+              <h2 className="text-[9px] font-black uppercase tracking-[0.18em] text-zinc-600 mb-2">
+                {section.title || SECTION_LABELS[key]}
+              </h2>
+              <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-4 text-sm text-zinc-300 leading-relaxed [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-decimal [&_ol]:pl-4 [&_li]:mt-1 [&_p]:mt-2 first:[&_p]:mt-0 [&_strong]:text-[#f0f4ee] [&_strong]:font-semibold [&_a]:text-[#a3e635] [&_a]:underline [&_h1]:text-[#f0f4ee] [&_h1]:font-bold [&_h1]:mt-3 [&_h2]:text-[#f0f4ee] [&_h2]:font-bold [&_h2]:mt-3 [&_code]:text-[#a3e635] [&_code]:text-xs">
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>{section.body}</ReactMarkdown>
+              </div>
+            </section>
+          )
+        })}
+
+      </div>
+    </div>
+  )
+}

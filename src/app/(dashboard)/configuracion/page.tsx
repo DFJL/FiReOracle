@@ -11,6 +11,8 @@ import { getPaymentReminders, suggestPaymentReminders } from '@/app/actions/inbo
 import { getTelegramConfig } from '@/app/actions/telegram'
 import { buildOutlierRootCodeMap, cleanLifestyleOutliers, avgMonthlyInWindow } from '@/lib/lifestyleExpenses'
 import { Section } from '@/components/ui/Section'
+import { EmergencyAccessManager } from './EmergencyAccessManager'
+import { getEmergencyAccessStatus } from '@/app/actions/emergencyAccess'
 
 export default async function ConfiguracionPage() {
   const supabase = await createClient()
@@ -31,6 +33,7 @@ export default async function ConfiguracionPage() {
     telegramConfig,
     paymentReminders,
     reminderSuggestions,
+    emergencyStatus,
   ] = await Promise.all([
     supabase
       .from('user_profiles')
@@ -65,6 +68,7 @@ export default async function ConfiguracionPage() {
     getTelegramConfig(),
     getPaymentReminders(),
     suggestPaymentReminders(),
+    getEmergencyAccessStatus(),
   ])
 
   const now = new Date()
@@ -116,6 +120,12 @@ export default async function ConfiguracionPage() {
         <Section title="Portafolio — Cubetas de inversión" sectionId="configuracion.cubetas">
           <BucketManager buckets={buckets ?? []} accounts={accounts ?? []} />
         </Section>
+
+        {!('error' in emergencyStatus) && (
+          <Section title="Acceso de emergencia (QR)" subtitle="Para tu esposa/hijas — sin tu sesión." accent="rose" sectionId="configuracion.emergencia">
+            <EmergencyAccessManager initial={emergencyStatus} />
+          </Section>
+        )}
 
       </div>
     </>

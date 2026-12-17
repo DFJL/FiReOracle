@@ -1046,6 +1046,96 @@ export type Database = {
         }
         Relationships: []
       }
+      emergency_access: {
+        Row: {
+          created_at: string
+          failed_attempts: number
+          id: string
+          locked_until: string | null
+          pin_hash: string
+          rotated_at: string
+          token: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          failed_attempts?: number
+          id?: string
+          locked_until?: string | null
+          pin_hash: string
+          rotated_at?: string
+          token: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          failed_attempts?: number
+          id?: string
+          locked_until?: string | null
+          pin_hash?: string
+          rotated_at?: string
+          token?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      emergency_access_log: {
+        Row: {
+          id: string
+          occurred_at: string
+          success: boolean
+          user_agent: string | null
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          occurred_at?: string
+          success: boolean
+          user_agent?: string | null
+          user_id: string
+        }
+        Update: {
+          id?: string
+          occurred_at?: string
+          success?: boolean
+          user_agent?: string | null
+          user_id?: string
+        }
+        Relationships: []
+      }
+      emergency_sections: {
+        Row: {
+          body: string
+          id: string
+          section_key: string
+          sort_order: number
+          title: string
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          body?: string
+          id?: string
+          section_key: string
+          sort_order?: number
+          title?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          body?: string
+          id?: string
+          section_key?: string
+          sort_order?: number
+          title?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       envelope_movements: {
         Row: {
           amount: number
