@@ -124,7 +124,7 @@ export default async function InversionesPage() {
   // it does not cover.
   const { data: nwSnapshots } = await admin
     .from('net_worth_snapshots')
-    .select('snapshot_date, invested_crc, invested_non_pension_crc, liquid_crc')
+    .select('snapshot_date, invested_crc, liquid_crc')
     .eq('user_id', user.id)
     .order('snapshot_date', { ascending: true })
 
@@ -135,11 +135,14 @@ export default async function InversionesPage() {
     if (!s.snapshot_date) continue
     // Later snapshot within a month wins (a month-end cut supersedes an earlier one)
     const m = s.snapshot_date.slice(0, 7)
-    // 'Invertido' means non-pension everywhere else (ROP/FCL/Pensión Voluntaria
-    // are tracked separately under "Fondos & Pensiones" — see netWorthTotals.ts
-    // and /patrimonio): falls back to the raw total only for rows predating the
-    // pension split backfill, same convention as /metas's totalSourceTrendValue.
-    snapshotInvestedByMonth[m] = Number(s.invested_non_pension_crc ?? s.invested_crc ?? 0)
+    // Full total (pension included) on purpose: invested_non_pension_crc only
+    // has a real split from 2026-07 on (no historical pension balances to
+    // backfill it before that), so using it here would draw a fake cliff in
+    // the middle of the line instead of the smooth real history this page
+    // has always shown. /metas and /patrimonio need the non-pension figure
+    // for their own math and accept that cliff; this page is a full-portfolio
+    // view and doesn't need to.
+    snapshotInvestedByMonth[m] = Number(s.invested_crc ?? 0)
     snapshotLiquidByMonth[m]   = Number(s.liquid_crc ?? 0)
     snapshotTotalByMonth[m]    = Number(s.invested_crc ?? 0) + Number(s.liquid_crc ?? 0)
   }
