@@ -14,8 +14,8 @@ export const SECTION_LABELS: Record<EmergencySectionKey, string> = {
   procedimientos: 'Procedimientos',
 }
 
-export type AssetKind = 'envelope' | 'bucket' | 'account' | 'asset' | 'loan' | 'liability'
-export const ASSET_KINDS: AssetKind[] = ['envelope', 'bucket', 'account', 'asset', 'loan', 'liability']
+export type AssetKind = 'envelope' | 'bucket' | 'account' | 'asset' | 'loan' | 'liability' | 'manual'
+export const ASSET_KINDS: AssetKind[] = ['envelope', 'bucket', 'account', 'asset', 'loan', 'liability', 'manual']
 export const ASSET_KIND_LABELS: Record<AssetKind, string> = {
   envelope: 'Sobre (liquidez)',
   bucket: 'Inversión',
@@ -23,15 +23,19 @@ export const ASSET_KIND_LABELS: Record<AssetKind, string> = {
   asset: 'Activo ilíquido',
   loan: 'Préstamo',
   liability: 'Otra deuda',
+  manual: 'Cuenta / wallet adicional',
 }
 
 // Per-asset instruction notes, organized the way a family member actually
 // thinks about it: by tipo de activo (each investment bucket, or "Liquidez")
 // first, with its accounts/wallets — and, only under Liquidez, the virtual
-// sobres that split that cash — nested one level in.
-export type AssetNoteItem = { kind: AssetKind; id: string; name: string; meta?: string; instructions: string }
-export type AssetSubgroup = { key: string; label: string; items: AssetNoteItem[] }
-export type AssetGroup = { key: string; label: string; items: AssetNoteItem[]; subgroups: AssetSubgroup[] }
+// sobres that split that cash — nested one level in. A group/subgroup marked
+// `addable` can also hold free-standing "manual" entries the user typed in
+// directly (e.g. a 2nd or 3rd crypto wallet with no matching DB row).
+export type AssetNoteItem = { kind: AssetKind; id: string; name: string; meta?: string; instructions: string; isManual?: boolean }
+export type AddTarget = { groupKey: string; subgroupKey: string | null }
+export type AssetSubgroup = { key: string; label: string; items: AssetNoteItem[]; addTarget?: AddTarget }
+export type AssetGroup = { key: string; label: string; items: AssetNoteItem[]; subgroups: AssetSubgroup[]; addTarget?: AddTarget }
 
 export const EMERGENCY_SESSION_COOKIE = 'ea_session'
 export const EMERGENCY_SESSION_TTL_MS = 12 * 60 * 60 * 1000 // 12h — long enough for one visit, short enough not to stay open forever on a shared device

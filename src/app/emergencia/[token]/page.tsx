@@ -93,19 +93,32 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
       .select('name, role, phone, notes')
       .eq('user_id', userId).order('sort_order'),
     admin.from('emergency_asset_notes')
-      .select('asset_kind, asset_id, instructions')
+      .select('asset_kind, asset_id, instructions, name, group_key, subgroup_key')
       .eq('user_id', userId),
   ])
 
   const sectionsByKey = new Map((sectionsRaw ?? []).map(s => [s.section_key as EmergencySectionKey, s]))
-  const assetNotesMap = new Map((assetNotesRaw ?? []).map(n => [`${n.asset_kind}:${n.asset_id}`, n.instructions]))
+  const allAssetNotes = assetNotesRaw ?? []
+  const assetNotesMap = new Map(allAssetNotes.filter(n => n.asset_kind !== 'manual').map(n => [`${n.asset_kind}:${n.asset_id}`, n.instructions]))
+  const manualNotes = allAssetNotes.filter(n => n.asset_kind === 'manual')
   function assetNote(kind: AssetKind, id: string): string | null {
     const text = assetNotesMap.get(`${kind}:${id}`)
     return text?.trim() ? text : null
   }
+  function manualNotesFor(groupKey: string, subgroupKey: string | null) {
+    return manualNotes.filter(n => n.group_key === groupKey && (n.subgroup_key ?? null) === subgroupKey)
+  }
   function AssetNote({ text }: { text: string | null }) {
     if (!text) return null
     return <p className="text-[11px] text-zinc-400 mt-1.5 whitespace-pre-wrap"><span className="text-zinc-600">Instrucciones: </span>{text}</p>
+  }
+  function ManualCard({ name, instructions }: { name: string; instructions: string }) {
+    return (
+      <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3">
+        <p className="text-sm font-semibold truncate">{name}</p>
+        {instructions.trim() && <AssetNote text={instructions} />}
+      </div>
+    )
   }
 
   const envRows = envelopes ?? []
@@ -187,6 +200,12 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
                   {extra?.thesis && <p className="text-[11px] text-zinc-400 mt-1.5"><span className="text-zinc-600">Por qué existe: </span>{extra.thesis}</p>}
                   {extra?.sell_trigger && <p className="text-[11px] text-zinc-400 mt-1"><span className="text-zinc-600">Cuándo vender: </span>{extra.sell_trigger}</p>}
                   <AssetNote text={assetNote('bucket', b.id)} />
+                  {manualNotesFor(`bucket:${b.id}`, 'wallets').map(n => (
+                    <div key={n.asset_id} className="mt-2 pt-2 border-t border-white/[0.06]">
+                      <p className="text-xs font-semibold">{n.name}</p>
+                      <AssetNote text={n.instructions} />
+                    </div>
+                  ))}
                 </div>
               )
             })}
@@ -211,11 +230,14 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
                 <AssetNote text={assetNote('account', a.id)} />
               </div>
             ))}
+            {manualNotes.filter(n => n.group_key === 'liquidez').map(n => (
+              <ManualCard key={n.asset_id} name={n.name ?? 'Sin nombre'} instructions={n.instructions} />
+            ))}
           </div>
         </section>
 
         {/* Activos ilíquidos */}
-        {(assets ?? []).length > 0 && (
+        {((assets ?? []).length > 0 || manualNotes.some(n => n.group_key === 'assets')) && (
           <section>
             <h2 className="text-[9px] font-black uppercase tracking-[0.18em] text-zinc-600 mb-2">Activos ilíquidos</h2>
             <div className="space-y-1.5">
@@ -234,12 +256,15 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
                   <AssetNote text={assetNote('asset', a.id)} />
                 </div>
               ))}
+              {manualNotesFor('assets', null).map(n => (
+                <ManualCard key={n.asset_id} name={n.name ?? 'Sin nombre'} instructions={n.instructions} />
+              ))}
             </div>
           </section>
         )}
 
         {/* Pasivos */}
-        {((loans ?? []).length > 0 || (liabilities ?? []).length > 0) && (
+        {((loans ?? []).length > 0 || (liabilities ?? []).length > 0 || manualNotes.some(n => n.group_key === 'debt')) && (
           <section>
             <h2 className="text-[9px] font-black uppercase tracking-[0.18em] text-zinc-600 mb-2">Pasivos</h2>
             <div className="space-y-1.5">
@@ -270,6 +295,9 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
                   </div>
                   <AssetNote text={assetNote('liability', l.id)} />
                 </div>
+              ))}
+              {manualNotesFor('debt', null).map(n => (
+                <ManualCard key={n.asset_id} name={n.name ?? 'Sin nombre'} instructions={n.instructions} />
               ))}
             </div>
           </section>

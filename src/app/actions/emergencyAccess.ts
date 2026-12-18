@@ -1,5 +1,6 @@
 'use server'
 
+import { randomUUID } from 'crypto'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { cookies, headers } from 'next/headers'
@@ -52,31 +53,45 @@ export async function getEmergencyAccessStatus() {
     admin.from('assets').select('id, name').eq('user_id', user.id).eq('is_active', true).order('sort_order'),
     admin.from('loans').select('id, name').eq('user_id', user.id).eq('is_active', true).order('sort_order'),
     admin.from('liabilities').select('id, name').eq('user_id', user.id).eq('is_active', true),
-    admin.from('emergency_asset_notes').select('asset_kind, asset_id, instructions').eq('user_id', user.id),
+    admin.from('emergency_asset_notes').select('asset_kind, asset_id, instructions, name, group_key, subgroup_key').eq('user_id', user.id),
   ])
 
-  const notesByKey = new Map((notes ?? []).map(n => [`${n.asset_kind}:${n.asset_id}`, n.instructions]))
+  const allNotes = notes ?? []
+  const notesByKey = new Map(allNotes.filter(n => n.asset_kind !== 'manual').map(n => [`${n.asset_kind}:${n.asset_id}`, n.instructions]))
+  const manualNotes = allNotes.filter(n => n.asset_kind === 'manual')
+
   function noteFor(kind: AssetKind, id: string, name: string, meta?: string): AssetNoteItem {
     return { kind, id, name, meta, instructions: notesByKey.get(`${kind}:${id}`) ?? '' }
   }
   function accountMeta(a: { bank_name: string | null; custodio: string | null; account_type: string; last4: string | null }) {
     return [a.bank_name || a.custodio, a.account_type, a.last4 && `···${a.last4}`].filter(Boolean).join(' · ')
   }
+  function manualItemsFor(groupKey: string, subgroupKey: string | null): AssetNoteItem[] {
+    return manualNotes
+      .filter(n => n.group_key === groupKey && (n.subgroup_key ?? null) === subgroupKey)
+      .map(n => ({ kind: 'manual' as AssetKind, id: n.asset_id, name: n.name ?? 'Sin nombre', instructions: n.instructions, isManual: true }))
+  }
 
-  // Tipo de activo = each investment bucket, with its synced account (if any)
-  // nested one level in — same accounts/buckets the user already filled out
-  // elsewhere, just regrouped here.
+  // Tipo de activo = each investment bucket, with its wallets/cuentas nested
+  // one level in — the synced account (if any), plus any extra wallet the
+  // user adds by hand (e.g. a 2nd or 3rd crypto wallet with no DB row of
+  // its own).
   const accountsList = accounts ?? []
   const linkedAccountIds = new Set((buckets ?? []).map(b => b.account_id).filter((id): id is string => !!id))
 
   const bucketGroups: AssetGroup[] = (buckets ?? []).map(b => {
+    const groupKey = `bucket:${b.id}`
     const linkedAccount = b.account_id ? accountsList.find(a => a.id === b.account_id) : null
-    const subgroups: AssetSubgroup[] = linkedAccount ? [{
-      key: `bucket-account:${b.id}`,
-      label: linkedAccount.name === b.name ? 'Cuenta de sincronización' : linkedAccount.name,
-      items: [noteFor('account', linkedAccount.id, linkedAccount.name, accountMeta(linkedAccount))],
-    }] : []
-    return { key: `bucket:${b.id}`, label: b.name, items: [noteFor('bucket', b.id, b.name)], subgroups }
+    const walletsSubgroup: AssetSubgroup = {
+      key: `${groupKey}:wallets`,
+      label: 'Cuentas y wallets',
+      items: [
+        ...(linkedAccount ? [noteFor('account', linkedAccount.id, linkedAccount.name, accountMeta(linkedAccount))] : []),
+        ...manualItemsFor(groupKey, 'wallets'),
+      ],
+      addTarget: { groupKey, subgroupKey: 'wallets' },
+    }
+    return { key: groupKey, label: b.name, items: [noteFor('bucket', b.id, b.name)], subgroups: [walletsSubgroup] }
   })
 
   // Liquidez = everything not tied to an investment bucket: plain cash/bank
@@ -87,6 +102,7 @@ export async function getEmergencyAccessStatus() {
   const custodios = Array.from(new Set([
     ...unlinkedAccounts.map(a => a.custodio).filter((c): c is string => !!c),
     ...envRows.map(e => e.custodio).filter((c): c is string => !!c),
+    ...manualNotes.filter(n => n.group_key === 'liquidez' && n.subgroup_key).map(n => n.subgroup_key as string),
   ]))
 
   const liquidezSubgroups: AssetSubgroup[] = custodios.map(custodio => ({
@@ -95,28 +111,35 @@ export async function getEmergencyAccessStatus() {
     items: [
       ...unlinkedAccounts.filter(a => a.custodio === custodio).map(a => noteFor('account', a.id, a.name, accountMeta(a))),
       ...envRows.filter(e => e.custodio === custodio).map(e => noteFor('envelope', e.id, e.name)),
+      ...manualItemsFor('liquidez', custodio),
     ],
+    addTarget: { groupKey: 'liquidez', subgroupKey: custodio },
   }))
   const liquidezDirectItems: AssetNoteItem[] = [
     ...unlinkedAccounts.filter(a => !a.custodio).map(a => noteFor('account', a.id, a.name, accountMeta(a))),
     ...envRows.filter(e => !e.custodio).map(e => noteFor('envelope', e.id, e.name)),
+    ...manualItemsFor('liquidez', null),
   ]
   const liquidezGroup: AssetGroup = {
     key: 'liquidez', label: 'Liquidez', items: liquidezDirectItems, subgroups: liquidezSubgroups,
+    addTarget: { groupKey: 'liquidez', subgroupKey: null },
   }
 
   const assetsGroup: AssetGroup = {
     key: 'assets', label: 'Activos ilíquidos',
-    items: (assets ?? []).map(a => noteFor('asset', a.id, a.name)),
+    items: [...(assets ?? []).map(a => noteFor('asset', a.id, a.name)), ...manualItemsFor('assets', null)],
     subgroups: [],
+    addTarget: { groupKey: 'assets', subgroupKey: null },
   }
   const debtGroup: AssetGroup = {
     key: 'debt', label: 'Préstamos y deudas',
     items: [
       ...(loans ?? []).map(l => noteFor('loan', l.id, l.name)),
       ...(liabilities ?? []).map(l => noteFor('liability', l.id, l.name)),
+      ...manualItemsFor('debt', null),
     ],
     subgroups: [],
+    addTarget: { groupKey: 'debt', subgroupKey: null },
   }
 
   const assetGroups = [...bucketGroups, liquidezGroup, assetsGroup, debtGroup]
@@ -262,6 +285,46 @@ export async function saveAssetInstructions(kind: AssetKind, assetId: string, in
     updated_at: new Date().toISOString(),
   }, { onConflict: 'user_id,asset_kind,asset_id' })
 
+  if (error) return { error: error.message }
+  revalidatePath('/configuracion')
+}
+
+export async function addManualAssetNote(
+  groupKey: string,
+  subgroupKey: string | null,
+  name: string,
+): Promise<{ item: AssetNoteItem } | { error: string }> {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'No autenticado' }
+  if (!name.trim()) return { error: 'Ponele un nombre' }
+
+  const admin = createAdminClient()
+  const id = randomUUID()
+  const { error } = await admin.from('emergency_asset_notes').insert({
+    user_id: user.id,
+    asset_kind: 'manual',
+    asset_id: id,
+    name: name.trim(),
+    instructions: '',
+    group_key: groupKey,
+    subgroup_key: subgroupKey,
+  })
+  if (error) return { error: error.message }
+
+  revalidatePath('/configuracion')
+  return { item: { kind: 'manual', id, name: name.trim(), instructions: '', isManual: true } }
+}
+
+export async function deleteManualAssetNote(id: string) {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'No autenticado' }
+
+  const admin = createAdminClient()
+  const { error } = await admin.from('emergency_asset_notes')
+    .delete()
+    .eq('user_id', user.id).eq('asset_kind', 'manual').eq('asset_id', id)
   if (error) return { error: error.message }
   revalidatePath('/configuracion')
 }

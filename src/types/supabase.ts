@@ -1109,8 +1109,11 @@ export type Database = {
         Row: {
           asset_id: string
           asset_kind: string
+          group_key: string | null
           id: string
           instructions: string
+          name: string | null
+          subgroup_key: string | null
           updated_at: string
           user_id: string
         }
@@ -1118,16 +1121,22 @@ export type Database = {
         Insert: {
           asset_id: string
           asset_kind: string
+          group_key?: string | null
           id?: string
           instructions?: string
+          name?: string | null
+          subgroup_key?: string | null
           updated_at?: string
           user_id: string
         }
         Update: {
           asset_id?: string
           asset_kind?: string
+          group_key?: string | null
           id?: string
           instructions?: string
+          name?: string | null
+          subgroup_key?: string | null
           updated_at?: string
           user_id?: string
         }
