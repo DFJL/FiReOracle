@@ -14,7 +14,7 @@ export function EmergencyPinForm({ token }: { token: string }) {
     start(async () => {
       const res = await verifyEmergencyPin(token, pin)
       if (!res.ok) {
-        setError(res.error ?? 'PIN incorrecto.')
+        setError(res.error ?? 'Ese PIN no es el correcto, probá de nuevo. 💛')
         setPin('')
         return
       }
@@ -30,8 +30,8 @@ export function EmergencyPinForm({ token }: { token: string }) {
           <div className="w-11 h-11 rounded-full bg-[#a3e635]/10 flex items-center justify-center mb-3">
             <ShieldCheck size={20} className="text-[#a3e635]" />
           </div>
-          <h1 className="text-sm font-bold">Hola 👋 bienvenido/a</h1>
-          <p className="text-xs text-zinc-500 mt-1">Ingresá el PIN que te compartieron para ver esta información. 🔒</p>
+          <h1 className="text-sm font-bold">Hola, bienvenida 💛</h1>
+          <p className="text-xs text-zinc-500 mt-1">Ingresá el PIN que te compartí para entrar tranquila. Esto lo preparé con mucho cariño, para vos. 🔒</p>
         </div>
 
         <form
@@ -55,7 +55,7 @@ export function EmergencyPinForm({ token }: { token: string }) {
             disabled={pin.length < 4 || isPending}
             className="w-full py-3 rounded-xl bg-[#a3e635] text-black text-sm font-bold disabled:opacity-40 flex items-center justify-center gap-2"
           >
-            {isPending ? <Loader2 size={15} className="animate-spin" /> : 'Entrar'}
+            {isPending ? <Loader2 size={15} className="animate-spin" /> : 'Entrar 💛'}
           </button>
         </form>
       </div>

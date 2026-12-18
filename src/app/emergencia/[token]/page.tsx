@@ -85,7 +85,7 @@ function InvalidLink() {
     <div className="min-h-screen bg-[#080c08] text-[#f0f4ee] flex items-center justify-center px-4">
       <div className="max-w-xs text-center">
         <ShieldAlert size={24} className="text-zinc-600 mx-auto mb-3" />
-        <p className="text-sm text-zinc-400">Este enlace no es válido o fue revocado.</p>
+        <p className="text-sm text-zinc-400">Este enlace ya no es válido. Pedile uno nuevo a quien te lo compartió. 💛</p>
       </div>
     </div>
   )
@@ -237,13 +237,13 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
       <header className="px-5 pt-8 pb-5 border-b border-white/[0.06]">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="text-[9px] font-black uppercase tracking-[0.18em] text-[#a3e635]/70">💚 Acceso de emergencia</p>
+            <p className="text-[9px] font-black uppercase tracking-[0.18em] text-[#a3e635]/70">💛 Acceso de emergencia</p>
             <h1 className="text-lg font-bold mt-1">Finanzas de {profile?.display_name || 'la familia'}</h1>
           </div>
           <DisplayToggleBar />
         </div>
         <p className="text-xs text-zinc-500 mt-1">
-          Información confidencial, solo para vos. Acá está todo lo que necesitás saber: qué hay, dónde está, y a quién llamar. 🤍
+          Preparé esto con mucho cariño, pensando en vos. Es confidencial, solo tuyo: acá vas a encontrar todo lo que necesitás saber — qué hay, dónde está, y a quién llamar si me necesitás. 🤍
         </p>
       </header>
 

@@ -390,14 +390,14 @@ export async function verifyEmergencyPin(token: string, pin: string): Promise<{ 
     .eq('token', token)
     .maybeSingle()
 
-  if (!access) return { ok: false, error: 'Enlace no válido.' }
+  if (!access) return { ok: false, error: 'Este enlace ya no es válido. 💛' }
 
   const ua = (await headers()).get('user-agent') ?? null
 
   if (access.locked_until && new Date(access.locked_until) > new Date()) {
     const minutes = Math.ceil((new Date(access.locked_until).getTime() - Date.now()) / 60000)
     await admin.from('emergency_access_log').insert({ user_id: access.user_id, success: false, user_agent: ua })
-    return { ok: false, error: `Demasiados intentos. Esperá ${minutes} min e intentá de nuevo.` }
+    return { ok: false, error: `Ya intentaste varias veces. Esperá ${minutes} min, tranquila, y volvé a intentar. 💛` }
   }
 
   const valid = verifyPin(pin, access.pin_hash)
@@ -412,7 +412,7 @@ export async function verifyEmergencyPin(token: string, pin: string): Promise<{ 
       })
       .eq('token', token)
     await admin.from('emergency_access_log').insert({ user_id: access.user_id, success: false, user_agent: ua })
-    return { ok: false, error: 'PIN incorrecto.' }
+    return { ok: false, error: 'Ese PIN no es el correcto, probá de nuevo. 💛' }
   }
 
   await admin.from('emergency_access')
