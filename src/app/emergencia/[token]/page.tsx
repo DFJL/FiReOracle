@@ -4,7 +4,7 @@ import { cookies } from 'next/headers'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
-  ShieldAlert, Phone, PieChart, Layers, TrendingUp, Wallet, Home, Landmark, Users, FileText, ListChecks,
+  ShieldAlert, Phone, PieChart, TrendingUp, Wallet, Home, Landmark, Users, FileText, ListChecks,
 } from 'lucide-react'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { computeNetWorthTotals } from '@/lib/netWorthTotals'
@@ -181,6 +181,36 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
       </div>
     )
   }
+  function AccountRow({ a }: { a: { id: string; name: string; account_type: string; bank_name: string | null; custodio: string | null; last4: string | null; currency_code: string } }) {
+    return (
+      <div>
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold truncate">{a.name}</p>
+            <p className="text-[10px] text-zinc-500">
+              {[a.bank_name || a.custodio, a.account_type, a.last4 && `···${a.last4}`].filter(Boolean).join(' · ')}
+            </p>
+          </div>
+          <p className="text-[10px] text-zinc-600 shrink-0">{a.currency_code}</p>
+        </div>
+        <AssetNote text={assetNote('account', a.id)} />
+      </div>
+    )
+  }
+  // Un sobre no es plata aparte — es una porción virtual del saldo de su cuenta.
+  function EnvelopeRow({ e }: { e: { id: string; name: string; balance: number } }) {
+    return (
+      <div className="pl-3 border-l-2 border-white/[0.06]">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs font-medium text-zinc-300 truncate">
+            ↳ {e.name} <span className="text-[9px] text-zinc-600 font-normal">· sobre virtual</span>
+          </p>
+          <p className="text-xs font-semibold shrink-0"><Amt value={e.balance} /></p>
+        </div>
+        <AssetNote text={assetNote('envelope', e.id)} />
+      </div>
+    )
+  }
 
   const envRows = envelopes ?? []
   const envBalances = computeEnvelopeBalances(envRows, movements ?? [])
@@ -189,6 +219,17 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
     .map(e => ({ id: e.id, name: e.name, custodio: e.custodio, balance: envBalances.ownBalance[e.id] ?? 0 }))
     .filter(e => Math.abs(e.balance) > 0.5)
     .sort((a, b) => b.balance - a.balance)
+
+  // Liquidez: agrupada por cuenta (custodio), con los sobres anidados debajo como tercer nivel.
+  const liquidezAccounts = accounts ?? []
+  const liquidezCustodios = Array.from(new Set([
+    ...liquidezAccounts.map(a => a.custodio).filter((c): c is string => !!c),
+    ...envelopesDisplay.map(e => e.custodio).filter((c): c is string => !!c),
+    ...manualNotes.filter(n => n.group_key === 'liquidez' && n.subgroup_key).map(n => n.subgroup_key as string),
+  ]))
+  const liquidezDirectAccounts = liquidezAccounts.filter(a => !a.custodio)
+  const liquidezDirectEnvelopes = envelopesDisplay.filter(e => !e.custodio)
+  const liquidezDirectManual = manualNotesFor('liquidez', null)
 
   return (
     <DisplayPrefsProvider rate={exchangeRate.sell}>
@@ -230,25 +271,47 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
           </div>
         </CollapsibleSection>
 
-        {/* Liquidez — sobres */}
-        {envelopesDisplay.length > 0 && (
-          <CollapsibleSection title="Liquidez — sobres" icon={<Layers size={13} />} accent="sky">
-            <div className="space-y-1.5">
-              {envelopesDisplay.map(e => (
-                <div key={e.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold truncate">{e.name}</p>
-                      <p className="text-[10px] text-zinc-500">{e.custodio}</p>
-                    </div>
-                    <p className="text-sm font-bold shrink-0"><Amt value={e.balance} /></p>
+        {/* Liquidez — por cuenta, con los sobres (virtuales) anidados debajo */}
+        <CollapsibleSection title="Liquidez" icon={<Wallet size={13} />} accent="sky">
+          <div className="space-y-1.5">
+            {liquidezCustodios.map(custodio => (
+              <div key={custodio} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3 space-y-2">
+                <p className="text-[9px] font-bold uppercase tracking-wider text-zinc-500">{custodio}</p>
+                {liquidezAccounts.filter(a => a.custodio === custodio).map(a => (
+                  <AccountRow key={a.id} a={a} />
+                ))}
+                {envelopesDisplay.filter(e => e.custodio === custodio).map(e => (
+                  <EnvelopeRow key={e.id} e={e} />
+                ))}
+                {manualNotesFor('liquidez', custodio).map(n => (
+                  <div key={n.asset_id} className="pl-3 border-l-2 border-white/[0.06]">
+                    <p className="text-xs font-semibold">{n.name}</p>
+                    <AssetNote text={n.instructions} />
                   </div>
-                  <AssetNote text={assetNote('envelope', e.id)} />
+                ))}
+              </div>
+            ))}
+            {liquidezDirectAccounts.map(a => (
+              <div key={a.id} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3">
+                <AccountRow a={a} />
+              </div>
+            ))}
+            {liquidezDirectEnvelopes.map(e => (
+              <div key={e.id} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-semibold truncate">
+                    {e.name} <span className="text-[9px] text-zinc-600 font-normal">· sobre virtual</span>
+                  </p>
+                  <p className="text-sm font-bold shrink-0"><Amt value={e.balance} /></p>
                 </div>
-              ))}
-            </div>
-          </CollapsibleSection>
-        )}
+                <AssetNote text={assetNote('envelope', e.id)} />
+              </div>
+            ))}
+            {liquidezDirectManual.map(n => (
+              <ManualCard key={n.asset_id} name={n.name ?? 'Sin nombre'} instructions={n.instructions} />
+            ))}
+          </div>
+        </CollapsibleSection>
 
         {/* Inversiones detalladas */}
         <CollapsibleSection title="Inversiones — detalle" icon={<TrendingUp size={13} />} accent="emerald">
@@ -277,29 +340,6 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
                 </div>
               )
             })}
-          </div>
-        </CollapsibleSection>
-
-        {/* Cuentas */}
-        <CollapsibleSection title="Cuentas" icon={<Wallet size={13} />} accent="sky">
-          <div className="space-y-1.5">
-            {(accounts ?? []).map(a => (
-              <div key={a.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold truncate">{a.name}</p>
-                    <p className="text-[10px] text-zinc-500">
-                      {[a.bank_name || a.custodio, a.account_type, a.last4 && `···${a.last4}`].filter(Boolean).join(' · ')}
-                    </p>
-                  </div>
-                  <p className="text-[10px] text-zinc-600 shrink-0">{a.currency_code}</p>
-                </div>
-                <AssetNote text={assetNote('account', a.id)} />
-              </div>
-            ))}
-            {manualNotes.filter(n => n.group_key === 'liquidez').map(n => (
-              <ManualCard key={n.asset_id} name={n.name ?? 'Sin nombre'} instructions={n.instructions} />
-            ))}
           </div>
         </CollapsibleSection>
 
