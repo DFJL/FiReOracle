@@ -10,13 +10,12 @@ import {
   upsertEmergencyContact,
   deleteEmergencyContact,
 } from '@/app/actions/emergencyAccess'
-import { SECTION_KEYS, SECTION_LABELS, type EmergencySectionKey, type AssetKind } from '@/lib/emergencyAccess'
+import { SECTION_KEYS, SECTION_LABELS, type EmergencySectionKey, type AssetGroup } from '@/lib/emergencyAccess'
 import { AssetNotesManager } from './AssetNotesManager'
 
 type Section = { section_key: string; title: string; body: string }
 type LogRow = { occurred_at: string; success: boolean }
 type Contact = { id: string; name: string; role: string; phone: string; notes: string | null }
-type AssetGroup = { kind: AssetKind; label: string; items: { id: string; name: string; meta?: string; instructions: string }[] }
 
 type Status = {
   configured: boolean

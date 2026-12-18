@@ -17,13 +17,21 @@ export const SECTION_LABELS: Record<EmergencySectionKey, string> = {
 export type AssetKind = 'envelope' | 'bucket' | 'account' | 'asset' | 'loan' | 'liability'
 export const ASSET_KINDS: AssetKind[] = ['envelope', 'bucket', 'account', 'asset', 'loan', 'liability']
 export const ASSET_KIND_LABELS: Record<AssetKind, string> = {
-  envelope: 'Liquidez — sobres',
-  bucket: 'Inversiones',
-  account: 'Cuentas',
-  asset: 'Activos ilíquidos',
-  loan: 'Préstamos',
-  liability: 'Otras deudas',
+  envelope: 'Sobre (liquidez)',
+  bucket: 'Inversión',
+  account: 'Cuenta / wallet',
+  asset: 'Activo ilíquido',
+  loan: 'Préstamo',
+  liability: 'Otra deuda',
 }
+
+// Per-asset instruction notes, organized the way a family member actually
+// thinks about it: by tipo de activo (each investment bucket, or "Liquidez")
+// first, with its accounts/wallets — and, only under Liquidez, the virtual
+// sobres that split that cash — nested one level in.
+export type AssetNoteItem = { kind: AssetKind; id: string; name: string; meta?: string; instructions: string }
+export type AssetSubgroup = { key: string; label: string; items: AssetNoteItem[] }
+export type AssetGroup = { key: string; label: string; items: AssetNoteItem[]; subgroups: AssetSubgroup[] }
 
 export const EMERGENCY_SESSION_COOKIE = 'ea_session'
 export const EMERGENCY_SESSION_TTL_MS = 12 * 60 * 60 * 1000 // 12h — long enough for one visit, short enough not to stay open forever on a shared device

@@ -3,12 +3,9 @@
 import { useState, useTransition } from 'react'
 import { ChevronDown, Sparkles, Loader2, Check } from 'lucide-react'
 import { saveAssetInstructions, enhanceAssetInstructions } from '@/app/actions/emergencyAccess'
-import type { AssetKind } from '@/lib/emergencyAccess'
+import type { AssetNoteItem, AssetSubgroup, AssetGroup } from '@/lib/emergencyAccess'
 
-type AssetItem = { id: string; name: string; meta?: string; instructions: string }
-type AssetGroup = { kind: AssetKind; label: string; items: AssetItem[] }
-
-function AssetNoteRow({ kind, item }: { kind: AssetKind; item: AssetItem }) {
+function AssetNoteRow({ item }: { item: AssetNoteItem }) {
   const [text, setText] = useState(item.instructions)
   const [preview, setPreview] = useState<string | null>(null)
   const [error, setError] = useState('')
@@ -19,7 +16,7 @@ function AssetNoteRow({ kind, item }: { kind: AssetKind; item: AssetItem }) {
   function doSave(value: string) {
     setSaved(false)
     startSave(async () => {
-      await saveAssetInstructions(kind, item.id, value)
+      await saveAssetInstructions(item.kind, item.id, value)
       setSaved(true)
       setTimeout(() => setSaved(false), 1500)
     })
@@ -28,7 +25,7 @@ function AssetNoteRow({ kind, item }: { kind: AssetKind; item: AssetItem }) {
   function doEnhance() {
     setError('')
     startEnhance(async () => {
-      const res = await enhanceAssetInstructions(kind, item.name, text)
+      const res = await enhanceAssetInstructions(item.kind, item.name, text)
       if ('error' in res) { setError(res.error); return }
       setPreview(res.text)
     })
@@ -37,7 +34,10 @@ function AssetNoteRow({ kind, item }: { kind: AssetKind; item: AssetItem }) {
   return (
     <div className="rounded-lg bg-white/[0.03] border border-white/[0.06] p-2.5 space-y-1.5">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-xs font-semibold truncate">{item.name}</p>
+        <p className="text-xs font-semibold truncate">
+          {item.name}
+          {item.kind === 'envelope' && <span className="ml-1.5 text-[9px] font-normal text-zinc-600">sobre virtual</span>}
+        </p>
         {item.meta && <p className="text-[10px] text-zinc-600 shrink-0">{item.meta}</p>}
       </div>
 
@@ -88,9 +88,15 @@ function AssetNoteRow({ kind, item }: { kind: AssetKind; item: AssetItem }) {
   )
 }
 
+function countNotes(items: AssetNoteItem[], subgroups: AssetSubgroup[]) {
+  const sub = subgroups.flatMap(sg => sg.items)
+  const all = [...items, ...sub]
+  return { filled: all.filter(i => i.instructions.trim()).length, total: all.length }
+}
+
 function AssetGroupCard({ group }: { group: AssetGroup }) {
   const [open, setOpen] = useState(false)
-  const filled = group.items.filter(i => i.instructions.trim()).length
+  const { filled, total } = countNotes(group.items, group.subgroups)
 
   return (
     <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] overflow-hidden">
@@ -100,13 +106,21 @@ function AssetGroupCard({ group }: { group: AssetGroup }) {
       >
         <p className="text-[11px] font-semibold">{group.label}</p>
         <div className="flex items-center gap-2 shrink-0">
-          <span className="text-[10px] text-zinc-600">{filled}/{group.items.length} con nota</span>
+          <span className="text-[10px] text-zinc-600">{filled}/{total} con nota</span>
           <ChevronDown size={13} className={`text-zinc-600 transition-transform ${open ? 'rotate-180' : ''}`} />
         </div>
       </button>
       {open && (
-        <div className="px-3 pb-3 space-y-1.5">
-          {group.items.map(item => <AssetNoteRow key={item.id} kind={group.kind} item={item} />)}
+        <div className="px-3 pb-3 space-y-3">
+          {group.items.map(item => <AssetNoteRow key={`${item.kind}:${item.id}`} item={item} />)}
+          {group.subgroups.map(sg => (
+            <div key={sg.key} className="pl-2.5 border-l-2 border-white/[0.06] space-y-1.5">
+              <p className="text-[9px] font-black uppercase tracking-[0.1em] text-zinc-600">{sg.label}</p>
+              <div className="space-y-1.5">
+                {sg.items.map(item => <AssetNoteRow key={`${item.kind}:${item.id}`} item={item} />)}
+              </div>
+            </div>
+          ))}
         </div>
       )}
     </div>
@@ -117,9 +131,10 @@ export function AssetNotesManager({ groups }: { groups: AssetGroup[] }) {
   return (
     <div className="space-y-2">
       <p className="text-[10px] text-zinc-600">
-        Notas específicas por activo — cómo acceder, a quién llamar para ese caso puntual. Se guardan solas al salir del campo.
+        Notas específicas por activo, organizadas por tipo — inversión, cuenta/wallet, y sus sobres virtuales si aplica.
+        Se guardan solas al salir del campo.
       </p>
-      {groups.map(g => <AssetGroupCard key={g.kind} group={g} />)}
+      {groups.map(g => <AssetGroupCard key={g.key} group={g} />)}
     </div>
   )
 }

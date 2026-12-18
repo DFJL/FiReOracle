@@ -16,10 +16,12 @@ import {
   EMERGENCY_MAX_ATTEMPTS,
   EMERGENCY_LOCK_MS,
   SECTION_KEYS,
-  ASSET_KINDS,
   ASSET_KIND_LABELS,
   type EmergencySectionKey,
   type AssetKind,
+  type AssetNoteItem,
+  type AssetSubgroup,
+  type AssetGroup,
 } from '@/lib/emergencyAccess'
 
 function baseUrl() {
@@ -45,8 +47,8 @@ export async function getEmergencyAccessStatus() {
     admin.from('emergency_access_log').select('occurred_at, success').eq('user_id', user.id).order('occurred_at', { ascending: false }).limit(20),
     admin.from('emergency_contacts').select('id, name, role, phone, notes, sort_order').eq('user_id', user.id).order('sort_order'),
     admin.from('savings_envelopes').select('id, name, custodio').eq('user_id', user.id).eq('is_active', true).order('sort_order'),
-    admin.from('user_investment_buckets').select('id, name').eq('user_id', user.id).eq('is_active', true).order('sort_order'),
-    admin.from('financial_accounts').select('id, name').eq('user_id', user.id).eq('is_active', true).order('name'),
+    admin.from('user_investment_buckets').select('id, name, account_id').eq('user_id', user.id).eq('is_active', true).order('sort_order'),
+    admin.from('financial_accounts').select('id, name, account_type, bank_name, custodio, last4').eq('user_id', user.id).eq('is_active', true).order('name'),
     admin.from('assets').select('id, name').eq('user_id', user.id).eq('is_active', true).order('sort_order'),
     admin.from('loans').select('id, name').eq('user_id', user.id).eq('is_active', true).order('sort_order'),
     admin.from('liabilities').select('id, name').eq('user_id', user.id).eq('is_active', true),
@@ -54,22 +56,71 @@ export async function getEmergencyAccessStatus() {
   ])
 
   const notesByKey = new Map((notes ?? []).map(n => [`${n.asset_kind}:${n.asset_id}`, n.instructions]))
-  const itemsByKind: Record<AssetKind, { id: string; name: string; meta?: string }[]> = {
-    envelope: (envelopes ?? []).map(e => ({ id: e.id, name: e.name, meta: e.custodio })),
-    bucket: (buckets ?? []).map(b => ({ id: b.id, name: b.name })),
-    account: (accounts ?? []).map(a => ({ id: a.id, name: a.name })),
-    asset: (assets ?? []).map(a => ({ id: a.id, name: a.name })),
-    loan: (loans ?? []).map(l => ({ id: l.id, name: l.name })),
-    liability: (liabilities ?? []).map(l => ({ id: l.id, name: l.name })),
+  function noteFor(kind: AssetKind, id: string, name: string, meta?: string): AssetNoteItem {
+    return { kind, id, name, meta, instructions: notesByKey.get(`${kind}:${id}`) ?? '' }
   }
-  const assetGroups = ASSET_KINDS.map(kind => ({
-    kind,
-    label: ASSET_KIND_LABELS[kind],
-    items: itemsByKind[kind].map(item => ({
-      ...item,
-      instructions: notesByKey.get(`${kind}:${item.id}`) ?? '',
-    })),
-  })).filter(g => g.items.length > 0)
+  function accountMeta(a: { bank_name: string | null; custodio: string | null; account_type: string; last4: string | null }) {
+    return [a.bank_name || a.custodio, a.account_type, a.last4 && `···${a.last4}`].filter(Boolean).join(' · ')
+  }
+
+  // Tipo de activo = each investment bucket, with its synced account (if any)
+  // nested one level in — same accounts/buckets the user already filled out
+  // elsewhere, just regrouped here.
+  const accountsList = accounts ?? []
+  const linkedAccountIds = new Set((buckets ?? []).map(b => b.account_id).filter((id): id is string => !!id))
+
+  const bucketGroups: AssetGroup[] = (buckets ?? []).map(b => {
+    const linkedAccount = b.account_id ? accountsList.find(a => a.id === b.account_id) : null
+    const subgroups: AssetSubgroup[] = linkedAccount ? [{
+      key: `bucket-account:${b.id}`,
+      label: linkedAccount.name === b.name ? 'Cuenta de sincronización' : linkedAccount.name,
+      items: [noteFor('account', linkedAccount.id, linkedAccount.name, accountMeta(linkedAccount))],
+    }] : []
+    return { key: `bucket:${b.id}`, label: b.name, items: [noteFor('bucket', b.id, b.name)], subgroups }
+  })
+
+  // Liquidez = everything not tied to an investment bucket: plain cash/bank
+  // accounts, grouped by banco/custodio, with their sobres (virtual, optional)
+  // nested right under that same banco.
+  const unlinkedAccounts = accountsList.filter(a => !linkedAccountIds.has(a.id))
+  const envRows = envelopes ?? []
+  const custodios = Array.from(new Set([
+    ...unlinkedAccounts.map(a => a.custodio).filter((c): c is string => !!c),
+    ...envRows.map(e => e.custodio).filter((c): c is string => !!c),
+  ]))
+
+  const liquidezSubgroups: AssetSubgroup[] = custodios.map(custodio => ({
+    key: `liquidez:${custodio}`,
+    label: custodio,
+    items: [
+      ...unlinkedAccounts.filter(a => a.custodio === custodio).map(a => noteFor('account', a.id, a.name, accountMeta(a))),
+      ...envRows.filter(e => e.custodio === custodio).map(e => noteFor('envelope', e.id, e.name)),
+    ],
+  }))
+  const liquidezDirectItems: AssetNoteItem[] = [
+    ...unlinkedAccounts.filter(a => !a.custodio).map(a => noteFor('account', a.id, a.name, accountMeta(a))),
+    ...envRows.filter(e => !e.custodio).map(e => noteFor('envelope', e.id, e.name)),
+  ]
+  const liquidezGroup: AssetGroup = {
+    key: 'liquidez', label: 'Liquidez', items: liquidezDirectItems, subgroups: liquidezSubgroups,
+  }
+
+  const assetsGroup: AssetGroup = {
+    key: 'assets', label: 'Activos ilíquidos',
+    items: (assets ?? []).map(a => noteFor('asset', a.id, a.name)),
+    subgroups: [],
+  }
+  const debtGroup: AssetGroup = {
+    key: 'debt', label: 'Préstamos y deudas',
+    items: [
+      ...(loans ?? []).map(l => noteFor('loan', l.id, l.name)),
+      ...(liabilities ?? []).map(l => noteFor('liability', l.id, l.name)),
+    ],
+    subgroups: [],
+  }
+
+  const assetGroups = [...bucketGroups, liquidezGroup, assetsGroup, debtGroup]
+    .filter(g => g.items.length > 0 || g.subgroups.some(sg => sg.items.length > 0))
 
   return {
     configured: !!access,
