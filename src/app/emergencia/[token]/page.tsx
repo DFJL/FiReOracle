@@ -3,7 +3,9 @@ export const dynamic = 'force-dynamic'
 import { cookies } from 'next/headers'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { ShieldAlert, Phone } from 'lucide-react'
+import {
+  ShieldAlert, Phone, PieChart, Layers, TrendingUp, Wallet, Home, Landmark, Users, FileText, ListChecks,
+} from 'lucide-react'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { computeNetWorthTotals } from '@/lib/netWorthTotals'
 import { computeEnvelopeBalances } from '@/lib/envelopeBalances'
@@ -16,6 +18,7 @@ import {
   type AssetKind,
 } from '@/lib/emergencyAccess'
 import { EmergencyPinForm } from './EmergencyPinForm'
+import { CollapsibleSection } from './CollapsibleSection'
 import { InstructionText } from '@/lib/instructionTokens'
 
 function fmtCRC(n: number) {
@@ -149,8 +152,7 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
       <div className="px-5 pt-5 max-w-xl mx-auto space-y-5">
 
         {/* Resumen */}
-        <section>
-          <h2 className="text-[9px] font-black uppercase tracking-[0.18em] text-zinc-600 mb-2">Resumen</h2>
+        <CollapsibleSection title="Resumen" icon={PieChart} accent="lime">
           <div className="grid grid-cols-2 gap-2">
             {[
               ['Líquido (efectivo/sobres)', totals.liquid_crc],
@@ -168,12 +170,11 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
             <p className="text-[9px] text-[#a3e635]/70">Patrimonio neto total</p>
             <p className="text-base font-bold mt-0.5">{fmtCRC(totals.patrimonio_total_crc)}</p>
           </div>
-        </section>
+        </CollapsibleSection>
 
         {/* Liquidez — sobres */}
         {envelopesDisplay.length > 0 && (
-          <section>
-            <h2 className="text-[9px] font-black uppercase tracking-[0.18em] text-zinc-600 mb-2">Liquidez — sobres</h2>
+          <CollapsibleSection title="Liquidez — sobres" icon={Layers} accent="sky">
             <div className="space-y-1.5">
               {envelopesDisplay.map(e => (
                 <div key={e.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3">
@@ -188,12 +189,11 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
                 </div>
               ))}
             </div>
-          </section>
+          </CollapsibleSection>
         )}
 
         {/* Inversiones detalladas */}
-        <section>
-          <h2 className="text-[9px] font-black uppercase tracking-[0.18em] text-zinc-600 mb-2">Inversiones — detalle</h2>
+        <CollapsibleSection title="Inversiones — detalle" icon={TrendingUp} accent="emerald">
           <div className="space-y-2">
             {totals.bucketBreakdown.map(b => {
               const extra = (buckets ?? []).find(x => x.name === b.name)
@@ -217,11 +217,10 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
               )
             })}
           </div>
-        </section>
+        </CollapsibleSection>
 
         {/* Cuentas */}
-        <section>
-          <h2 className="text-[9px] font-black uppercase tracking-[0.18em] text-zinc-600 mb-2">Cuentas</h2>
+        <CollapsibleSection title="Cuentas" icon={Wallet} accent="sky">
           <div className="space-y-1.5">
             {(accounts ?? []).map(a => (
               <div key={a.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3">
@@ -241,12 +240,11 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
               <ManualCard key={n.asset_id} name={n.name ?? 'Sin nombre'} instructions={n.instructions} />
             ))}
           </div>
-        </section>
+        </CollapsibleSection>
 
         {/* Activos ilíquidos */}
         {((assets ?? []).length > 0 || manualNotes.some(n => n.group_key === 'assets')) && (
-          <section>
-            <h2 className="text-[9px] font-black uppercase tracking-[0.18em] text-zinc-600 mb-2">Activos ilíquidos</h2>
+          <CollapsibleSection title="Activos ilíquidos" icon={Home} accent="amber">
             <div className="space-y-1.5">
               {(assets ?? []).map(a => (
                 <div key={a.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3">
@@ -267,13 +265,12 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
                 <ManualCard key={n.asset_id} name={n.name ?? 'Sin nombre'} instructions={n.instructions} />
               ))}
             </div>
-          </section>
+          </CollapsibleSection>
         )}
 
         {/* Pasivos */}
         {((loans ?? []).length > 0 || (liabilities ?? []).length > 0 || manualNotes.some(n => n.group_key === 'debt')) && (
-          <section>
-            <h2 className="text-[9px] font-black uppercase tracking-[0.18em] text-zinc-600 mb-2">Pasivos</h2>
+          <CollapsibleSection title="Pasivos" icon={Landmark} accent="rose">
             <div className="space-y-1.5">
               {(loans ?? []).map(l => (
                 <div key={l.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3">
@@ -307,13 +304,12 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
                 <ManualCard key={n.asset_id} name={n.name ?? 'Sin nombre'} instructions={n.instructions} />
               ))}
             </div>
-          </section>
+          </CollapsibleSection>
         )}
 
         {/* Contactos de confianza */}
         {(contacts ?? []).length > 0 && (
-          <section>
-            <h2 className="text-[9px] font-black uppercase tracking-[0.18em] text-zinc-600 mb-2">Contactos de confianza</h2>
+          <CollapsibleSection title="Contactos de confianza" icon={Users} accent="lime">
             <div className="space-y-1.5">
               {(contacts ?? []).map(c => (
                 <div key={c.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3 flex items-center justify-between gap-2">
@@ -329,22 +325,20 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
                 </div>
               ))}
             </div>
-          </section>
+          </CollapsibleSection>
         )}
 
         {/* Secciones editables: wallets, instrucciones, procedimientos */}
         {SECTION_KEYS.map(key => {
           const section = sectionsByKey.get(key)
           if (!section?.body?.trim()) return null
+          const icon = key === 'wallets' ? Wallet : key === 'procedimientos' ? ListChecks : FileText
           return (
-            <section key={key}>
-              <h2 className="text-[9px] font-black uppercase tracking-[0.18em] text-zinc-600 mb-2">
-                {section.title || SECTION_LABELS[key]}
-              </h2>
+            <CollapsibleSection key={key} title={section.title || SECTION_LABELS[key]} icon={icon} accent="zinc">
               <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-4 text-sm text-zinc-300 leading-relaxed [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-decimal [&_ol]:pl-4 [&_li]:mt-1 [&_p]:mt-2 first:[&_p]:mt-0 [&_strong]:text-[#f0f4ee] [&_strong]:font-semibold [&_a]:text-[#a3e635] [&_a]:underline [&_h1]:text-[#f0f4ee] [&_h1]:font-bold [&_h1]:mt-3 [&_h2]:text-[#f0f4ee] [&_h2]:font-bold [&_h2]:mt-3 [&_code]:text-[#a3e635] [&_code]:text-xs">
                 <ReactMarkdown remarkPlugins={[remarkGfm]}>{section.body}</ReactMarkdown>
               </div>
-            </section>
+            </CollapsibleSection>
           )
         })}
 
