@@ -31,6 +31,79 @@ const TIER_LABELS: Record<string, string> = {
   locked: 'Bloqueado',
 }
 
+// Same donut-chart construction used on /inversiones — colored arc segments
+// sized by % of total, just without the click-to-filter interactivity.
+function NetWorthDonut({ liquid, invested, iliquid }: { liquid: number; invested: number; iliquid: number }) {
+  const total = liquid + invested + iliquid
+  if (total <= 0) return null
+  const R = 40, cx = 50, cy = 50, strokeW = 14
+  const circ = 2 * Math.PI * R
+  let offset = 0
+  const segments = [
+    { label: 'Líquido', value: liquid, color: '#f59e0b' },
+    { label: 'Inversiones', value: invested, color: '#a3e635' },
+    { label: 'Activos ilíquidos', value: iliquid, color: '#b45309' },
+  ].filter(s => s.value > 0).map(s => {
+    const pct = (s.value / total) * 100
+    const len = (pct / 100) * circ
+    const seg = { ...s, pct, len, offset }
+    offset += len
+    return seg
+  })
+
+  return (
+    <div className="flex items-center gap-4 rounded-xl bg-[#0d120d] border border-[#a3e635]/[0.10] p-3">
+      <svg viewBox="0 0 100 100" width="92" height="92" className="shrink-0">
+        {segments.map((s, i) => (
+          <circle
+            key={i}
+            cx={cx} cy={cy} r={R}
+            fill="none"
+            stroke={s.color}
+            strokeWidth={strokeW}
+            strokeDasharray={`${s.len} ${circ - s.len}`}
+            strokeDashoffset={-s.offset}
+            style={{ transform: 'rotate(-90deg)', transformOrigin: '50% 50%' }}
+          />
+        ))}
+      </svg>
+      <div className="space-y-1.5 flex-1 min-w-0">
+        {segments.map(s => (
+          <div key={s.label} className="flex items-center justify-between gap-2 text-[11px]">
+            <span className="flex items-center gap-1.5 text-zinc-400 truncate">
+              <span className="w-2 h-2 rounded-full shrink-0" style={{ background: s.color }} />
+              {s.label}
+            </span>
+            <span className="font-semibold shrink-0 tabular-nums">{s.pct.toFixed(0)}%</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function BucketBarChart({ data }: { data: { label: string; value: number }[] }) {
+  const max = Math.max(...data.map(d => d.value), 1)
+  return (
+    <div className="rounded-xl bg-[#0d120d] border border-[#a3e635]/[0.10] p-3 space-y-2 mb-2">
+      {data.map(({ label, value }) => {
+        const pct = (value / max) * 100
+        return (
+          <div key={label} className="flex items-center gap-2">
+            <span className="text-[10px] text-zinc-400 w-24 shrink-0 truncate text-right">{label}</span>
+            <div className="flex-1 h-5 bg-white/[0.04] rounded-md overflow-hidden relative">
+              <div className="h-full bg-[#a3e635]/60 rounded-md" style={{ width: `${pct}%` }} />
+              <span className="absolute right-2 top-0 h-full flex items-center text-[9px] text-zinc-400 tabular-nums">
+                {fmtCRC(value)}
+              </span>
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 function InvalidLink() {
   return (
     <div className="min-h-screen bg-[#080c08] text-[#f0f4ee] flex items-center justify-center px-4">
@@ -153,7 +226,8 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
 
         {/* Resumen */}
         <CollapsibleSection title="Resumen" icon={PieChart} accent="lime">
-          <div className="grid grid-cols-2 gap-2">
+          <NetWorthDonut liquid={totals.liquid_crc} invested={totals.invested_crc} iliquid={totals.iliquid_crc} />
+          <div className="grid grid-cols-2 gap-2 mt-2">
             {[
               ['Líquido (efectivo/sobres)', totals.liquid_crc],
               ['Inversiones', totals.invested_crc],
@@ -194,6 +268,9 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
 
         {/* Inversiones detalladas */}
         <CollapsibleSection title="Inversiones — detalle" icon={TrendingUp} accent="emerald">
+          {totals.bucketBreakdown.length > 1 && (
+            <BucketBarChart data={totals.bucketBreakdown.map(b => ({ label: b.name, value: b.balanceCrc }))} />
+          )}
           <div className="space-y-2">
             {totals.bucketBreakdown.map(b => {
               const extra = (buckets ?? []).find(x => x.name === b.name)
