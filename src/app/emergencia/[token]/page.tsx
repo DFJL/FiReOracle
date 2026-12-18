@@ -16,6 +16,7 @@ import {
   type AssetKind,
 } from '@/lib/emergencyAccess'
 import { EmergencyPinForm } from './EmergencyPinForm'
+import { InstructionText } from '@/lib/instructionTokens'
 
 function fmtCRC(n: number) {
   return '₡' + Math.round(n).toLocaleString('es-CR')
@@ -90,7 +91,7 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
       .select('id, name, liability_type, current_balance')
       .eq('user_id', userId).eq('is_active', true),
     admin.from('emergency_contacts')
-      .select('name, role, phone, notes')
+      .select('id, name, role, phone, notes')
       .eq('user_id', userId).order('sort_order'),
     admin.from('emergency_asset_notes')
       .select('asset_kind, asset_id, instructions, name, group_key, subgroup_key')
@@ -108,9 +109,15 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
   function manualNotesFor(groupKey: string, subgroupKey: string | null) {
     return manualNotes.filter(n => n.group_key === groupKey && (n.subgroup_key ?? null) === subgroupKey)
   }
+  const contactsForTokens = (contacts ?? []).map(c => ({ id: c.id, name: c.name, role: c.role, phone: c.phone }))
   function AssetNote({ text }: { text: string | null }) {
     if (!text) return null
-    return <p className="text-[11px] text-zinc-400 mt-1.5 whitespace-pre-wrap"><span className="text-zinc-600">Instrucciones: </span>{text}</p>
+    return (
+      <p className="text-[11px] text-zinc-400 mt-1.5 whitespace-pre-wrap">
+        <span className="text-zinc-600">Instrucciones: </span>
+        <InstructionText text={text} contacts={contactsForTokens} />
+      </p>
+    )
   }
   function ManualCard({ name, instructions }: { name: string; instructions: string }) {
     return (

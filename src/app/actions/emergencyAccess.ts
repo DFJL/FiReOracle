@@ -341,6 +341,9 @@ Recibís el tipo de activo, su nombre, y un borrador de instrucciones que la per
 - Si el borrador contiene algo que parece una clave privada, seed phrase o contraseña, dejalo exactamente igual
   (no lo repitas, no lo reformules, no lo muevas) pero agregá al final una advertencia en mayúsculas diciendo que
   ese dato no debería estar escrito ahí.
+- Si el borrador contiene un token como $contacto:xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx$, dejalo EXACTAMENTE
+  igual, en el mismo lugar del texto (es una referencia viva a un contacto guardado, no texto para reescribir).
+  Nunca inventés un token nuevo ni reemplaces un nombre que el usuario escribió por uno de estos tokens.
 - Respondé SOLO con el texto final en markdown simple (negritas, listas) — sin saludos, explicaciones, ni texto
   antes o después del resultado.`
 

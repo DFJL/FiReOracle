@@ -1,12 +1,13 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useEffect, useRef, useState, useTransition } from 'react'
 import {
-  ChevronDown, Sparkles, Loader2, Check, Plus, Trash2,
+  ChevronDown, Sparkles, Loader2, Check, Plus, Trash2, Phone,
   TrendingUp, Wallet, Layers, Home, Landmark, CreditCard,
 } from 'lucide-react'
 import { saveAssetInstructions, enhanceAssetInstructions, addManualAssetNote, deleteManualAssetNote } from '@/app/actions/emergencyAccess'
 import type { AssetKind, AssetNoteItem, AssetSubgroup, AssetGroup, AddTarget } from '@/lib/emergencyAccess'
+import { InstructionText, insertContactToken, type TokenContact } from '@/lib/instructionTokens'
 
 const KIND_ICON: Record<AssetKind, typeof Wallet> = {
   bucket: TrendingUp,
@@ -28,7 +29,46 @@ function groupAccent(key: string) {
   return GROUP_ACCENT[key] ?? 'text-zinc-500'
 }
 
-function AssetNoteRow({ item, onDelete }: { item: AssetNoteItem; onDelete?: () => void }) {
+function ContactPickerButton({ contacts, onPick }: { contacts: TokenContact[]; onPick: (id: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    function handler(e: MouseEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', handler)
+    return () => document.removeEventListener('mousedown', handler)
+  }, [open])
+
+  if (contacts.length === 0) return null
+  return (
+    <div ref={ref} className="relative">
+      <button
+        onClick={() => setOpen(o => !o)}
+        className="flex items-center gap-1 text-[10px] text-zinc-400 hover:text-[#a3e635] transition-colors"
+      >
+        <Phone size={11} /> Insertar contacto
+      </button>
+      {open && (
+        <div className="absolute z-10 bottom-full mb-1 left-0 w-48 rounded-lg bg-[#10140f] border border-white/10 shadow-xl py-1 max-h-48 overflow-y-auto">
+          {contacts.map(c => (
+            <button
+              key={c.id}
+              onClick={() => { onPick(c.id); setOpen(false) }}
+              className="w-full text-left px-2.5 py-1.5 text-[11px] hover:bg-white/[0.06] truncate"
+            >
+              {c.name}{c.role && <span className="text-zinc-600"> — {c.role}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function AssetNoteRow({ item, contacts, onDelete }: { item: AssetNoteItem; contacts: TokenContact[]; onDelete?: () => void }) {
   const [text, setText] = useState(item.instructions)
   const [preview, setPreview] = useState<string | null>(null)
   const [error, setError] = useState('')
@@ -36,6 +76,7 @@ function AssetNoteRow({ item, onDelete }: { item: AssetNoteItem; onDelete?: () =
   const [isSaving, startSave] = useTransition()
   const [isEnhancing, startEnhance] = useTransition()
   const [isDeleting, startDelete] = useTransition()
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
   const Icon = KIND_ICON[item.kind]
 
   function doSave(value: string) {
@@ -62,6 +103,21 @@ function AssetNoteRow({ item, onDelete }: { item: AssetNoteItem; onDelete?: () =
       const res = await deleteManualAssetNote(item.id)
       if (res?.error) { setError(res.error); return }
       onDelete()
+    })
+  }
+
+  function doInsertContact(contactId: string) {
+    const token = insertContactToken(contactId)
+    const el = textareaRef.current
+    const start = el?.selectionStart ?? text.length
+    const end = el?.selectionEnd ?? text.length
+    const next = text.slice(0, start) + token + text.slice(end)
+    setText(next)
+    doSave(next)
+    requestAnimationFrame(() => {
+      if (!el) return
+      el.focus()
+      el.setSelectionRange(start + token.length, start + token.length)
     })
   }
 
@@ -106,22 +162,32 @@ function AssetNoteRow({ item, onDelete }: { item: AssetNoteItem; onDelete?: () =
       ) : (
         <>
           <textarea
+            ref={textareaRef}
             value={text}
             onChange={e => setText(e.target.value)}
             onBlur={() => { if (text !== item.instructions) doSave(text) }}
             rows={2}
-            placeholder="Ej: cómo acceder, a quién llamar, qué hacer primero..."
+            placeholder="Ej: cómo acceder, a quién llamar, qué hacer primero... ($contacto para referenciar a alguien de Contactos)"
             className="w-full bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1.5 text-xs leading-relaxed resize-y focus:outline-none focus:border-[#a3e635]/40"
           />
+          {text.includes('$contacto:') && (
+            <p className="text-[11px] text-zinc-400 bg-white/[0.02] rounded px-2 py-1">
+              <span className="text-zinc-600">Vista previa: </span>
+              <InstructionText text={text} contacts={contacts} />
+            </p>
+          )}
           {error && <p className="text-[10px] text-rose-400">{error}</p>}
           <div className="flex items-center justify-between">
-            <button
-              onClick={doEnhance}
-              disabled={isEnhancing || !text.trim()}
-              className="flex items-center gap-1 text-[10px] text-zinc-400 hover:text-[#a3e635] disabled:opacity-40"
-            >
-              {isEnhancing ? <Loader2 size={11} className="animate-spin" /> : <Sparkles size={11} />} Mejorar con IA
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                onClick={doEnhance}
+                disabled={isEnhancing || !text.trim()}
+                className="flex items-center gap-1 text-[10px] text-zinc-400 hover:text-[#a3e635] disabled:opacity-40"
+              >
+                {isEnhancing ? <Loader2 size={11} className="animate-spin" /> : <Sparkles size={11} />} Mejorar con IA
+              </button>
+              <ContactPickerButton contacts={contacts} onPick={doInsertContact} />
+            </div>
             {(isSaving || saved) && (
               <span className="text-[10px] text-zinc-500 flex items-center gap-1">
                 {saved ? <><Check size={10} className="text-[#a3e635]" /> Guardado</> : 'Guardando…'}
@@ -187,9 +253,10 @@ function AddItemRow({ addTarget, placeholder, onAdded }: { addTarget: AddTarget;
 }
 
 function SubgroupBlock({
-  subgroup, onAdded, onDeleted,
+  subgroup, contacts, onAdded, onDeleted,
 }: {
   subgroup: AssetSubgroup
+  contacts: TokenContact[]
   onAdded: (target: AddTarget, item: AssetNoteItem) => void
   onDeleted: (id: string) => void
 }) {
@@ -201,7 +268,7 @@ function SubgroupBlock({
       </div>
       <div className="space-y-1.5">
         {subgroup.items.map(item => (
-          <AssetNoteRow key={`${item.kind}:${item.id}`} item={item} onDelete={item.isManual ? () => onDeleted(item.id) : undefined} />
+          <AssetNoteRow key={`${item.kind}:${item.id}`} item={item} contacts={contacts} onDelete={item.isManual ? () => onDeleted(item.id) : undefined} />
         ))}
       </div>
       {subgroup.addTarget && (
@@ -222,9 +289,10 @@ function countNotes(items: AssetNoteItem[], subgroups: AssetSubgroup[]) {
 }
 
 function AssetGroupCard({
-  group, onAdded, onDeleted,
+  group, contacts, onAdded, onDeleted,
 }: {
   group: AssetGroup
+  contacts: TokenContact[]
   onAdded: (groupKey: string, target: AddTarget, item: AssetNoteItem) => void
   onDeleted: (groupKey: string, id: string) => void
 }) {
@@ -255,7 +323,7 @@ function AssetGroupCard({
       {open && (
         <div className="px-3 pb-3 space-y-3 border-t border-white/[0.04] pt-3">
           {group.items.map(item => (
-            <AssetNoteRow key={`${item.kind}:${item.id}`} item={item} onDelete={item.isManual ? () => onDeleted(group.key, item.id) : undefined} />
+            <AssetNoteRow key={`${item.kind}:${item.id}`} item={item} contacts={contacts} onDelete={item.isManual ? () => onDeleted(group.key, item.id) : undefined} />
           ))}
           {group.addTarget && (
             <AddItemRow
@@ -268,6 +336,7 @@ function AssetGroupCard({
             <SubgroupBlock
               key={sg.key}
               subgroup={sg}
+              contacts={contacts}
               onAdded={(target, item) => onAdded(group.key, target, item)}
               onDeleted={id => onDeleted(group.key, id)}
             />
@@ -304,19 +373,22 @@ function removeItemFromGroups(groups: AssetGroup[], groupKey: string, id: string
   })
 }
 
-export function AssetNotesManager({ groups }: { groups: AssetGroup[] }) {
+export function AssetNotesManager({ groups, contacts }: { groups: AssetGroup[]; contacts: TokenContact[] }) {
   const [localGroups, setLocalGroups] = useState(groups)
 
   return (
     <div className="space-y-2">
       <p className="text-[10px] text-zinc-600">
         Notas específicas por activo, organizadas por tipo — inversión, cuenta/wallet, y sus sobres virtuales si aplica.
-        Se guardan solas al salir del campo. Agregá las wallets/cuentas que falten con &quot;Agregar&quot;.
+        Se guardan solas al salir del campo. Agregá las wallets/cuentas que falten con &quot;Agregar&quot;, y usá
+        &quot;Insertar contacto&quot; para referenciar a alguien de Contactos sin repetir su teléfono — si lo cambiás
+        ahí, se actualiza solo en todas las notas.
       </p>
       {localGroups.map(g => (
         <AssetGroupCard
           key={g.key}
           group={g}
+          contacts={contacts}
           onAdded={(groupKey, target, item) => setLocalGroups(gs => addItemToGroups(gs, groupKey, target, item))}
           onDeleted={(groupKey, id) => setLocalGroups(gs => removeItemFromGroups(gs, groupKey, id))}
         />

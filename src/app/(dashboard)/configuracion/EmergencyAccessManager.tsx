@@ -283,7 +283,7 @@ export function EmergencyAccessManager({ initial }: { initial: Status }) {
       {status.assetGroups.length > 0 && (
         <div className="space-y-2">
           <p className="text-[9px] font-black uppercase tracking-[0.14em] text-zinc-500">Instrucciones por activo</p>
-          <AssetNotesManager groups={status.assetGroups} />
+          <AssetNotesManager groups={status.assetGroups} contacts={contacts} />
         </div>
       )}
 
