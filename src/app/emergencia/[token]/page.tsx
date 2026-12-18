@@ -3,7 +3,7 @@ export const dynamic = 'force-dynamic'
 import { cookies } from 'next/headers'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { ShieldAlert } from 'lucide-react'
+import { ShieldAlert, Phone } from 'lucide-react'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { computeNetWorthTotals } from '@/lib/netWorthTotals'
 import { computeEnvelopeBalances } from '@/lib/envelopeBalances'
@@ -60,6 +60,7 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
   const [
     totals, { data: accounts }, { data: buckets }, { data: sectionsRaw }, { data: profile },
     { data: envelopes }, { data: movements }, { data: assets }, { data: loans }, { data: liabilities },
+    { data: contacts },
   ] = await Promise.all([
     computeNetWorthTotals(admin, userId),
     admin.from('financial_accounts')
@@ -87,6 +88,9 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
     admin.from('liabilities')
       .select('name, liability_type, current_balance')
       .eq('user_id', userId).eq('is_active', true),
+    admin.from('emergency_contacts')
+      .select('name, role, phone, notes')
+      .eq('user_id', userId).order('sort_order'),
   ])
 
   const sectionsByKey = new Map((sectionsRaw ?? []).map(s => [s.section_key as EmergencySectionKey, s]))
@@ -242,7 +246,29 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
           </section>
         )}
 
-        {/* Secciones editables: wallets, instrucciones, procedimientos, contactos */}
+        {/* Contactos de confianza */}
+        {(contacts ?? []).length > 0 && (
+          <section>
+            <h2 className="text-[9px] font-black uppercase tracking-[0.18em] text-zinc-600 mb-2">Contactos de confianza</h2>
+            <div className="space-y-1.5">
+              {(contacts ?? []).map(c => (
+                <div key={c.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold truncate">{c.name} {c.role && <span className="text-zinc-500 font-normal">— {c.role}</span>}</p>
+                    {c.notes && <p className="text-[11px] text-zinc-400 mt-0.5">{c.notes}</p>}
+                  </div>
+                  {c.phone && (
+                    <a href={`tel:${c.phone.replace(/\s+/g, '')}`} className="shrink-0 flex items-center gap-1.5 text-xs font-semibold text-[#a3e635] bg-[#a3e635]/10 rounded-lg px-2.5 py-1.5">
+                      <Phone size={12} /> {c.phone}
+                    </a>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Secciones editables: wallets, instrucciones, procedimientos */}
         {SECTION_KEYS.map(key => {
           const section = sectionsByKey.get(key)
           if (!section?.body?.trim()) return null

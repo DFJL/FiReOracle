@@ -1,17 +1,20 @@
 'use client'
 
 import { useState, useTransition } from 'react'
-import { ShieldAlert, RefreshCw, Loader2, Copy, Check, Download } from 'lucide-react'
+import { ShieldAlert, RefreshCw, Loader2, Copy, Check, Download, Plus, Trash2, Pencil } from 'lucide-react'
 import {
   rotateEmergencyAccess,
   setEmergencyPin,
   saveEmergencySection,
   generateQrDataUrl,
+  upsertEmergencyContact,
+  deleteEmergencyContact,
 } from '@/app/actions/emergencyAccess'
 import { SECTION_KEYS, SECTION_LABELS, type EmergencySectionKey } from '@/lib/emergencyAccess'
 
 type Section = { section_key: string; title: string; body: string }
 type LogRow = { occurred_at: string; success: boolean }
+type Contact = { id: string; name: string; role: string; phone: string; notes: string | null }
 
 type Status = {
   configured: boolean
@@ -20,11 +23,45 @@ type Status = {
   rotatedAt: string | null
   sections: Section[]
   log: LogRow[]
+  contacts: Contact[]
 }
 
 function fmtDate(s: string | null) {
   if (!s) return '—'
   return new Date(s).toLocaleString('es-CR', { dateStyle: 'medium', timeStyle: 'short' })
+}
+
+type ContactForm = { name: string; role: string; phone: string; notes: string }
+
+function ContactFormRow({ form, setForm, error, saving, onSave, onCancel }: {
+  form: ContactForm
+  setForm: (f: ContactForm) => void
+  error: string
+  saving: boolean
+  onSave: () => void
+  onCancel: () => void
+}) {
+  return (
+    <div className="rounded-lg bg-white/[0.04] border border-[#a3e635]/[0.15] p-2.5 space-y-1.5">
+      <div className="grid grid-cols-2 gap-1.5">
+        <input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="Nombre"
+          className="bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1.5 text-xs focus:outline-none focus:border-[#a3e635]/40" />
+        <input value={form.role} onChange={e => setForm({ ...form, role: e.target.value })} placeholder="Rol (abogado, contador...)"
+          className="bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1.5 text-xs focus:outline-none focus:border-[#a3e635]/40" />
+      </div>
+      <input value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} placeholder="Teléfono"
+        className="w-full bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1.5 text-xs focus:outline-none focus:border-[#a3e635]/40" />
+      <textarea value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} placeholder="Para qué contactarlo (opcional)" rows={2}
+        className="w-full bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1.5 text-xs resize-y focus:outline-none focus:border-[#a3e635]/40" />
+      {error && <p className="text-[10px] text-rose-400">{error}</p>}
+      <div className="flex gap-1.5">
+        <button onClick={onSave} disabled={saving} className="flex-1 py-1.5 rounded bg-[#a3e635] text-black text-[11px] font-bold disabled:opacity-50">
+          {saving ? 'Guardando…' : 'Guardar'}
+        </button>
+        <button onClick={onCancel} className="px-3 py-1.5 rounded bg-white/[0.06] text-zinc-400 text-[11px]">Cancelar</button>
+      </div>
+    </div>
+  )
 }
 
 export function EmergencyAccessManager({ initial }: { initial: Status }) {
@@ -46,6 +83,48 @@ export function EmergencyAccessManager({ initial }: { initial: Status }) {
   const [isPending, start] = useTransition()
   const [isSavingPin, startPin] = useTransition()
   const [savingSection, startSection] = useTransition()
+
+  const [contacts, setContacts] = useState(initial.contacts)
+  const [editingContact, setEditingContact] = useState<string | 'new' | null>(null)
+  const [contactForm, setContactForm] = useState({ name: '', role: '', phone: '', notes: '' })
+  const [contactError, setContactError] = useState('')
+  const [savingContact, startContact] = useTransition()
+  const [isDeletingContact, startDeleteContact] = useTransition()
+
+  function openNewContact() {
+    setContactForm({ name: '', role: '', phone: '', notes: '' })
+    setContactError('')
+    setEditingContact('new')
+  }
+
+  function openEditContact(c: Contact) {
+    setContactForm({ name: c.name, role: c.role, phone: c.phone, notes: c.notes ?? '' })
+    setContactError('')
+    setEditingContact(c.id)
+  }
+
+  function doSaveContact() {
+    setContactError('')
+    if (!contactForm.name.trim()) { setContactError('El nombre es obligatorio'); return }
+    startContact(async () => {
+      const id = editingContact === 'new' ? null : editingContact
+      const res = await upsertEmergencyContact(id, contactForm)
+      if (res?.error) { setContactError(res.error); return }
+      if (id) {
+        setContacts(cs => cs.map(c => c.id === id ? { ...c, ...contactForm, notes: contactForm.notes || null } : c))
+      } else {
+        setContacts(cs => [...cs, { id: `tmp-${Date.now()}`, ...contactForm, notes: contactForm.notes || null }])
+      }
+      setEditingContact(null)
+    })
+  }
+
+  function doDeleteContact(id: string) {
+    startDeleteContact(async () => {
+      await deleteEmergencyContact(id)
+      setContacts(cs => cs.filter(c => c.id !== id))
+    })
+  }
 
   function doRotate() {
     setError('')
@@ -184,7 +263,6 @@ export function EmergencyAccessManager({ initial }: { initial: Status }) {
             rows={4}
             placeholder={
               key === 'wallets' ? 'Ej: Ledger físico en caja fuerte de la casa. Binance con 2FA en mi teléfono. NUNCA escribas la seed/clave privada acá.' :
-              key === 'contactos' ? 'Ej: Abogado Juan Pérez, +506 8888-8888. Contador María López, maria@...' :
               key === 'procedimientos' ? 'Ej: Para retirar de Binance, primero verificar 2FA con el teléfono de respaldo guardado en...' :
               'Ej: Si algo me pasa, lo primero es contactar a...'
             }
@@ -199,6 +277,44 @@ export function EmergencyAccessManager({ initial }: { initial: Status }) {
           </button>
         </div>
       ))}
+
+      <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-4 space-y-2">
+        <div className="flex items-center justify-between">
+          <p className="text-[9px] font-black uppercase tracking-[0.14em] text-zinc-500">Contactos de confianza</p>
+          {editingContact === null && (
+            <button onClick={openNewContact} className="text-[10px] text-zinc-400 hover:text-[#a3e635] flex items-center gap-1">
+              <Plus size={11} /> Agregar
+            </button>
+          )}
+        </div>
+
+        {contacts.length === 0 && editingContact === null && (
+          <p className="text-[11px] text-zinc-600">Sin contactos todavía — abogado, contador, asesor, banco, etc.</p>
+        )}
+
+        <div className="space-y-1.5">
+          {contacts.map(c => editingContact === c.id ? (
+            <ContactFormRow key={c.id} form={contactForm} setForm={setContactForm} error={contactError} saving={savingContact}
+              onSave={doSaveContact} onCancel={() => setEditingContact(null)} />
+          ) : (
+            <div key={c.id} className="rounded-lg bg-white/[0.03] border border-white/[0.06] p-2.5 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold truncate">{c.name} {c.role && <span className="text-zinc-500 font-normal">— {c.role}</span>}</p>
+                {c.phone && <p className="text-[10px] text-zinc-500">{c.phone}</p>}
+                {c.notes && <p className="text-[10px] text-zinc-600 mt-0.5">{c.notes}</p>}
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button onClick={() => openEditContact(c)} className="p-1.5 rounded text-zinc-500 hover:text-[#a3e635]"><Pencil size={12} /></button>
+                <button onClick={() => doDeleteContact(c.id)} disabled={isDeletingContact} className="p-1.5 rounded text-zinc-500 hover:text-rose-400"><Trash2 size={12} /></button>
+              </div>
+            </div>
+          ))}
+          {editingContact === 'new' && (
+            <ContactFormRow form={contactForm} setForm={setContactForm} error={contactError} saving={savingContact}
+              onSave={doSaveContact} onCancel={() => setEditingContact(null)} />
+          )}
+        </div>
+      </div>
 
       {status.log.length > 0 && (
         <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-4">

@@ -31,10 +31,11 @@ export async function getEmergencyAccessStatus() {
   if (!user) return { error: 'No autenticado' as const }
 
   const admin = createAdminClient()
-  const [{ data: access }, { data: sections }, { data: log }] = await Promise.all([
+  const [{ data: access }, { data: sections }, { data: log }, { data: contacts }] = await Promise.all([
     admin.from('emergency_access').select('token, created_at, rotated_at').eq('user_id', user.id).maybeSingle(),
     admin.from('emergency_sections').select('section_key, title, body, sort_order').eq('user_id', user.id),
     admin.from('emergency_access_log').select('occurred_at, success').eq('user_id', user.id).order('occurred_at', { ascending: false }).limit(20),
+    admin.from('emergency_contacts').select('id, name, role, phone, notes, sort_order').eq('user_id', user.id).order('sort_order'),
   ])
 
   return {
@@ -44,6 +45,7 @@ export async function getEmergencyAccessStatus() {
     rotatedAt: access?.rotated_at ?? null,
     sections: sections ?? [],
     log: log ?? [],
+    contacts: contacts ?? [],
   }
 }
 
@@ -104,6 +106,55 @@ export async function saveEmergencySection(sectionKey: EmergencySectionKey, titl
     updated_at: new Date().toISOString(),
   }, { onConflict: 'user_id,section_key' })
 
+  if (error) return { error: error.message }
+  revalidatePath('/configuracion')
+}
+
+export type EmergencyContactInput = { name: string; role: string; phone: string; notes?: string | null }
+
+export async function upsertEmergencyContact(id: string | null, data: EmergencyContactInput) {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'No autenticado' }
+  if (!data.name.trim()) return { error: 'El nombre es obligatorio' }
+
+  const admin = createAdminClient()
+
+  if (id) {
+    const { error } = await admin.from('emergency_contacts')
+      .update({
+        name: data.name.trim(),
+        role: data.role.trim(),
+        phone: data.phone.trim(),
+        notes: data.notes?.trim() || null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', id).eq('user_id', user.id)
+    if (error) return { error: error.message }
+  } else {
+    const { data: maxRow } = await admin.from('emergency_contacts')
+      .select('sort_order').eq('user_id', user.id).order('sort_order', { ascending: false }).limit(1).maybeSingle()
+    const { error } = await admin.from('emergency_contacts').insert({
+      user_id: user.id,
+      name: data.name.trim(),
+      role: data.role.trim(),
+      phone: data.phone.trim(),
+      notes: data.notes?.trim() || null,
+      sort_order: (maxRow?.sort_order ?? 0) + 1,
+    })
+    if (error) return { error: error.message }
+  }
+
+  revalidatePath('/configuracion')
+}
+
+export async function deleteEmergencyContact(id: string) {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'No autenticado' }
+
+  const admin = createAdminClient()
+  const { error } = await admin.from('emergency_contacts').delete().eq('id', id).eq('user_id', user.id)
   if (error) return { error: error.message }
   revalidatePath('/configuracion')
 }

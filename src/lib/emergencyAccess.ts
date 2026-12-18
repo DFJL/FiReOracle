@@ -6,13 +6,12 @@ import { randomBytes, randomInt, scryptSync, timingSafeEqual, createHmac } from 
 // next to the QR. Both the token and the PIN-derived session cookie are
 // checked on every request to the public /emergencia/[token] route.
 
-export type EmergencySectionKey = 'instrucciones' | 'wallets' | 'procedimientos' | 'contactos'
-export const SECTION_KEYS: EmergencySectionKey[] = ['instrucciones', 'wallets', 'procedimientos', 'contactos']
+export type EmergencySectionKey = 'instrucciones' | 'wallets' | 'procedimientos'
+export const SECTION_KEYS: EmergencySectionKey[] = ['instrucciones', 'wallets', 'procedimientos']
 export const SECTION_LABELS: Record<EmergencySectionKey, string> = {
   instrucciones: 'Instrucciones generales',
   wallets: 'Wallets y custodia (sin claves)',
   procedimientos: 'Procedimientos',
-  contactos: 'Contactos de confianza',
 }
 
 export const EMERGENCY_SESSION_COOKIE = 'ea_session'
