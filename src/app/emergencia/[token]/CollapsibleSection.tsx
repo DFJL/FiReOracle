@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, type ReactNode } from 'react'
-import { ChevronDown, type LucideIcon } from 'lucide-react'
+import { ChevronDown } from 'lucide-react'
 
 const ACCENT: Record<string, string> = {
   emerald: 'text-emerald-400',
@@ -13,10 +13,10 @@ const ACCENT: Record<string, string> = {
 }
 
 export function CollapsibleSection({
-  title, icon: Icon, accent = 'zinc', defaultOpen = true, children,
+  title, icon, accent = 'zinc', defaultOpen = true, children,
 }: {
   title: string
-  icon: LucideIcon
+  icon: ReactNode
   accent?: keyof typeof ACCENT
   defaultOpen?: boolean
   children: ReactNode
@@ -31,7 +31,7 @@ export function CollapsibleSection({
       >
         <div className="flex items-center gap-2">
           <div className={`shrink-0 rounded-lg bg-white/[0.05] p-1.5 ${ACCENT[accent]}`}>
-            <Icon size={13} />
+            {icon}
           </div>
           <h2 className="text-[9px] font-black uppercase tracking-[0.18em] text-zinc-600">{title}</h2>
         </div>

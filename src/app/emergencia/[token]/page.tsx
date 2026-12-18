@@ -209,7 +209,7 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
       <div className="px-5 pt-5 max-w-xl mx-auto space-y-5">
 
         {/* Resumen */}
-        <CollapsibleSection title="Resumen" icon={PieChart} accent="lime">
+        <CollapsibleSection title="Resumen" icon={<PieChart size={13} />} accent="lime">
           <NetWorthDonut liquid={totals.liquid_crc} invested={totals.invested_crc} iliquid={totals.iliquid_crc} />
           <div className="grid grid-cols-2 gap-2 mt-2">
             {[
@@ -232,7 +232,7 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
 
         {/* Liquidez — sobres */}
         {envelopesDisplay.length > 0 && (
-          <CollapsibleSection title="Liquidez — sobres" icon={Layers} accent="sky">
+          <CollapsibleSection title="Liquidez — sobres" icon={<Layers size={13} />} accent="sky">
             <div className="space-y-1.5">
               {envelopesDisplay.map(e => (
                 <div key={e.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3">
@@ -251,7 +251,7 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
         )}
 
         {/* Inversiones detalladas */}
-        <CollapsibleSection title="Inversiones — detalle" icon={TrendingUp} accent="emerald">
+        <CollapsibleSection title="Inversiones — detalle" icon={<TrendingUp size={13} />} accent="emerald">
           {totals.bucketBreakdown.length > 1 && (
             <BucketBarChart data={totals.bucketBreakdown.map(b => ({ label: b.name, value: b.balanceCrc }))} />
           )}
@@ -281,7 +281,7 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
         </CollapsibleSection>
 
         {/* Cuentas */}
-        <CollapsibleSection title="Cuentas" icon={Wallet} accent="sky">
+        <CollapsibleSection title="Cuentas" icon={<Wallet size={13} />} accent="sky">
           <div className="space-y-1.5">
             {(accounts ?? []).map(a => (
               <div key={a.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3">
@@ -305,7 +305,7 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
 
         {/* Activos ilíquidos */}
         {((assets ?? []).length > 0 || manualNotes.some(n => n.group_key === 'assets')) && (
-          <CollapsibleSection title="Activos ilíquidos" icon={Home} accent="amber">
+          <CollapsibleSection title="Activos ilíquidos" icon={<Home size={13} />} accent="amber">
             <div className="space-y-1.5">
               {(assets ?? []).map(a => (
                 <div key={a.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3">
@@ -331,7 +331,7 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
 
         {/* Pasivos */}
         {((loans ?? []).length > 0 || (liabilities ?? []).length > 0 || manualNotes.some(n => n.group_key === 'debt')) && (
-          <CollapsibleSection title="Pasivos" icon={Landmark} accent="rose">
+          <CollapsibleSection title="Pasivos" icon={<Landmark size={13} />} accent="rose">
             <div className="space-y-1.5">
               {(loans ?? []).map(l => (
                 <div key={l.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3">
@@ -370,7 +370,7 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
 
         {/* Contactos de confianza */}
         {(contacts ?? []).length > 0 && (
-          <CollapsibleSection title="Contactos de confianza" icon={Users} accent="lime">
+          <CollapsibleSection title="Contactos de confianza" icon={<Users size={13} />} accent="lime">
             <div className="space-y-1.5">
               {(contacts ?? []).map(c => (
                 <div key={c.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3 flex items-center justify-between gap-2">
@@ -393,7 +393,7 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
         {SECTION_KEYS.map(key => {
           const section = sectionsByKey.get(key)
           if (!section?.body?.trim()) return null
-          const icon = key === 'wallets' ? Wallet : key === 'procedimientos' ? ListChecks : FileText
+          const icon = key === 'wallets' ? <Wallet size={13} /> : key === 'procedimientos' ? <ListChecks size={13} /> : <FileText size={13} />
           return (
             <CollapsibleSection key={key} title={section.title || SECTION_LABELS[key]} icon={icon} accent="zinc">
               <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-4 text-sm text-zinc-300 leading-relaxed [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-decimal [&_ol]:pl-4 [&_li]:mt-1 [&_p]:mt-2 first:[&_p]:mt-0 [&_strong]:text-[#f0f4ee] [&_strong]:font-semibold [&_a]:text-[#a3e635] [&_a]:underline [&_h1]:text-[#f0f4ee] [&_h1]:font-bold [&_h1]:mt-3 [&_h2]:text-[#f0f4ee] [&_h2]:font-bold [&_h2]:mt-3 [&_code]:text-[#a3e635] [&_code]:text-xs">
