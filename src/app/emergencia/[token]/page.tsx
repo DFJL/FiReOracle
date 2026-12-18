@@ -9,6 +9,7 @@ import {
 import { createAdminClient } from '@/lib/supabase/admin'
 import { computeNetWorthTotals } from '@/lib/netWorthTotals'
 import { computeEnvelopeBalances } from '@/lib/envelopeBalances'
+import { fetchExchangeRate } from '@/lib/exchange-rate'
 import {
   verifyEmergencySession,
   EMERGENCY_SESSION_COOKIE,
@@ -20,10 +21,7 @@ import {
 import { EmergencyPinForm } from './EmergencyPinForm'
 import { CollapsibleSection } from './CollapsibleSection'
 import { InstructionText } from '@/lib/instructionTokens'
-
-function fmtCRC(n: number) {
-  return '₡' + Math.round(n).toLocaleString('es-CR')
-}
+import { DisplayPrefsProvider, DisplayToggleBar, Amt, BucketBarChart } from './DisplayPrefs'
 
 const TIER_LABELS: Record<string, string> = {
   liquid: 'Líquido',
@@ -82,28 +80,6 @@ function NetWorthDonut({ liquid, invested, iliquid }: { liquid: number; invested
   )
 }
 
-function BucketBarChart({ data }: { data: { label: string; value: number }[] }) {
-  const max = Math.max(...data.map(d => d.value), 1)
-  return (
-    <div className="rounded-xl bg-[#0d120d] border border-[#a3e635]/[0.10] p-3 space-y-2 mb-2">
-      {data.map(({ label, value }) => {
-        const pct = (value / max) * 100
-        return (
-          <div key={label} className="flex items-center gap-2">
-            <span className="text-[10px] text-zinc-400 w-24 shrink-0 truncate text-right">{label}</span>
-            <div className="flex-1 h-5 bg-white/[0.04] rounded-md overflow-hidden relative">
-              <div className="h-full bg-[#a3e635]/60 rounded-md" style={{ width: `${pct}%` }} />
-              <span className="absolute right-2 top-0 h-full flex items-center text-[9px] text-zinc-400 tabular-nums">
-                {fmtCRC(value)}
-              </span>
-            </div>
-          </div>
-        )
-      })}
-    </div>
-  )
-}
-
 function InvalidLink() {
   return (
     <div className="min-h-screen bg-[#080c08] text-[#f0f4ee] flex items-center justify-center px-4">
@@ -136,10 +112,12 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
   const userId = access.user_id
 
   const [
+    exchangeRate,
     totals, { data: accounts }, { data: buckets }, { data: sectionsRaw }, { data: profile },
     { data: envelopes }, { data: movements }, { data: assets }, { data: loans }, { data: liabilities },
     { data: contacts }, { data: assetNotesRaw },
   ] = await Promise.all([
+    fetchExchangeRate(),
     computeNetWorthTotals(admin, userId),
     admin.from('financial_accounts')
       .select('id, name, account_type, bank_name, custodio, last4, currency_code')
@@ -213,12 +191,18 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
     .sort((a, b) => b.balance - a.balance)
 
   return (
+    <DisplayPrefsProvider rate={exchangeRate.sell}>
     <div className="min-h-screen bg-[#080c08] text-[#f0f4ee] pb-16">
       <header className="px-5 pt-8 pb-5 border-b border-white/[0.06]">
-        <p className="text-[9px] font-black uppercase tracking-[0.18em] text-[#a3e635]/70">Acceso de emergencia</p>
-        <h1 className="text-lg font-bold mt-1">Finanzas de {profile?.display_name || 'la familia'}</h1>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-[9px] font-black uppercase tracking-[0.18em] text-[#a3e635]/70">💚 Acceso de emergencia</p>
+            <h1 className="text-lg font-bold mt-1">Finanzas de {profile?.display_name || 'la familia'}</h1>
+          </div>
+          <DisplayToggleBar />
+        </div>
         <p className="text-xs text-zinc-500 mt-1">
-          Información confidencial. Esta pantalla fue pensada para que sepas qué hay, dónde está, y a quién llamar.
+          Información confidencial, solo para vos. Acá está todo lo que necesitás saber: qué hay, dónde está, y a quién llamar. 🤍
         </p>
       </header>
 
@@ -236,13 +220,13 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
             ].map(([label, value]) => (
               <div key={label as string} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3">
                 <p className="text-[9px] text-zinc-500">{label}</p>
-                <p className="text-sm font-bold mt-0.5">{fmtCRC(value as number)}</p>
+                <p className="text-sm font-bold mt-0.5"><Amt value={value as number} /></p>
               </div>
             ))}
           </div>
           <div className="rounded-xl bg-[#a3e635]/[0.06] border border-[#a3e635]/[0.15] p-3 mt-2">
             <p className="text-[9px] text-[#a3e635]/70">Patrimonio neto total</p>
-            <p className="text-base font-bold mt-0.5">{fmtCRC(totals.patrimonio_total_crc)}</p>
+            <p className="text-base font-bold mt-0.5"><Amt value={totals.patrimonio_total_crc} /></p>
           </div>
         </CollapsibleSection>
 
@@ -257,7 +241,7 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
                       <p className="text-sm font-semibold truncate">{e.name}</p>
                       <p className="text-[10px] text-zinc-500">{e.custodio}</p>
                     </div>
-                    <p className="text-sm font-bold shrink-0">{fmtCRC(e.balance)}</p>
+                    <p className="text-sm font-bold shrink-0"><Amt value={e.balance} /></p>
                   </div>
                   <AssetNote text={assetNote('envelope', e.id)} />
                 </div>
@@ -278,7 +262,7 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
                 <div key={b.id} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-sm font-semibold">{b.name}</p>
-                    <p className="text-sm font-bold">{fmtCRC(b.balanceCrc)}</p>
+                    <p className="text-sm font-bold"><Amt value={b.balanceCrc} /></p>
                   </div>
                   <p className="text-[10px] text-zinc-500 mt-0.5">{TIER_LABELS[b.liquidityTier] ?? b.liquidityTier}</p>
                   {extra?.thesis && <p className="text-[11px] text-zinc-400 mt-1.5"><span className="text-zinc-600">Por qué existe: </span>{extra.thesis}</p>}
@@ -333,7 +317,7 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
                       </p>
                       {a.notes && <p className="text-[11px] text-zinc-400 mt-1">{a.notes}</p>}
                     </div>
-                    <p className="text-sm font-bold shrink-0">{fmtCRC(a.value_crc)}</p>
+                    <p className="text-sm font-bold shrink-0"><Amt value={a.value_crc} /></p>
                   </div>
                   <AssetNote text={assetNote('asset', a.id)} />
                 </div>
@@ -359,7 +343,7 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
                       </p>
                     </div>
                     <p className="text-sm font-bold shrink-0">
-                      {l.currency_code === 'USD' ? '$' + Math.round(l.current_balance).toLocaleString('en-US') : fmtCRC(l.current_balance)}
+                      <Amt value={l.current_balance} native={l.currency_code === 'USD' ? 'USD' : 'CRC'} />
                     </p>
                   </div>
                   <AssetNote text={assetNote('loan', l.id)} />
@@ -372,7 +356,7 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
                       <p className="text-sm font-semibold truncate">{l.name}</p>
                       <p className="text-[10px] text-zinc-500">{l.liability_type}</p>
                     </div>
-                    <p className="text-sm font-bold shrink-0">{fmtCRC(l.current_balance)}</p>
+                    <p className="text-sm font-bold shrink-0"><Amt value={l.current_balance} /></p>
                   </div>
                   <AssetNote text={assetNote('liability', l.id)} />
                 </div>
@@ -421,5 +405,6 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
 
       </div>
     </div>
+    </DisplayPrefsProvider>
   )
 }

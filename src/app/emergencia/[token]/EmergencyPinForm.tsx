@@ -30,8 +30,8 @@ export function EmergencyPinForm({ token }: { token: string }) {
           <div className="w-11 h-11 rounded-full bg-[#a3e635]/10 flex items-center justify-center mb-3">
             <ShieldCheck size={20} className="text-[#a3e635]" />
           </div>
-          <h1 className="text-sm font-bold">Acceso de emergencia</h1>
-          <p className="text-xs text-zinc-500 mt-1">Ingresá el PIN que te compartieron para ver esta información.</p>
+          <h1 className="text-sm font-bold">Hola 👋 bienvenido/a</h1>
+          <p className="text-xs text-zinc-500 mt-1">Ingresá el PIN que te compartieron para ver esta información. 🔒</p>
         </div>
 
         <form
