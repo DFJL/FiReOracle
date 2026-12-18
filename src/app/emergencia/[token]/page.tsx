@@ -13,6 +13,7 @@ import {
   SECTION_KEYS,
   SECTION_LABELS,
   type EmergencySectionKey,
+  type AssetKind,
 } from '@/lib/emergencyAccess'
 import { EmergencyPinForm } from './EmergencyPinForm'
 
@@ -60,11 +61,11 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
   const [
     totals, { data: accounts }, { data: buckets }, { data: sectionsRaw }, { data: profile },
     { data: envelopes }, { data: movements }, { data: assets }, { data: loans }, { data: liabilities },
-    { data: contacts },
+    { data: contacts }, { data: assetNotesRaw },
   ] = await Promise.all([
     computeNetWorthTotals(admin, userId),
     admin.from('financial_accounts')
-      .select('name, account_type, bank_name, custodio, last4, currency_code')
+      .select('id, name, account_type, bank_name, custodio, last4, currency_code')
       .eq('user_id', userId).eq('is_active', true).order('name'),
     admin.from('user_investment_buckets')
       .select('name, liquidity_tier, thesis, sell_trigger')
@@ -80,26 +81,38 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
       .select('envelope_id, amount, movement_type')
       .eq('user_id', userId),
     admin.from('assets')
-      .select('name, asset_type, value_crc, purchase_date, notes')
+      .select('id, name, asset_type, value_crc, purchase_date, notes')
       .eq('user_id', userId).eq('is_active', true).order('sort_order'),
     admin.from('loans')
-      .select('name, lender, current_balance, currency_code, payment_day, loan_type')
+      .select('id, name, lender, current_balance, currency_code, payment_day, loan_type')
       .eq('user_id', userId).eq('is_active', true).order('sort_order'),
     admin.from('liabilities')
-      .select('name, liability_type, current_balance')
+      .select('id, name, liability_type, current_balance')
       .eq('user_id', userId).eq('is_active', true),
     admin.from('emergency_contacts')
       .select('name, role, phone, notes')
       .eq('user_id', userId).order('sort_order'),
+    admin.from('emergency_asset_notes')
+      .select('asset_kind, asset_id, instructions')
+      .eq('user_id', userId),
   ])
 
   const sectionsByKey = new Map((sectionsRaw ?? []).map(s => [s.section_key as EmergencySectionKey, s]))
+  const assetNotesMap = new Map((assetNotesRaw ?? []).map(n => [`${n.asset_kind}:${n.asset_id}`, n.instructions]))
+  function assetNote(kind: AssetKind, id: string): string | null {
+    const text = assetNotesMap.get(`${kind}:${id}`)
+    return text?.trim() ? text : null
+  }
+  function AssetNote({ text }: { text: string | null }) {
+    if (!text) return null
+    return <p className="text-[11px] text-zinc-400 mt-1.5 whitespace-pre-wrap"><span className="text-zinc-600">Instrucciones: </span>{text}</p>
+  }
 
   const envRows = envelopes ?? []
   const envBalances = computeEnvelopeBalances(envRows, movements ?? [])
   const envelopesDisplay = envRows
     .filter(e => envBalances.countableIds.has(e.id))
-    .map(e => ({ name: e.name, custodio: e.custodio, balance: envBalances.ownBalance[e.id] ?? 0 }))
+    .map(e => ({ id: e.id, name: e.name, custodio: e.custodio, balance: envBalances.ownBalance[e.id] ?? 0 }))
     .filter(e => Math.abs(e.balance) > 0.5)
     .sort((a, b) => b.balance - a.balance)
 
@@ -143,12 +156,15 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
             <h2 className="text-[9px] font-black uppercase tracking-[0.18em] text-zinc-600 mb-2">Liquidez — sobres</h2>
             <div className="space-y-1.5">
               {envelopesDisplay.map(e => (
-                <div key={e.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold truncate">{e.name}</p>
-                    <p className="text-[10px] text-zinc-500">{e.custodio}</p>
+                <div key={e.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold truncate">{e.name}</p>
+                      <p className="text-[10px] text-zinc-500">{e.custodio}</p>
+                    </div>
+                    <p className="text-sm font-bold shrink-0">{fmtCRC(e.balance)}</p>
                   </div>
-                  <p className="text-sm font-bold shrink-0">{fmtCRC(e.balance)}</p>
+                  <AssetNote text={assetNote('envelope', e.id)} />
                 </div>
               ))}
             </div>
@@ -170,6 +186,7 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
                   <p className="text-[10px] text-zinc-500 mt-0.5">{TIER_LABELS[b.liquidityTier] ?? b.liquidityTier}</p>
                   {extra?.thesis && <p className="text-[11px] text-zinc-400 mt-1.5"><span className="text-zinc-600">Por qué existe: </span>{extra.thesis}</p>}
                   {extra?.sell_trigger && <p className="text-[11px] text-zinc-400 mt-1"><span className="text-zinc-600">Cuándo vender: </span>{extra.sell_trigger}</p>}
+                  <AssetNote text={assetNote('bucket', b.id)} />
                 </div>
               )
             })}
@@ -181,14 +198,17 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
           <h2 className="text-[9px] font-black uppercase tracking-[0.18em] text-zinc-600 mb-2">Cuentas</h2>
           <div className="space-y-1.5">
             {(accounts ?? []).map(a => (
-              <div key={a.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold truncate">{a.name}</p>
-                  <p className="text-[10px] text-zinc-500">
-                    {[a.bank_name || a.custodio, a.account_type, a.last4 && `···${a.last4}`].filter(Boolean).join(' · ')}
-                  </p>
+              <div key={a.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold truncate">{a.name}</p>
+                    <p className="text-[10px] text-zinc-500">
+                      {[a.bank_name || a.custodio, a.account_type, a.last4 && `···${a.last4}`].filter(Boolean).join(' · ')}
+                    </p>
+                  </div>
+                  <p className="text-[10px] text-zinc-600 shrink-0">{a.currency_code}</p>
                 </div>
-                <p className="text-[10px] text-zinc-600 shrink-0">{a.currency_code}</p>
+                <AssetNote text={assetNote('account', a.id)} />
               </div>
             ))}
           </div>
@@ -200,15 +220,18 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
             <h2 className="text-[9px] font-black uppercase tracking-[0.18em] text-zinc-600 mb-2">Activos ilíquidos</h2>
             <div className="space-y-1.5">
               {(assets ?? []).map(a => (
-                <div key={a.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold truncate">{a.name}</p>
-                    <p className="text-[10px] text-zinc-500">
-                      {[a.asset_type, a.purchase_date && `desde ${a.purchase_date}`].filter(Boolean).join(' · ')}
-                    </p>
-                    {a.notes && <p className="text-[11px] text-zinc-400 mt-1">{a.notes}</p>}
+                <div key={a.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold truncate">{a.name}</p>
+                      <p className="text-[10px] text-zinc-500">
+                        {[a.asset_type, a.purchase_date && `desde ${a.purchase_date}`].filter(Boolean).join(' · ')}
+                      </p>
+                      {a.notes && <p className="text-[11px] text-zinc-400 mt-1">{a.notes}</p>}
+                    </div>
+                    <p className="text-sm font-bold shrink-0">{fmtCRC(a.value_crc)}</p>
                   </div>
-                  <p className="text-sm font-bold shrink-0">{fmtCRC(a.value_crc)}</p>
+                  <AssetNote text={assetNote('asset', a.id)} />
                 </div>
               ))}
             </div>
@@ -221,25 +244,31 @@ export default async function EmergenciaPage({ params }: { params: Promise<{ tok
             <h2 className="text-[9px] font-black uppercase tracking-[0.18em] text-zinc-600 mb-2">Pasivos</h2>
             <div className="space-y-1.5">
               {(loans ?? []).map(l => (
-                <div key={l.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold truncate">{l.name}</p>
-                    <p className="text-[10px] text-zinc-500">
-                      {[l.lender, l.loan_type, `paga día ${l.payment_day}`].filter(Boolean).join(' · ')}
+                <div key={l.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold truncate">{l.name}</p>
+                      <p className="text-[10px] text-zinc-500">
+                        {[l.lender, l.loan_type, `paga día ${l.payment_day}`].filter(Boolean).join(' · ')}
+                      </p>
+                    </div>
+                    <p className="text-sm font-bold shrink-0">
+                      {l.currency_code === 'USD' ? '$' + Math.round(l.current_balance).toLocaleString('en-US') : fmtCRC(l.current_balance)}
                     </p>
                   </div>
-                  <p className="text-sm font-bold shrink-0">
-                    {l.currency_code === 'USD' ? '$' + Math.round(l.current_balance).toLocaleString('en-US') : fmtCRC(l.current_balance)}
-                  </p>
+                  <AssetNote text={assetNote('loan', l.id)} />
                 </div>
               ))}
               {(liabilities ?? []).map(l => (
-                <div key={l.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold truncate">{l.name}</p>
-                    <p className="text-[10px] text-zinc-500">{l.liability_type}</p>
+                <div key={l.name} className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold truncate">{l.name}</p>
+                      <p className="text-[10px] text-zinc-500">{l.liability_type}</p>
+                    </div>
+                    <p className="text-sm font-bold shrink-0">{fmtCRC(l.current_balance)}</p>
                   </div>
-                  <p className="text-sm font-bold shrink-0">{fmtCRC(l.current_balance)}</p>
+                  <AssetNote text={assetNote('liability', l.id)} />
                 </div>
               ))}
             </div>

@@ -10,11 +10,13 @@ import {
   upsertEmergencyContact,
   deleteEmergencyContact,
 } from '@/app/actions/emergencyAccess'
-import { SECTION_KEYS, SECTION_LABELS, type EmergencySectionKey } from '@/lib/emergencyAccess'
+import { SECTION_KEYS, SECTION_LABELS, type EmergencySectionKey, type AssetKind } from '@/lib/emergencyAccess'
+import { AssetNotesManager } from './AssetNotesManager'
 
 type Section = { section_key: string; title: string; body: string }
 type LogRow = { occurred_at: string; success: boolean }
 type Contact = { id: string; name: string; role: string; phone: string; notes: string | null }
+type AssetGroup = { kind: AssetKind; label: string; items: { id: string; name: string; meta?: string; instructions: string }[] }
 
 type Status = {
   configured: boolean
@@ -24,6 +26,7 @@ type Status = {
   sections: Section[]
   log: LogRow[]
   contacts: Contact[]
+  assetGroups: AssetGroup[]
 }
 
 function fmtDate(s: string | null) {
@@ -277,6 +280,13 @@ export function EmergencyAccessManager({ initial }: { initial: Status }) {
           </button>
         </div>
       ))}
+
+      {status.assetGroups.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-[9px] font-black uppercase tracking-[0.14em] text-zinc-500">Instrucciones por activo</p>
+          <AssetNotesManager groups={status.assetGroups} />
+        </div>
+      )}
 
       <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-4 space-y-2">
         <div className="flex items-center justify-between">

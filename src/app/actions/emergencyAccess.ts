@@ -5,6 +5,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { cookies, headers } from 'next/headers'
 import { revalidatePath } from 'next/cache'
 import QRCode from 'qrcode'
+import Anthropic from '@anthropic-ai/sdk'
 import {
   generateEmergencyToken,
   generateEmergencyPin,
@@ -15,7 +16,10 @@ import {
   EMERGENCY_MAX_ATTEMPTS,
   EMERGENCY_LOCK_MS,
   SECTION_KEYS,
+  ASSET_KINDS,
+  ASSET_KIND_LABELS,
   type EmergencySectionKey,
+  type AssetKind,
 } from '@/lib/emergencyAccess'
 
 function baseUrl() {
@@ -31,12 +35,41 @@ export async function getEmergencyAccessStatus() {
   if (!user) return { error: 'No autenticado' as const }
 
   const admin = createAdminClient()
-  const [{ data: access }, { data: sections }, { data: log }, { data: contacts }] = await Promise.all([
+  const [
+    { data: access }, { data: sections }, { data: log }, { data: contacts },
+    { data: envelopes }, { data: buckets }, { data: accounts }, { data: assets }, { data: loans }, { data: liabilities },
+    { data: notes },
+  ] = await Promise.all([
     admin.from('emergency_access').select('token, created_at, rotated_at').eq('user_id', user.id).maybeSingle(),
     admin.from('emergency_sections').select('section_key, title, body, sort_order').eq('user_id', user.id),
     admin.from('emergency_access_log').select('occurred_at, success').eq('user_id', user.id).order('occurred_at', { ascending: false }).limit(20),
     admin.from('emergency_contacts').select('id, name, role, phone, notes, sort_order').eq('user_id', user.id).order('sort_order'),
+    admin.from('savings_envelopes').select('id, name, custodio').eq('user_id', user.id).eq('is_active', true).order('sort_order'),
+    admin.from('user_investment_buckets').select('id, name').eq('user_id', user.id).eq('is_active', true).order('sort_order'),
+    admin.from('financial_accounts').select('id, name').eq('user_id', user.id).eq('is_active', true).order('name'),
+    admin.from('assets').select('id, name').eq('user_id', user.id).eq('is_active', true).order('sort_order'),
+    admin.from('loans').select('id, name').eq('user_id', user.id).eq('is_active', true).order('sort_order'),
+    admin.from('liabilities').select('id, name').eq('user_id', user.id).eq('is_active', true),
+    admin.from('emergency_asset_notes').select('asset_kind, asset_id, instructions').eq('user_id', user.id),
   ])
+
+  const notesByKey = new Map((notes ?? []).map(n => [`${n.asset_kind}:${n.asset_id}`, n.instructions]))
+  const itemsByKind: Record<AssetKind, { id: string; name: string; meta?: string }[]> = {
+    envelope: (envelopes ?? []).map(e => ({ id: e.id, name: e.name, meta: e.custodio })),
+    bucket: (buckets ?? []).map(b => ({ id: b.id, name: b.name })),
+    account: (accounts ?? []).map(a => ({ id: a.id, name: a.name })),
+    asset: (assets ?? []).map(a => ({ id: a.id, name: a.name })),
+    loan: (loans ?? []).map(l => ({ id: l.id, name: l.name })),
+    liability: (liabilities ?? []).map(l => ({ id: l.id, name: l.name })),
+  }
+  const assetGroups = ASSET_KINDS.map(kind => ({
+    kind,
+    label: ASSET_KIND_LABELS[kind],
+    items: itemsByKind[kind].map(item => ({
+      ...item,
+      instructions: notesByKey.get(`${kind}:${item.id}`) ?? '',
+    })),
+  })).filter(g => g.items.length > 0)
 
   return {
     configured: !!access,
@@ -46,6 +79,7 @@ export async function getEmergencyAccessStatus() {
     sections: sections ?? [],
     log: log ?? [],
     contacts: contacts ?? [],
+    assetGroups,
   }
 }
 
@@ -161,6 +195,72 @@ export async function deleteEmergencyContact(id: string) {
 
 export async function generateQrDataUrl(url: string): Promise<string> {
   return QRCode.toDataURL(url, { margin: 2, width: 480, color: { dark: '#080c08', light: '#ffffff' } })
+}
+
+export async function saveAssetInstructions(kind: AssetKind, assetId: string, instructions: string) {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'No autenticado' }
+
+  const admin = createAdminClient()
+  const { error } = await admin.from('emergency_asset_notes').upsert({
+    user_id: user.id,
+    asset_kind: kind,
+    asset_id: assetId,
+    instructions,
+    updated_at: new Date().toISOString(),
+  }, { onConflict: 'user_id,asset_kind,asset_id' })
+
+  if (error) return { error: error.message }
+  revalidatePath('/configuracion')
+}
+
+const ENHANCE_SYSTEM_PROMPT = `Ayudás a alguien a escribir instrucciones de "acceso de emergencia" para que su familia
+(sin conocimiento financiero) sepa qué hacer con un activo específico si a esa persona le pasa algo.
+
+Recibís el tipo de activo, su nombre, y un borrador de instrucciones que la persona ya escribió. Tu trabajo:
+
+- Reescribir y ordenar el borrador para que sea más claro y completo (pasos numerados si aplica, tono calmado y directo).
+- NUNCA inventés datos nuevos: ni nombres de personas, ni teléfonos, ni bancos, ni ubicaciones, ni procedimientos
+  específicos que el usuario no haya mencionado. Si falta información para completar un paso, señalalo entre
+  corchetes, ej: "[Agregar: nombre del banco donde está la cuenta de respaldo]" — nunca lo inventes.
+- Si el borrador contiene algo que parece una clave privada, seed phrase o contraseña, dejalo exactamente igual
+  (no lo repitas, no lo reformules, no lo muevas) pero agregá al final una advertencia en mayúsculas diciendo que
+  ese dato no debería estar escrito ahí.
+- Respondé SOLO con el texto final en markdown simple (negritas, listas) — sin saludos, explicaciones, ni texto
+  antes o después del resultado.`
+
+export async function enhanceAssetInstructions(
+  kind: AssetKind,
+  name: string,
+  draft: string,
+): Promise<{ text: string } | { error: string }> {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'No autenticado' }
+
+  if (!draft.trim()) return { error: 'Escribí al menos una idea antes de mejorar con IA.' }
+
+  const apiKey = process.env.ANTHROPIC_API_KEY
+  if (!apiKey) return { error: 'IA no configurada (falta ANTHROPIC_API_KEY).' }
+
+  const client = new Anthropic({ apiKey })
+  try {
+    const msg = await client.messages.create({
+      model: 'claude-sonnet-4-6',
+      max_tokens: 1024,
+      system: ENHANCE_SYSTEM_PROMPT,
+      messages: [{
+        role: 'user',
+        content: `Tipo de activo: ${ASSET_KIND_LABELS[kind]}\nNombre: ${name}\n\nBorrador:\n${draft}`,
+      }],
+    })
+    const text = msg.content[0]?.type === 'text' ? msg.content[0].text.trim() : ''
+    if (!text) return { error: 'La IA no devolvió texto. Intentá de nuevo.' }
+    return { text }
+  } catch {
+    return { error: 'No se pudo generar el texto. Intentá de nuevo en un momento.' }
+  }
 }
 
 // ── Public (no Supabase session — called from /emergencia/[token]) ────────

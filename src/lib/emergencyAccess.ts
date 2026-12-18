@@ -14,6 +14,17 @@ export const SECTION_LABELS: Record<EmergencySectionKey, string> = {
   procedimientos: 'Procedimientos',
 }
 
+export type AssetKind = 'envelope' | 'bucket' | 'account' | 'asset' | 'loan' | 'liability'
+export const ASSET_KINDS: AssetKind[] = ['envelope', 'bucket', 'account', 'asset', 'loan', 'liability']
+export const ASSET_KIND_LABELS: Record<AssetKind, string> = {
+  envelope: 'Liquidez — sobres',
+  bucket: 'Inversiones',
+  account: 'Cuentas',
+  asset: 'Activos ilíquidos',
+  loan: 'Préstamos',
+  liability: 'Otras deudas',
+}
+
 export const EMERGENCY_SESSION_COOKIE = 'ea_session'
 export const EMERGENCY_SESSION_TTL_MS = 12 * 60 * 60 * 1000 // 12h — long enough for one visit, short enough not to stay open forever on a shared device
 export const EMERGENCY_MAX_ATTEMPTS = 5

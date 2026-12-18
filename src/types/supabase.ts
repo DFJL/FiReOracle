@@ -1105,6 +1105,34 @@ export type Database = {
         }
         Relationships: []
       }
+      emergency_asset_notes: {
+        Row: {
+          asset_id: string
+          asset_kind: string
+          id: string
+          instructions: string
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          asset_id: string
+          asset_kind: string
+          id?: string
+          instructions?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          asset_id?: string
+          asset_kind?: string
+          id?: string
+          instructions?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       emergency_contacts: {
         Row: {
           created_at: string
