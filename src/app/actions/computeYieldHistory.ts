@@ -4,6 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createClient as createSupabaseClient } from '@supabase/supabase-js'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { fetchExchangeRate } from '@/lib/exchange-rate'
+import { classifyBucketTx, type BucketDef, type BucketTxRow } from '@/lib/bucketBalance'
 import { revalidatePath } from 'next/cache'
 
 function createCryptoAdminClient() {
@@ -27,17 +28,21 @@ type Bucket = {
   bucket_type: string
   vendors: string[] | null
   concept_map: ConceptMap | null
+  baseline_date: string | null
+  baseline_value_crc: number | null
 }
 
 type Transaction = {
   vendor: string | null
   concept: string | null
+  category_code: string | null
   movement_type: string | null
   expense_group: string | null
   is_settlement: boolean
   is_passive_income: boolean
   amount: number | null
   date: string | null
+  investment_bucket_id: string | null
 }
 
 type MonthlyAccumulator = {
@@ -71,24 +76,19 @@ function toYearMonth(date: string): string {
   return date.slice(0, 7) + '-01'
 }
 
-// Strips stray punctuation (typos like a trailing backtick/quote) and collapses
-// whitespace so "TRANSCOMER`" still matches the bucket's "TRANSCOMER" vendor.
-function normalizeVendor(v: string): string {
-  return v.toLowerCase().replace(/[^a-z0-9áéíóúñ ]/g, '').trim().replace(/\s+/g, ' ')
-}
-
-function matchesVendor(vendor: string | null, vendors: string[]): boolean {
-  if (!vendor) return false
-  const norm = normalizeVendor(vendor)
-  return vendors.some((v) => normalizeVendor(v) === norm)
-}
-
-function matchesConcept(concept: string | null, concepts: string[]): boolean {
-  if (!concept) return false
-  const lower = concept.toLowerCase()
-  return concepts.some((c) => c.toLowerCase() === lower)
-}
-
+// Replays a vendor_based/concept_based bucket's transactions month by month
+// using @/lib/bucketBalance's classifyBucketTx — the same classification
+// patrimonio/progreso/inversiones/netWorthTotals/dailyFacts already use as
+// the single source of truth for "what is this transaction to this bucket."
+// This function used to carry its own hand-rolled copy of that classification
+// (matchesVendor/matchesConcept + its own if/else chain), which had quietly
+// drifted from it: no baseline_date/baseline_value_crc support (a bucket's
+// pre-baseline history would still count here even though every other
+// consumer ignores it), and no case for a direct expense billed straight to
+// the bucket (e.g. a debit-card purchase) — silently skipped instead of
+// reducing the balance. Exactly the bug class progreso/page.tsx had and
+// fixed by switching to the shared helper; this was the one caller still on
+// the old copy.
 function computeYieldRows(
   bucket: Bucket,
   transactions: Transaction[],
@@ -98,76 +98,69 @@ function computeYieldRows(
 ): YieldRow[] {
   if (bucket.bucket_type === 'snapshot_based') return []
 
+  const def: BucketDef = {
+    id: bucket.id,
+    name: bucket.name,
+    bucket_type: bucket.bucket_type,
+    vendors: bucket.vendors,
+    concept_map: bucket.concept_map,
+    baseline_date: bucket.baseline_date,
+    baseline_value_crc: bucket.baseline_value_crc,
+  }
+  const baselineDate = bucket.baseline_date ?? null
+
   // Group transactions by year-month
   const byMonth = new Map<string, MonthlyAccumulator>()
 
   for (const tx of transactions) {
     if (!tx.date || tx.amount == null) continue
+    if (baselineDate && tx.date <= baselineDate) continue
 
     const ym = toYearMonth(tx.date)
     // Skip the current (partial) month
     if (ym >= currentYearMonth) continue
 
+    const kind = classifyBucketTx(def, tx as BucketTxRow)
+    if (!kind) continue
+
     let isIncome = false
     let isDelta = false
     let sign = 1 // positive = increases balance
 
-    if (bucket.bucket_type === 'vendor_based') {
-      const vendors = bucket.vendors ?? []
-      if (!matchesVendor(tx.vendor, vendors)) continue
-
-      if (tx.is_passive_income && (tx.movement_type === 'income' || tx.movement_type == null)) {
-        // Passive income: yield for the month, whether it landed as cash
-        // (movement_type 'income') or stayed compounding/reinvested in the
-        // fund (movement_type null) — same distinction isRealizedPassiveIncome
-        // in progreso/page.tsx already makes. Requiring movement_type ===
-        // 'income' here meant a vendor_based bucket whose rendimientos are
-        // always reinvested (TRANSCOMER: 69 rendimiento rows, all null,
-        // ₡6.4M total) never had a single month with income_crc > 0 below,
-        // so it silently never appeared in "Rendimiento por Instrumento" at
-        // all — the same bug class as IBKR's missing snapshot yield.
+    switch (kind) {
+      case 'rendimiento':
+      case 'valorizacion':
+        // Both count as yield for the month, whether it landed as cash
+        // (rendimiento) or stayed compounding/reinvested in the fund
+        // (valorizacion) — same distinction isRealizedPassiveIncome in
+        // progreso/page.tsx already makes. A vendor_based bucket whose
+        // rendimientos are always reinvested (TRANSCOMER: 69 rendimiento
+        // rows, all movement_type null, ₡6.4M total) needs valorizacion
+        // counted here too, or it never has a month with income_crc > 0 —
+        // the same bug class as IBKR's missing snapshot yield.
         isIncome = true
         isDelta = true
         sign = 1
-      } else if (
-        tx.expense_group === 'objetivos_financieros' &&
-        !tx.is_settlement
-      ) {
-        // Deposit: increases balance
+        break
+      case 'deposit':
         isDelta = true
         sign = 1
-      } else if (tx.is_settlement) {
-        // Liquidacion: decreases balance
+        break
+      case 'liquidacion':
         isDelta = true
         sign = -1
-      } else {
-        continue
-      }
-    } else if (bucket.bucket_type === 'concept_based') {
-      const cm = bucket.concept_map
-      if (!cm) continue
-
-      if (matchesConcept(tx.concept, cm.rendimientosConcepts)) {
-        // Income: yield for the month
-        isIncome = true
-        isDelta = true
-        sign = 1
-      } else if (
-        matchesConcept(tx.concept, cm.depositConcepts) ||
-        matchesConcept(tx.concept, cm.valorizacionConcepts)
-      ) {
-        // Deposit / valuation: increases balance
-        isDelta = true
-        sign = 1
-      } else if (matchesConcept(tx.concept, cm.liquidacionConcepts)) {
-        // Liquidacion: decreases balance
+        break
+      case 'gasto_directo':
+        // A regular expense billed straight to the bucket (e.g. a crypto
+        // debit card purchase) — leaves the bucket same as a liquidación.
         isDelta = true
         sign = -1
-      } else {
+        break
+      default:
+        // 'perdida' (vendor_based mark-to-market loss) is tracked elsewhere
+        // but deliberately not applied to the balance here, matching
+        // computeBucketTotals' own formula.
         continue
-      }
-    } else {
-      continue
     }
 
     const acc = byMonth.get(ym) ?? { income_crc: 0, delta_crc: 0 }
@@ -184,7 +177,7 @@ function computeYieldRows(
 
   const sortedMonths = Array.from(byMonth.keys()).sort()
   const rows: YieldRow[] = []
-  let balance = 0
+  let balance = bucket.baseline_value_crc ?? 0
 
   for (const ym of sortedMonths) {
     const { income_crc, delta_crc } = byMonth.get(ym)!
@@ -429,7 +422,7 @@ export async function computeYieldHistory(): Promise<{
   // 1. Fetch active buckets
   const { data: bucketsRaw, error: bucketsErr } = await admin
     .from('user_investment_buckets')
-    .select('id, name, bucket_type, vendors, concept_map')
+    .select('id, name, bucket_type, vendors, concept_map, baseline_date, baseline_value_crc')
     .eq('user_id', user.id)
     .eq('is_active', true)
 
@@ -442,7 +435,7 @@ export async function computeYieldHistory(): Promise<{
   const { data: txRaw, error: txErr } = await admin
     .from('transactions')
     .select(
-      'vendor, concept, movement_type, expense_group, is_settlement, is_passive_income, amount, date',
+      'vendor, concept, category_code, movement_type, expense_group, is_settlement, is_passive_income, amount, date, investment_bucket_id',
     )
     .eq('user_id', user.id)
     .not('date', 'is', null)

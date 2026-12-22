@@ -29,6 +29,10 @@ type Props = {
 
 const REAL_ESTATE_COLOR = '#b45309'
 
+// Sentinel for rangeMonths — "year to date" has no fixed month count, so it
+// can't share the plain-integer "N months back" meaning the other options use.
+const YTD = -1
+
 const INSTRUMENT_COLORS: [string, string][] = [
   ['transcomer', '#a3e635'],
   ['dominion',   '#22d3ee'],
@@ -60,7 +64,9 @@ export function PortfolioYield({ rows, exchangeRate, rentalAssets }: Props) {
   const now = new Date()
   const cutoff = rangeMonths === 0
     ? '2000-01-01'
-    : new Date(now.getFullYear(), now.getMonth() - rangeMonths, 1).toISOString().slice(0, 10)
+    : rangeMonths === YTD
+      ? `${now.getFullYear()}-01-01`
+      : new Date(now.getFullYear(), now.getMonth() - rangeMonths, 1).toISOString().slice(0, 10)
 
   const filtered = rows.filter(r => r.year_month >= cutoff)
   const months   = [...new Set(filtered.map(r => r.year_month))].sort()
@@ -72,7 +78,7 @@ export function PortfolioYield({ rows, exchangeRate, rentalAssets }: Props) {
     lookup[r.product_name][r.year_month] = r.yield_pct
   }
 
-  const rangeLabel = rangeMonths === 0 ? 'todo' : `${rangeMonths}m`
+  const rangeLabel = rangeMonths === 0 ? 'todo' : rangeMonths === YTD ? 'YTD' : `${rangeMonths}m`
 
   // A single month of history is too little to multiply by 12 — a bucket
   // with a gap in its snapshot history (e.g. one missing monthly balance)
@@ -233,7 +239,7 @@ export function PortfolioYield({ rows, exchangeRate, rentalAssets }: Props) {
         <div className="flex items-center gap-2 flex-wrap">
           {/* Range selector */}
           <div className="flex items-center gap-0.5 bg-white/[0.04] rounded-lg p-0.5 border border-white/[0.06]">
-            {([{ l: '3m', v: 3 }, { l: '6m', v: 6 }, { l: '12m', v: 12 }, { l: '24m', v: 24 }, { l: 'Todo', v: 0 }]).map(r => (
+            {([{ l: '3m', v: 3 }, { l: '6m', v: 6 }, { l: 'YTD', v: YTD }, { l: '12m', v: 12 }, { l: '24m', v: 24 }, { l: 'Todo', v: 0 }]).map(r => (
               <button key={r.l} onClick={() => setRangeMonths(r.v)}
                 className={`px-2.5 py-0.5 rounded-md text-[9px] font-black tracking-wider transition-all ${
                   rangeMonths === r.v ? 'bg-white/[0.10] text-zinc-200' : 'text-zinc-500 hover:text-zinc-300'

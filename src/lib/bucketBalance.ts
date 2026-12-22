@@ -135,7 +135,12 @@ export function classifyBucketTx(def: BucketDef, tx: BucketTxRow): BucketTxKind 
     if (tx.investment_bucket_id === def.id) {
       if (tx.movement_type === 'income' && tx.is_settlement)                      return 'liquidacion'
       if (tx.expense_group === 'objetivos_financieros' && !tx.is_settlement)      return 'deposit'
-      if (tx.is_passive_income && tx.movement_type === 'income')                  return 'rendimiento'
+      // Mirrors computeBucketTotals' own investment_bucket_id-tagged branch:
+      // an APPRECIATION-coded passive-income row is an unrealized valuation
+      // change, not realized rendimiento, even though both add to balance
+      // the same way — this was drifting from computeBucketTotals until now.
+      if (tx.is_passive_income && tx.movement_type === 'income')
+        return tx.category_code === 'APPRECIATION' ? 'valorizacion' : 'rendimiento'
       if (tx.is_passive_income)                                                   return 'valorizacion'
       if (tx.movement_type === 'income')                                          return 'rendimiento'
       if (tx.movement_type === 'expense')                                         return 'gasto_directo'
