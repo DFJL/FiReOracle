@@ -44,7 +44,7 @@ export default async function InversionesPage() {
   ] = await Promise.all([
     admin
       .from('user_investment_buckets')
-      .select('id, bucket_type, name, industry, color, vendors, concept_map, account_id, sort_order, baseline_date, baseline_value_crc, portfolio_model_category')
+      .select('id, bucket_type, name, industry, color, vendors, concept_map, account_id, sort_order, baseline_date, baseline_value_crc, portfolio_model_category, liquidity_tier')
       .eq('user_id', user.id)
       .eq('is_active', true)
       .order('sort_order'),
@@ -829,6 +829,7 @@ export default async function InversionesPage() {
               }))}
               exchangeRate={exchangeRate}
               rentalAssets={rentalAssets.map(a => ({ name: a.name, equityCrc: a.equityCrc, cashOnCash: a.cashOnCash }))}
+              lockedProductNames={(bucketRows ?? []).filter(b => b.liquidity_tier === 'locked').map(b => b.name as string)}
             />
           </>
         }

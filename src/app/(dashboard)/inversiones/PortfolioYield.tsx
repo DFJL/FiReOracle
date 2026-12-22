@@ -25,6 +25,13 @@ type Props = {
   rows: YieldRow[]
   exchangeRate: ExchangeRate
   rentalAssets: RentalAssetSummary[]
+  // Buckets with liquidity_tier === 'locked' (ROP & FCL, Pensión Voluntaria) —
+  // forced pension contributions that are real money and real return, but
+  // not capital you can act on, so blending them into "¿está funcionando mi
+  // portafolio?" unconditionally can overstate how much of that return is
+  // actually yours to move. Toggleable, default on (they're still part of
+  // your net worth), same pattern as the real-estate toggle below.
+  lockedProductNames?: string[]
 }
 
 const REAL_ESTATE_COLOR = '#b45309'
@@ -50,16 +57,18 @@ function instrumentColor(name: string) {
   return '#818cf8'
 }
 
-export function PortfolioYield({ rows, exchangeRate, rentalAssets }: Props) {
+export function PortfolioYield({ rows, exchangeRate, rentalAssets, lockedProductNames = [] }: Props) {
   const { currency } = useCurrency()
   const [rangeMonths, setRangeMonths]   = useState<number>(24)
   const [includeRealEstate, setIncludeRealEstate] = useState(true)
+  const [includeLocked, setIncludeLocked] = useState(true)
   const [hoverIdx, setHoverIdx]         = useState<number | null>(null)
   const [recalcMsg, setRecalcMsg]       = useState<string | null>(null)
   const [isPending, startTransition]    = useTransition()
   const svgRef = useRef<SVGSVGElement>(null)
 
   const liveRate = exchangeRate.sell
+  const lockedNames = new Set(lockedProductNames)
 
   const now = new Date()
   const cutoff = rangeMonths === 0
@@ -68,7 +77,8 @@ export function PortfolioYield({ rows, exchangeRate, rentalAssets }: Props) {
       ? `${now.getFullYear()}-01-01`
       : new Date(now.getFullYear(), now.getMonth() - rangeMonths, 1).toISOString().slice(0, 10)
 
-  const filtered = rows.filter(r => r.year_month >= cutoff)
+  const visibleRows = includeLocked ? rows : rows.filter(r => !lockedNames.has(r.product_name))
+  const filtered = visibleRows.filter(r => r.year_month >= cutoff)
   const months   = [...new Set(filtered.map(r => r.year_month))].sort()
 
   // Per-product lookup for chart: product → month → yield_pct
@@ -259,6 +269,18 @@ export function PortfolioYield({ rows, exchangeRate, rentalAssets }: Props) {
             </div>
           )}
 
+          {/* Locked/pension toggle */}
+          {lockedProductNames.length > 0 && (
+            <div className="flex items-center gap-0.5 bg-white/[0.04] rounded-lg p-0.5 border border-white/[0.06]">
+              {([{ l: 'Con bloqueados', v: true }, { l: 'Sin bloqueados', v: false }]).map(o => (
+                <button key={o.l} onClick={() => setIncludeLocked(o.v)}
+                  className={`px-2 py-0.5 rounded-md text-[9px] font-black tracking-wide transition-all ${
+                    includeLocked === o.v ? 'bg-white/[0.10] text-zinc-200' : 'text-zinc-500 hover:text-zinc-300'
+                  }`}>{o.l}</button>
+              ))}
+            </div>
+          )}
+
           {/* Recalculate button */}
           <button
             onClick={handleRecalculate}
@@ -339,7 +361,9 @@ export function PortfolioYield({ rows, exchangeRate, rentalAssets }: Props) {
               return (
                 <div key={s.name} className="flex items-center gap-2"
                   title={`${shortName}: ${s.ann >= 0 ? '+' : ''}${s.ann.toFixed(2)}% anualizado (${rangeLabel})`}>
-                  <span className="text-[9px] text-zinc-400 w-24 truncate shrink-0">{shortName}</span>
+                  <span className="text-[9px] text-zinc-400 w-24 truncate shrink-0">
+                    {shortName}{lockedNames.has(s.name) ? ' 🔒' : ''}
+                  </span>
                   <div className="flex-1 h-3 bg-black/20 rounded-full overflow-hidden">
                     <div className="h-full rounded-full transition-all" style={{ width: `${Math.max(widthPct, 2)}%`, background: color }} />
                   </div>
@@ -363,7 +387,7 @@ export function PortfolioYield({ rows, exchangeRate, rentalAssets }: Props) {
               <div className="flex items-center gap-1.5 mb-2">
                 <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: color }} />
                 <p className="text-[9px] font-black text-zinc-400 truncate leading-tight" title={s.name}>
-                  {shortName}
+                  {shortName}{lockedNames.has(s.name) ? ' 🔒' : ''}
                 </p>
               </div>
               <p className="text-xl font-black leading-none" style={{ color }}>
