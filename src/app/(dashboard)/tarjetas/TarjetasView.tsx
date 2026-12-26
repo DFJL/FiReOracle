@@ -1100,9 +1100,6 @@ function SobrePayGroup({
           <button onClick={() => setExpanded(e => !e)} className="flex items-center gap-1 text-left">
             {expanded ? <ChevronUp size={10} className="text-zinc-500 shrink-0" /> : <ChevronDown size={10} className="text-zinc-500 shrink-0" />}
             <span className="text-[10px] font-bold text-zinc-300">{group.envelopeName ?? '💭 Sin sobre sugerido'}</span>
-            {group.statementLabel && (
-              <span className="text-[9px] text-zinc-500 ml-1.5 px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/[0.08]">{group.statementLabel}</span>
-            )}
             <span className="text-[9px] text-zinc-600 ml-1.5">
               {group.currency === 'USD' ? '$ Dólares' : '₡ Colones'} · {group.charges.length} cargo{group.charges.length !== 1 ? 's' : ''}
             </span>
@@ -1282,6 +1279,13 @@ function SobrePayGroup({
   )
 }
 
+// Two grouping levels: statement_label (the corte a charge belongs to —
+// null is everything not run through the statement-review flow, which in
+// practice is always the older/already-cut corte, since a charge only gets
+// labeled with the NEXT corte's name once it's past the previous cutoff)
+// comes first, then sobre+moneda within it. Without the outer level, the
+// same sobre fragmented into one flat group per corte it had charges in —
+// e.g. "Liquido BAC" showing up twice, unrelated to each other.
 function PendingChargesTable({
   pending, leafEnvelopes, categories, aguinaldoOptions, selfLoanOptions, onChanged,
 }: {
@@ -1292,32 +1296,54 @@ function PendingChargesTable({
   selfLoanOptions: SelfLoanOption[]
   onChanged: () => void
 }) {
-  const groups: PendingGroup[] = []
-  const byKey = new Map<string, PendingGroup>()
+  const byLabel = new Map<string | null, CardCharge[]>()
   for (const c of pending) {
-    const currency: 'CRC' | 'USD' = c.currency_code === 'USD' ? 'USD' : 'CRC'
-    const key = `${c.suggested_envelope_id ?? 'none'}_${currency}_${c.statement_label ?? ''}`
-    let g = byKey.get(key)
-    if (!g) {
-      g = { key, envelopeId: c.suggested_envelope_id, envelopeName: c.suggested_envelope_name, statementLabel: c.statement_label, currency, charges: [] }
-      byKey.set(key, g)
-      groups.push(g)
-    }
-    g.charges.push(c)
+    const label = c.statement_label ?? null
+    const arr = byLabel.get(label)
+    if (arr) arr.push(c); else byLabel.set(label, [c])
   }
-  groups.sort((a, b) => (a.envelopeName ?? '￿').localeCompare(b.envelopeName ?? '￿')
-    || (a.statementLabel ?? '￿').localeCompare(b.statementLabel ?? '￿')
-    || a.currency.localeCompare(b.currency))
+  const labels = [...byLabel.keys()].sort((a, b) => {
+    if (a === b) return 0
+    if (a === null) return -1
+    if (b === null) return 1
+    return a.localeCompare(b)
+  })
 
   return (
-    <div className="rounded-xl border border-white/[0.06] overflow-x-auto">
-      <table className="w-full">
-        <tbody>
-          {groups.map(g => (
-            <SobrePayGroup key={g.key} group={g} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} selfLoanOptions={selfLoanOptions} onChanged={onChanged} />
-          ))}
-        </tbody>
-      </table>
+    <div className="space-y-3">
+      {labels.map(label => {
+        const charges = byLabel.get(label)!
+        const groups: PendingGroup[] = []
+        const byKey = new Map<string, PendingGroup>()
+        for (const c of charges) {
+          const currency: 'CRC' | 'USD' = c.currency_code === 'USD' ? 'USD' : 'CRC'
+          const key = `${c.suggested_envelope_id ?? 'none'}_${currency}`
+          let g = byKey.get(key)
+          if (!g) {
+            g = { key, envelopeId: c.suggested_envelope_id, envelopeName: c.suggested_envelope_name, statementLabel: label, currency, charges: [] }
+            byKey.set(key, g)
+            groups.push(g)
+          }
+          g.charges.push(c)
+        }
+        groups.sort((a, b) => (a.envelopeName ?? '￿').localeCompare(b.envelopeName ?? '￿') || a.currency.localeCompare(b.currency))
+
+        return (
+          <div key={label ?? '__sin_corte__'} className="rounded-xl border border-white/[0.06] overflow-x-auto">
+            <div className="px-3 py-1.5 bg-white/[0.05] border-b border-white/[0.06] flex items-center gap-2">
+              <span className="text-[10px] font-black text-zinc-200 uppercase tracking-wide">{label ?? 'Sin corte asignado'}</span>
+              <span className="text-[9px] text-zinc-600">{charges.length} cargo{charges.length !== 1 ? 's' : ''}</span>
+            </div>
+            <table className="w-full">
+              <tbody>
+                {groups.map(g => (
+                  <SobrePayGroup key={g.key} group={g} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} selfLoanOptions={selfLoanOptions} onChanged={onChanged} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      })}
     </div>
   )
 }
