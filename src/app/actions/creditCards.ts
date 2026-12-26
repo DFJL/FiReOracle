@@ -221,6 +221,7 @@ export type UpdateChargeClassificationInput = {
   category_code?: string | null              // '' / null clears it
   suggested_envelope_id?: string | null       // '' / null clears it
   aguinaldo_allocation_id?: string | null     // '' / null removes the bitácora link entirely
+  statement_label?: string | null            // '' / null clears it — which corte this charge belongs to
 }
 
 // Fixes a charge's category/sobre-sugerido/aguinaldo tag after the fact —
@@ -241,10 +242,11 @@ export async function updateChargeClassification(input: UpdateChargeClassificati
     .maybeSingle()
   if (!tx) return { error: 'Transacción no encontrada' }
 
-  if (input.category_code !== undefined || input.suggested_envelope_id !== undefined) {
-    const patch: { category_code?: string | null; suggested_envelope_id?: string | null } = {}
+  if (input.category_code !== undefined || input.suggested_envelope_id !== undefined || input.statement_label !== undefined) {
+    const patch: { category_code?: string | null; suggested_envelope_id?: string | null; statement_label?: string | null } = {}
     if (input.category_code !== undefined) patch.category_code = input.category_code || null
     if (input.suggested_envelope_id !== undefined) patch.suggested_envelope_id = input.suggested_envelope_id || null
+    if (input.statement_label !== undefined) patch.statement_label = input.statement_label || null
     const { error } = await admin.from('transactions').update(patch as never).eq('id', input.id).eq('user_id', user.id)
     if (error) return { error: error.message }
   }
@@ -282,11 +284,12 @@ export type UpdateChargeClassificationBatchInput = {
   ids: string[]
   category_code?: string | null
   suggested_envelope_id?: string | null
+  statement_label?: string | null
 }
 
 // Bulk version of updateChargeClassification for the checkbox-selection
-// toolbar in /tarjetas — assigns the same categoría and/or sobre sugerido to
-// every selected charge in one go. Deliberately excludes aguinaldo_allocation_id:
+// toolbar in /tarjetas — assigns the same categoría, sobre sugerido y/o corte
+// to every selected charge in one go. Deliberately excludes aguinaldo_allocation_id:
 // that link is charge-specific (year/amount matching), so it stays a
 // per-charge edit via ChargeClassificationEditor instead.
 export async function updateChargeClassificationBatch(
@@ -298,12 +301,34 @@ export async function updateChargeClassificationBatch(
       id,
       category_code: input.category_code,
       suggested_envelope_id: input.suggested_envelope_id,
+      statement_label: input.statement_label,
     })
     if (res.error) return { error: res.error, updated }
     updated++
   }
   revalidatePath('/tarjetas')
   return { error: null, updated }
+}
+
+// Lets the user set/clear the day of the month a card's corte closes on, so
+// the app can suggest which corte a charge belongs to from its date alone
+// (computeStatementLabel) instead of relying only on the AI-detected label
+// from a statement import.
+export async function updateCardStatementCutoffDay(accountId: string, day: number | null): Promise<{ error: string | null }> {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'No autenticado' }
+  if (day !== null && (day < 1 || day > 28)) return { error: 'Día inválido (1-28)' }
+
+  const admin = createAdminClient()
+  const { error } = await admin.from('financial_accounts')
+    .update({ statement_cutoff_day: day })
+    .eq('id', accountId)
+    .eq('user_id', user.id)
+  if (error) return { error: error.message }
+
+  revalidatePath('/tarjetas')
+  return { error: null }
 }
 
 // Lets the user correct the tipo de cambio used for one or more USD charges

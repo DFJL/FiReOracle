@@ -7,11 +7,13 @@ import { Section } from '@/components/ui/Section'
 import {
   addCreditCardCharge, addCreditCardChargesBulk, deleteCreditCardCharge, payCreditCardChargesBatch, payCreditCardChargesSmart,
   getImportDraft, saveImportDraft, deleteImportDraft, updateChargeClassification, updateChargeClassificationBatch, updateChargeExchangeRate,
+  updateCardStatementCutoffDay,
   payCreditCardChargeWithNewLoan, payCreditCardChargeWithExistingLoan,
   type AddCreditCardChargeInput, type AddCreditCardChargeResult, type ImportDraftRow,
 } from '@/app/actions/creditCards'
 import { updateTransactionEnvelopeLink, type DuplicateHit } from '@/app/actions/transactions'
 import { aguinaldoYearFor } from '@/lib/aguinaldoYear'
+import { computeStatementLabel } from '@/lib/statementLabel'
 import type { CardOverview, LeafEnvelope, CategoryOption, CardCharge, AguinaldoAllocationOption, SelfLoanOption } from './page'
 
 function fmtCRC(n: number) {
@@ -70,18 +72,20 @@ function computeSmartAllocation(charges: SmartAllocationCharge[], budget: number
 // fact — an AI-assisted import can mislabel a row, and re-running the whole
 // statement import just to fix one line would be worse than a quick edit.
 function ChargeClassificationEditor({
-  charge, categories, aguinaldoOptions, leafEnvelopes, onSaved, onCancel,
+  charge, categories, aguinaldoOptions, leafEnvelopes, cutoffDay, onSaved, onCancel,
 }: {
   charge: CardCharge
   categories: CategoryOption[]
   aguinaldoOptions: AguinaldoAllocationOption[]
   leafEnvelopes: LeafEnvelope[]
+  cutoffDay: number | null
   onSaved: () => void
   onCancel: () => void
 }) {
   const [categoryCode, setCategoryCode] = useState(charge.category_code ?? '')
   const [envelopeId, setEnvelopeId] = useState(charge.suggested_envelope_id ?? '')
   const [aguinaldoId, setAguinaldoId] = useState(charge.aguinaldo_allocation_id ?? '')
+  const [statementLabel, setStatementLabel] = useState(charge.statement_label ?? '')
   const [fxRate, setFxRate] = useState(charge.exchange_rate_used != null ? String(charge.exchange_rate_used) : '')
   const [isPending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
@@ -103,6 +107,7 @@ function ChargeClassificationEditor({
         category_code: categoryCode,
         suggested_envelope_id: envelopeId,
         aguinaldo_allocation_id: aguinaldoId || null,
+        statement_label: statementLabel,
       })
       if (res.error) { setError(res.error); return }
       if (canEditFx && newRate !== charge.exchange_rate_used) {
@@ -131,6 +136,16 @@ function ChargeClassificationEditor({
           {yearOptions.map(a => <option key={a.id} value={a.id}>🎁 {a.year} · {a.label}</option>)}
         </select>
       )}
+      <div className="flex gap-1.5">
+        <input value={statementLabel} onChange={e => setStatementLabel(e.target.value)} placeholder="Corte (ej. Enero 2027)" className={`${inp} flex-1`} />
+        {cutoffDay != null && (
+          <button type="button" onClick={() => setStatementLabel(computeStatementLabel(charge.date, cutoffDay))}
+            title={`Sugerir según fecha y corte del día ${cutoffDay}`}
+            className="px-2 rounded bg-white/[0.06] text-zinc-400 text-[9px] font-bold hover:text-[#a3e635] whitespace-nowrap">
+            Sugerir
+          </button>
+        )}
+      </div>
       {canEditFx && (
         <div>
           <p className="text-[8px] text-zinc-600 uppercase mb-0.5">Tipo de cambio</p>
@@ -949,13 +964,14 @@ function LoanPayForm({
 }
 
 function SobrePayGroup({
-  group, leafEnvelopes, categories, aguinaldoOptions, selfLoanOptions, onChanged,
+  group, leafEnvelopes, categories, aguinaldoOptions, selfLoanOptions, cutoffDay, onChanged,
 }: {
   group: PendingGroup
   leafEnvelopes: LeafEnvelope[]
   categories: CategoryOption[]
   aguinaldoOptions: AguinaldoAllocationOption[]
   selfLoanOptions: SelfLoanOption[]
+  cutoffDay: number | null
   onChanged: () => void
 }) {
   const [checked, setChecked] = useState<Set<string>>(new Set())
@@ -975,6 +991,7 @@ function SobrePayGroup({
   const [expanded, setExpanded] = useState(true)
   const [batchCategoryCode, setBatchCategoryCode] = useState('')
   const [batchEnvelopeId, setBatchEnvelopeId] = useState('')
+  const [batchStatementLabel, setBatchStatementLabel] = useState('')
   const [batchPending, startBatchTransition] = useTransition()
   const [batchError, setBatchError] = useState<string | null>(null)
   const allCheckRef = useRef<HTMLInputElement>(null)
@@ -1045,16 +1062,17 @@ function SobrePayGroup({
   // blank never clears it on the selected charges.
   function applyBatchEdit() {
     if (checkedCharges.length === 0) { setBatchError('Seleccioná al menos un cargo'); return }
-    if (!batchCategoryCode && !batchEnvelopeId) { setBatchError('Elegí categoría y/o sobre'); return }
+    if (!batchCategoryCode && !batchEnvelopeId && !batchStatementLabel) { setBatchError('Elegí categoría, sobre y/o corte'); return }
     setBatchError(null)
     startBatchTransition(async () => {
       const res = await updateChargeClassificationBatch({
         ids: checkedCharges.map(c => c.id),
         category_code: batchCategoryCode || undefined,
         suggested_envelope_id: batchEnvelopeId || undefined,
+        statement_label: batchStatementLabel || undefined,
       })
       if (res.error) { setBatchError(res.error); return }
-      setBatchCategoryCode(''); setBatchEnvelopeId('')
+      setBatchCategoryCode(''); setBatchEnvelopeId(''); setBatchStatementLabel('')
       onChanged()
     })
   }
@@ -1209,7 +1227,7 @@ function SobrePayGroup({
             <tr className="border-t border-white/[0.03]">
               <td colSpan={4} className="px-3 py-2">
                 <ChargeClassificationEditor
-                  charge={c} categories={categories} aguinaldoOptions={aguinaldoOptions} leafEnvelopes={leafEnvelopes}
+                  charge={c} categories={categories} aguinaldoOptions={aguinaldoOptions} leafEnvelopes={leafEnvelopes} cutoffDay={cutoffDay}
                   onSaved={() => { setEditingId(null); onChanged() }}
                   onCancel={() => setEditingId(null)}
                 />
@@ -1246,7 +1264,20 @@ function SobrePayGroup({
                   <option key={e.id} value={e.id}>{e.displayName}{e.custodio ? ` (${e.custodio})` : ''}</option>
                 ))}
               </select>
-              <button onClick={applyBatchEdit} disabled={batchPending || (!batchCategoryCode && !batchEnvelopeId)}
+              <input value={batchStatementLabel} onChange={e => setBatchStatementLabel(e.target.value)} placeholder="Corte…"
+                className="w-28 bg-white/[0.06] border border-white/[0.08] rounded px-2 py-1 text-[10px] text-zinc-300 focus:outline-none focus:border-[#a3e635]/40" />
+              {cutoffDay != null && (
+                <button type="button"
+                  onClick={() => {
+                    const earliest = checkedCharges.map(c => c.date).sort()[0]
+                    if (earliest) setBatchStatementLabel(computeStatementLabel(earliest, cutoffDay))
+                  }}
+                  title={`Sugerir según fecha y corte del día ${cutoffDay}`}
+                  className="px-2 py-1 rounded bg-white/[0.06] text-zinc-400 text-[9px] font-bold hover:text-[#a3e635] whitespace-nowrap">
+                  Sugerir
+                </button>
+              )}
+              <button onClick={applyBatchEdit} disabled={batchPending || (!batchCategoryCode && !batchEnvelopeId && !batchStatementLabel)}
                 className="px-3 py-1 rounded bg-[#a3e635]/15 text-[#a3e635] text-[10px] font-black disabled:opacity-50 transition-colors">
                 {batchPending ? '...' : 'Aplicar'}
               </button>
@@ -1286,41 +1317,62 @@ function SobrePayGroup({
 // comes first, then sobre+moneda within it. Without the outer level, the
 // same sobre fragmented into one flat group per corte it had charges in —
 // e.g. "Liquido BAC" showing up twice, unrelated to each other.
+// A charge with no explicit statement_label falls back to a date+cutoffDay
+// suggestion (when the card has one configured) instead of a single catch-all
+// "sin corte" bucket — so e.g. a BCT card cutting on the 10th still splits
+// its unlabeled December and January charges into their own groups.
+type StatementBucket = { label: string | null; suggested: boolean; charges: CardCharge[] }
+
+function bucketByStatement(charges: CardCharge[], cutoffDay: number | null): StatementBucket[] {
+  const byKey = new Map<string, StatementBucket>()
+  for (const c of charges) {
+    let label = c.statement_label ?? null
+    let suggested = false
+    if (!label && cutoffDay != null) {
+      label = computeStatementLabel(c.date, cutoffDay)
+      suggested = true
+    }
+    const key = label ?? '__sin_corte__'
+    let b = byKey.get(key)
+    if (!b) { b = { label, suggested, charges: [] }; byKey.set(key, b) }
+    b.charges.push(c)
+  }
+  return [...byKey.values()].sort((a, b) => {
+    if (a.label === b.label) return 0
+    if (a.label === null) return -1
+    if (b.label === null) return 1
+    return a.label.localeCompare(b.label)
+  })
+}
+
+// Two grouping levels: statement_label (the corte a charge belongs to) comes
+// first, then sobre+moneda within it. Without the outer level, the same
+// sobre fragmented into one flat group per corte it had charges in — e.g.
+// "Liquido BAC" showing up twice, unrelated to each other.
 function PendingChargesTable({
-  pending, leafEnvelopes, categories, aguinaldoOptions, selfLoanOptions, onChanged,
+  pending, leafEnvelopes, categories, aguinaldoOptions, selfLoanOptions, cutoffDay, onChanged,
 }: {
   pending: CardCharge[]
   leafEnvelopes: LeafEnvelope[]
   categories: CategoryOption[]
   aguinaldoOptions: AguinaldoAllocationOption[]
   selfLoanOptions: SelfLoanOption[]
+  cutoffDay: number | null
   onChanged: () => void
 }) {
-  const byLabel = new Map<string | null, CardCharge[]>()
-  for (const c of pending) {
-    const label = c.statement_label ?? null
-    const arr = byLabel.get(label)
-    if (arr) arr.push(c); else byLabel.set(label, [c])
-  }
-  const labels = [...byLabel.keys()].sort((a, b) => {
-    if (a === b) return 0
-    if (a === null) return -1
-    if (b === null) return 1
-    return a.localeCompare(b)
-  })
+  const buckets = bucketByStatement(pending, cutoffDay)
 
   return (
     <div className="space-y-3">
-      {labels.map(label => {
-        const charges = byLabel.get(label)!
+      {buckets.map(bucket => {
         const groups: PendingGroup[] = []
         const byKey = new Map<string, PendingGroup>()
-        for (const c of charges) {
+        for (const c of bucket.charges) {
           const currency: 'CRC' | 'USD' = c.currency_code === 'USD' ? 'USD' : 'CRC'
           const key = `${c.suggested_envelope_id ?? 'none'}_${currency}`
           let g = byKey.get(key)
           if (!g) {
-            g = { key, envelopeId: c.suggested_envelope_id, envelopeName: c.suggested_envelope_name, statementLabel: label, currency, charges: [] }
+            g = { key, envelopeId: c.suggested_envelope_id, envelopeName: c.suggested_envelope_name, statementLabel: bucket.label, currency, charges: [] }
             byKey.set(key, g)
             groups.push(g)
           }
@@ -1329,15 +1381,16 @@ function PendingChargesTable({
         groups.sort((a, b) => (a.envelopeName ?? '￿').localeCompare(b.envelopeName ?? '￿') || a.currency.localeCompare(b.currency))
 
         return (
-          <div key={label ?? '__sin_corte__'} className="rounded-xl border border-white/[0.06] overflow-x-auto">
+          <div key={bucket.label ?? '__sin_corte__'} className="rounded-xl border border-white/[0.06] overflow-x-auto">
             <div className="px-3 py-1.5 bg-white/[0.05] border-b border-white/[0.06] flex items-center gap-2">
-              <span className="text-[10px] font-black text-zinc-200 uppercase tracking-wide">{label ?? 'Sin corte asignado'}</span>
-              <span className="text-[9px] text-zinc-600">{charges.length} cargo{charges.length !== 1 ? 's' : ''}</span>
+              <span className="text-[10px] font-black text-zinc-200 uppercase tracking-wide">{bucket.label ?? 'Sin corte asignado'}</span>
+              {bucket.suggested && <span className="text-[8px] text-zinc-600 normal-case font-normal">(sugerido por fecha)</span>}
+              <span className="text-[9px] text-zinc-600">{bucket.charges.length} cargo{bucket.charges.length !== 1 ? 's' : ''}</span>
             </div>
             <table className="w-full">
               <tbody>
                 {groups.map(g => (
-                  <SobrePayGroup key={g.key} group={g} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} selfLoanOptions={selfLoanOptions} onChanged={onChanged} />
+                  <SobrePayGroup key={g.key} group={g} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} selfLoanOptions={selfLoanOptions} cutoffDay={cutoffDay} onChanged={onChanged} />
                 ))}
               </tbody>
             </table>
@@ -1359,12 +1412,13 @@ type PaidGroup = {
 // sobre+moneda bucket" shape, just read-only (already paid) with a per-row
 // "deshacer" instead of a batch pay action.
 function SobrePaidGroup({
-  group, leafEnvelopes, categories, aguinaldoOptions, onChanged,
+  group, leafEnvelopes, categories, aguinaldoOptions, cutoffDay, onChanged,
 }: {
   group: PaidGroup
   leafEnvelopes: LeafEnvelope[]
   categories: CategoryOption[]
   aguinaldoOptions: AguinaldoAllocationOption[]
+  cutoffDay: number | null
   onChanged: () => void
 }) {
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -1461,7 +1515,7 @@ function SobrePaidGroup({
             <tr className="border-t border-white/[0.03]">
               <td colSpan={4} className="px-3 py-2">
                 <ChargeClassificationEditor
-                  charge={c} categories={categories} aguinaldoOptions={aguinaldoOptions} leafEnvelopes={leafEnvelopes}
+                  charge={c} categories={categories} aguinaldoOptions={aguinaldoOptions} leafEnvelopes={leafEnvelopes} cutoffDay={cutoffDay}
                   onSaved={() => { setEditingId(null); onChanged() }}
                   onCancel={() => setEditingId(null)}
                 />
@@ -1477,40 +1531,87 @@ function SobrePaidGroup({
 }
 
 function PaidChargesTable({
-  paid, leafEnvelopes, categories, aguinaldoOptions, onChanged,
+  paid, leafEnvelopes, categories, aguinaldoOptions, cutoffDay, onChanged,
 }: {
   paid: CardCharge[]
   leafEnvelopes: LeafEnvelope[]
   categories: CategoryOption[]
   aguinaldoOptions: AguinaldoAllocationOption[]
+  cutoffDay: number | null
   onChanged: () => void
 }) {
-  const groups: PaidGroup[] = []
-  const byKey = new Map<string, PaidGroup>()
-  for (const c of paid) {
-    const currency: 'CRC' | 'USD' = c.currency_code === 'USD' ? 'USD' : 'CRC'
-    const key = `${c.paid_envelope_id ?? 'none'}_${currency}`
-    let g = byKey.get(key)
-    if (!g) {
-      g = { key, envelopeName: c.paid_envelope_name, currency, charges: [] }
-      byKey.set(key, g)
-      groups.push(g)
-    }
-    g.charges.push(c)
-  }
-  for (const g of groups) g.charges.sort((a, b) => b.date.localeCompare(a.date))
-  groups.sort((a, b) => (a.envelopeName ?? '￿').localeCompare(b.envelopeName ?? '￿') || a.currency.localeCompare(b.currency))
+  const buckets = bucketByStatement(paid, cutoffDay)
 
   return (
-    <div className="rounded-xl border border-white/[0.06] overflow-x-auto">
-      <table className="w-full">
-        <tbody>
-          {groups.map(g => (
-            <SobrePaidGroup key={g.key} group={g} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} onChanged={onChanged} />
-          ))}
-        </tbody>
-      </table>
+    <div className="space-y-3">
+      {buckets.map(bucket => {
+        const groups: PaidGroup[] = []
+        const byKey = new Map<string, PaidGroup>()
+        for (const c of bucket.charges) {
+          const currency: 'CRC' | 'USD' = c.currency_code === 'USD' ? 'USD' : 'CRC'
+          const key = `${c.paid_envelope_id ?? 'none'}_${currency}`
+          let g = byKey.get(key)
+          if (!g) {
+            g = { key, envelopeName: c.paid_envelope_name, currency, charges: [] }
+            byKey.set(key, g)
+            groups.push(g)
+          }
+          g.charges.push(c)
+        }
+        for (const g of groups) g.charges.sort((a, b) => b.date.localeCompare(a.date))
+        groups.sort((a, b) => (a.envelopeName ?? '￿').localeCompare(b.envelopeName ?? '￿') || a.currency.localeCompare(b.currency))
+
+        return (
+          <div key={bucket.label ?? '__sin_corte__'} className="rounded-xl border border-white/[0.06] overflow-x-auto">
+            <div className="px-3 py-1.5 bg-white/[0.05] border-b border-white/[0.06] flex items-center gap-2">
+              <span className="text-[10px] font-black text-zinc-200 uppercase tracking-wide">{bucket.label ?? 'Sin corte asignado'}</span>
+              {bucket.suggested && <span className="text-[8px] text-zinc-600 normal-case font-normal">(sugerido por fecha)</span>}
+              <span className="text-[9px] text-zinc-600">{bucket.charges.length} cargo{bucket.charges.length !== 1 ? 's' : ''}</span>
+            </div>
+            <table className="w-full">
+              <tbody>
+                {groups.map(g => (
+                  <SobrePaidGroup key={g.key} group={g} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} cutoffDay={cutoffDay} onChanged={onChanged} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      })}
     </div>
+  )
+}
+
+// Lets each card set which day of the month its corte closes on, so pending/
+// paid charges can be bucketed by corte even before anyone's hand-labeled
+// them (computeStatementLabel). Saves on blur — one field, no separate button.
+function CutoffDayEditor({ accountId, value }: { accountId: string; value: number | null }) {
+  const router = useRouter()
+  const [day, setDay] = useState(value != null ? String(value) : '')
+  const [isPending, startTransition] = useTransition()
+  const [error, setError] = useState<string | null>(null)
+
+  function save() {
+    const parsed = day === '' ? null : parseInt(day, 10)
+    if (day !== '' && (!parsed || parsed < 1 || parsed > 28)) { setError('1-28'); return }
+    if (parsed === (value ?? null)) return
+    setError(null)
+    startTransition(async () => {
+      const res = await updateCardStatementCutoffDay(accountId, parsed)
+      if (res.error) { setError(res.error); return }
+      router.refresh()
+    })
+  }
+
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span className="text-[9px] text-zinc-600">Corte día del mes:</span>
+      <input type="number" min={1} max={28} value={day} onChange={e => setDay(e.target.value)} onBlur={save}
+        placeholder="—"
+        className="w-10 bg-white/[0.06] border border-white/[0.08] rounded px-1.5 py-0.5 text-[10px] text-zinc-300 text-center focus:outline-none focus:border-[#a3e635]/40" />
+      {isPending && <span className="text-[8px] text-zinc-600">...</span>}
+      {error && <span className="text-[8px] text-rose-400">{error}</span>}
+    </span>
   )
 }
 
@@ -1537,12 +1638,13 @@ function CardSection({ card, leafEnvelopes, categories, aguinaldoOptions, selfLo
       }
       bodyClassName="space-y-3"
     >
+      <CutoffDayEditor accountId={card.id} value={card.statementCutoffDay} />
       <AddChargeForm accountId={card.id} categories={categories} aguinaldoOptions={aguinaldoOptions} leafEnvelopes={leafEnvelopes} onAdded={router.refresh} />
       <ImportStatementPanel accountId={card.id} categories={categories} aguinaldoOptions={aguinaldoOptions} leafEnvelopes={leafEnvelopes} onImported={router.refresh} />
 
       {pending.length > 0 && (
         <Section title={`Pendientes de pagar (${pending.length})`} sectionId={`tarjetas.card-${card.id}-pending`}>
-          <PendingChargesTable pending={pending} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} selfLoanOptions={selfLoanOptions} onChanged={router.refresh} />
+          <PendingChargesTable pending={pending} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} selfLoanOptions={selfLoanOptions} cutoffDay={card.statementCutoffDay} onChanged={router.refresh} />
         </Section>
       )}
 
@@ -1550,7 +1652,7 @@ function CardSection({ card, leafEnvelopes, categories, aguinaldoOptions, selfLo
         // Pagados starts collapsed since it only grows over time and rarely
         // needs a second look — same behavior as before the Section migration.
         <Section title={`Ya pagados (${paid.length})`} sectionId={`tarjetas.card-${card.id}-paid`} defaultOpen={false}>
-          <PaidChargesTable paid={paid} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} onChanged={router.refresh} />
+          <PaidChargesTable paid={paid} leafEnvelopes={leafEnvelopes} categories={categories} aguinaldoOptions={aguinaldoOptions} cutoffDay={card.statementCutoffDay} onChanged={router.refresh} />
         </Section>
       )}
 

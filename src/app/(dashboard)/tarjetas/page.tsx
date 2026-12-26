@@ -34,6 +34,7 @@ export type CardOverview = {
   name: string
   custodio: string | null
   last4: string | null
+  statementCutoffDay: number | null
   pendingCRC: number
   pendingUSD: number
   paidCRC: number
@@ -53,7 +54,7 @@ export default async function TarjetasPage() {
 
   const [{ data: cardAccounts }, { data: envelopes }, { data: categories }, aguinaldoOptions, selfLoanOptions] = await Promise.all([
     admin.from('financial_accounts')
-      .select('id, name, custodio, last4')
+      .select('id, name, custodio, last4, statement_cutoff_day')
       .eq('user_id', user.id)
       .eq('account_type', 'credit_card')
       .eq('is_active', true)
@@ -172,6 +173,7 @@ export default async function TarjetasPage() {
       name: c.name,
       custodio: c.custodio,
       last4: c.last4,
+      statementCutoffDay: c.statement_cutoff_day,
       pendingCRC, pendingUSD, paidCRC, paidUSD,
       charges,
     }

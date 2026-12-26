@@ -1383,6 +1383,7 @@ export type Database = {
           last4: string | null
           name: string
           notes: string | null
+          statement_cutoff_day: number | null
           updated_at: string
           user_id: string
         }
@@ -1398,6 +1399,7 @@ export type Database = {
           last4?: string | null
           name: string
           notes?: string | null
+          statement_cutoff_day?: number | null
           updated_at?: string
           user_id: string
         }
@@ -1412,6 +1414,7 @@ export type Database = {
           last4?: string | null
           name?: string
           notes?: string | null
+          statement_cutoff_day?: number | null
           updated_at?: string
           user_id?: string
         }
