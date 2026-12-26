@@ -6,7 +6,7 @@ import { ChevronDown, ChevronUp, Trash2, Sparkles } from 'lucide-react'
 import { Section } from '@/components/ui/Section'
 import {
   addCreditCardCharge, addCreditCardChargesBulk, deleteCreditCardCharge, payCreditCardChargesBatch, payCreditCardChargesSmart,
-  getImportDraft, saveImportDraft, deleteImportDraft, updateChargeClassification, updateChargeExchangeRate,
+  getImportDraft, saveImportDraft, deleteImportDraft, updateChargeClassification, updateChargeClassificationBatch, updateChargeExchangeRate,
   payCreditCardChargeWithNewLoan, payCreditCardChargeWithExistingLoan,
   type AddCreditCardChargeInput, type AddCreditCardChargeResult, type ImportDraftRow,
 } from '@/app/actions/creditCards'
@@ -973,6 +973,10 @@ function SobrePayGroup({
   const [smartPending, startSmartTransition] = useTransition()
   const [smartError, setSmartError] = useState<string | null>(null)
   const [expanded, setExpanded] = useState(true)
+  const [batchCategoryCode, setBatchCategoryCode] = useState('')
+  const [batchEnvelopeId, setBatchEnvelopeId] = useState('')
+  const [batchPending, startBatchTransition] = useTransition()
+  const [batchError, setBatchError] = useState<string | null>(null)
   const allCheckRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -1032,6 +1036,25 @@ function SobrePayGroup({
       const failed = res.filter(r => r.error)
       setError(failed.length > 0 ? `${failed.length} de ${items.length} fallaron (saldo insuficiente?)` : null)
       setChecked(new Set())
+      onChanged()
+    })
+  }
+
+  // Assigns the same categoría and/or sobre sugerido to every checked charge
+  // at once — only the fields actually picked get applied, so leaving one
+  // blank never clears it on the selected charges.
+  function applyBatchEdit() {
+    if (checkedCharges.length === 0) { setBatchError('Seleccioná al menos un cargo'); return }
+    if (!batchCategoryCode && !batchEnvelopeId) { setBatchError('Elegí categoría y/o sobre'); return }
+    setBatchError(null)
+    startBatchTransition(async () => {
+      const res = await updateChargeClassificationBatch({
+        ids: checkedCharges.map(c => c.id),
+        category_code: batchCategoryCode || undefined,
+        suggested_envelope_id: batchEnvelopeId || undefined,
+      })
+      if (res.error) { setBatchError(res.error); return }
+      setBatchCategoryCode(''); setBatchEnvelopeId('')
       onChanged()
     })
   }
@@ -1209,6 +1232,32 @@ function SobrePayGroup({
           )}
         </Fragment>
       ))}
+      {checked.size > 0 && (
+        <tr className="border-t border-white/[0.04] bg-white/[0.015]">
+          <td colSpan={4} className="px-3 py-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[9px] text-zinc-600">✏️ Editar {checked.size} seleccionado{checked.size !== 1 ? 's' : ''}:</span>
+              <select value={batchCategoryCode} onChange={e => setBatchCategoryCode(e.target.value)}
+                className="bg-white/[0.06] border border-white/[0.08] rounded px-2 py-1 text-[10px] text-zinc-300 focus:outline-none focus:border-[#a3e635]/40">
+                <option value="">Categoría…</option>
+                {categories.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
+              </select>
+              <select value={batchEnvelopeId} onChange={e => setBatchEnvelopeId(e.target.value)}
+                className="bg-white/[0.06] border border-white/[0.08] rounded px-2 py-1 text-[10px] text-zinc-300 focus:outline-none focus:border-[#a3e635]/40">
+                <option value="">💭 Sobre sugerido…</option>
+                {leafEnvelopes.map(e => (
+                  <option key={e.id} value={e.id}>{e.displayName}{e.custodio ? ` (${e.custodio})` : ''}</option>
+                ))}
+              </select>
+              <button onClick={applyBatchEdit} disabled={batchPending || (!batchCategoryCode && !batchEnvelopeId)}
+                className="px-3 py-1 rounded bg-[#a3e635]/15 text-[#a3e635] text-[10px] font-black disabled:opacity-50 transition-colors">
+                {batchPending ? '...' : 'Aplicar'}
+              </button>
+              {batchError && <span className="text-[9px] text-rose-400">{batchError}</span>}
+            </div>
+          </td>
+        </tr>
+      )}
       <tr className="border-t border-white/[0.04] bg-white/[0.01]">
         <td colSpan={4} className="px-3 py-2">
           <div className="flex flex-wrap items-center gap-2">

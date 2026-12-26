@@ -278,6 +278,34 @@ export async function updateChargeClassification(input: UpdateChargeClassificati
   return { error: null }
 }
 
+export type UpdateChargeClassificationBatchInput = {
+  ids: string[]
+  category_code?: string | null
+  suggested_envelope_id?: string | null
+}
+
+// Bulk version of updateChargeClassification for the checkbox-selection
+// toolbar in /tarjetas — assigns the same categoría and/or sobre sugerido to
+// every selected charge in one go. Deliberately excludes aguinaldo_allocation_id:
+// that link is charge-specific (year/amount matching), so it stays a
+// per-charge edit via ChargeClassificationEditor instead.
+export async function updateChargeClassificationBatch(
+  input: UpdateChargeClassificationBatchInput,
+): Promise<{ error: string | null; updated: number }> {
+  let updated = 0
+  for (const id of input.ids) {
+    const res = await updateChargeClassification({
+      id,
+      category_code: input.category_code,
+      suggested_envelope_id: input.suggested_envelope_id,
+    })
+    if (res.error) return { error: res.error, updated }
+    updated++
+  }
+  revalidatePath('/tarjetas')
+  return { error: null, updated }
+}
+
 // Lets the user correct the tipo de cambio used for one or more USD charges
 // after the fact (e.g. the rate typed at import time was off, or the charge
 // got paid before the rate was fixed) — amount_usd is the source of truth,
