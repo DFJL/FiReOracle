@@ -25,7 +25,7 @@ export default async function CalificarPage({ params }: { params: Promise<{ toke
             Calificá cada ítem del 1 al 5 según qué tan urgente y qué tan importante te parece. Así ayudás a decidir en qué orden hacer las cosas.
           </p>
         </div>
-        <RatingForm token={token} items={data.items} />
+        <RatingForm token={token} items={data.items} envelopes={data.envelopes} />
       </div>
     </div>
   )
