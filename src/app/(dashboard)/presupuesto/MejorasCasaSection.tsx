@@ -342,6 +342,73 @@ function KanbanColumn({
   )
 }
 
+// One row per item with inline urgencia/impacto selects — writes straight
+// to the item (this is the owner's own vote), no "Editar" detour needed.
+// Mirrors the grouped-by-sobre layout of the public /calificar form so
+// both feel like the same feature.
+function QuickRateRow({ item, onChanged }: { item: HomeImprovementItem; onChanged: () => void }) {
+  const [isPending, startTransition] = useTransition()
+  function set(field: 'urgency' | 'impact', value: number) {
+    startTransition(async () => {
+      await updateHomeImprovementItem({ id: item.id, [field]: value })
+      onChanged()
+    })
+  }
+  return (
+    <div className="flex items-center gap-2 py-1.5">
+      <p className="flex-1 min-w-0 text-[10px] text-zinc-300 truncate">{item.title}</p>
+      {item.estimated_amount != null && (
+        <span className="text-[9px] text-zinc-500 tabular-nums shrink-0 hidden sm:inline">{fmtMoney(item.estimated_amount, item.currency_code)}</span>
+      )}
+      <select value={item.urgency} disabled={isPending} onChange={e => set('urgency', parseInt(e.target.value))}
+        className="shrink-0 bg-white/[0.06] border border-white/[0.08] rounded px-1 py-0.5 text-[9px] text-white disabled:opacity-50">
+        {[1, 2, 3, 4, 5].map(n => <option key={n} value={n}>U{n}</option>)}
+      </select>
+      <select value={item.impact} disabled={isPending} onChange={e => set('impact', parseInt(e.target.value))}
+        className="shrink-0 bg-white/[0.06] border border-white/[0.08] rounded px-1 py-0.5 text-[9px] text-white disabled:opacity-50">
+        {[1, 2, 3, 4, 5].map(n => <option key={n} value={n}>I{n}</option>)}
+      </select>
+    </div>
+  )
+}
+
+function QuickRatePanel({
+  items, envelopeName, onChanged,
+}: {
+  items: HomeImprovementItem[]
+  envelopeName: (id: string | null) => string | null
+  onChanged: () => void
+}) {
+  const [collapsed, setCollapsed] = useState(false)
+  const active = items.filter(i => i.status !== 'hecho')
+
+  const groupIds = [...new Set(active.map(i => i.envelope_id))]
+  const groups = groupIds.map(id => ({ id, name: id ? envelopeName(id) ?? 'Sobre' : 'Sin sobre asignado', items: active.filter(i => i.envelope_id === id) }))
+
+  if (active.length === 0) return null
+
+  return (
+    <div className="rounded-xl bg-white/[0.02] border border-white/[0.05] p-3 space-y-2">
+      <button onClick={() => setCollapsed(v => !v)} className="w-full flex items-center justify-between text-left">
+        <p className="text-[9px] font-black text-zinc-500 uppercase tracking-wider">⚡ Calificar rápido ({active.length})</p>
+        <span className="text-zinc-600 text-[10px]">{collapsed ? '▾' : '▴'}</span>
+      </button>
+      {!collapsed && (
+        <div className="space-y-3">
+          {groups.map(group => (
+            <div key={group.id ?? 'none'}>
+              <p className="text-[8px] font-black text-zinc-600 uppercase tracking-wider mb-1">💰 {group.name}</p>
+              <div className="divide-y divide-white/[0.04]">
+                {group.items.map(item => <QuickRateRow key={item.id} item={item} onChanged={onChanged} />)}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // Shareable public links so someone outside the app (e.g. Sita) can rate
 // each item's urgencia/impacto without logging in — the full URL is the
 // credential, so it's shown here to copy and send, never logged anywhere else.
@@ -447,6 +514,8 @@ export function MejorasCasaSection({
       {!collapsed && (
         <div className="px-5 pb-5 space-y-4">
           <SuggestionPanel items={items} envelopes={envelopes} envelopeBalanceMap={envelopeBalanceMap} tcRate={tcRate} ratings={ratings} />
+
+          <QuickRatePanel items={items} envelopeName={envelopeName} onChanged={router.refresh} />
 
           <RatingLinksPanel tokens={ratingTokens} onChanged={router.refresh} />
 
