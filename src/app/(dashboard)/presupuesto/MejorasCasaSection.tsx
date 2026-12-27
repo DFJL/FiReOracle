@@ -34,6 +34,18 @@ const STATUS_LABEL: Record<HomeImprovementStatus, string> = {
 }
 const STATUS_ORDER: HomeImprovementStatus[] = ['idea', 'priorizado', 'en_curso', 'hecho']
 
+// Groups a (possibly already-sorted) item list by sobre, preserving each
+// item's relative order within its group — so sorting by rank first and
+// grouping after still shows the highest-priority item on top per sobre.
+function groupByEnvelope(items: HomeImprovementItem[], envelopeName: (id: string | null) => string | null) {
+  const ids = [...new Set(items.map(i => i.envelope_id))]
+  return ids.map(id => ({
+    id,
+    name: id ? envelopeName(id) ?? 'Sobre' : 'Sin sobre asignado',
+    items: items.filter(i => i.envelope_id === id),
+  }))
+}
+
 // Each vote is one person's urgencia+impacto (2-10): the item's own fields
 // count as the account owner's vote, and every row in `ratings` for this
 // item (e.g. Sita's, submitted through /calificar/[token]) adds another.
@@ -294,7 +306,7 @@ function AddItemForm({ leafEnvelopes, onAdded }: { leafEnvelopes: Envelope[]; on
 // can still cover the running total, so it answers "which ones, in what
 // order" rather than just "how much is left".
 function SuggestionPanel({
-  items, envelopes, envelopeBalanceMap, envelopeMonthlyBudgetMap, tcRate, ratings,
+  items, envelopes, envelopeBalanceMap, envelopeMonthlyBudgetMap, tcRate, ratings, onChanged,
 }: {
   items: HomeImprovementItem[]
   envelopes: Envelope[]
@@ -302,9 +314,22 @@ function SuggestionPanel({
   envelopeMonthlyBudgetMap: Record<string, number>
   tcRate: number
   ratings: RatingRow[]
+  onChanged: () => void
 }) {
   const router = useRouter()
   const [isPending, startTransition] = useTransition()
+  const [applyPending, startApplyTransition] = useTransition()
+  const [applyingEnvId, setApplyingEnvId] = useState<string | null>(null)
+
+  function applyPlan(envId: string, toStart: HomeImprovementItem[], toPrioritize: HomeImprovementItem | null) {
+    setApplyingEnvId(envId)
+    startApplyTransition(async () => {
+      for (const i of toStart) await setHomeImprovementItemStatus(i.id, 'en_curso')
+      if (toPrioritize) await setHomeImprovementItemStatus(toPrioritize.id, 'priorizado')
+      setApplyingEnvId(null)
+      onChanged()
+    })
+  }
 
   const envelopeIdsInUse = useMemo(
     () => [...new Set(items.filter(i => i.envelope_id && i.status !== 'hecho').map(i => i.envelope_id!))],
@@ -349,6 +374,15 @@ function SuggestionPanel({
         const missing = topCostCRC - balance
         const monthsToGo = monthlyBudget > 0 && missing > 0 ? Math.ceil(missing / monthlyBudget) : null
 
+        // Turns the recommendation into actual kanban moves: whatever fits
+        // the balance today goes to en_curso, and whatever's next in line
+        // (the one being saved up for) gets flagged priorizado so it shows
+        // at the front of that column instead of staying a plain idea.
+        const nextUp = candidates[affordable.length] ?? null
+        const toStart = affordable.filter(i => i.status !== 'en_curso')
+        const toPrioritize = nextUp && nextUp.status === 'idea' ? nextUp : null
+        const hasPlan = toStart.length > 0 || toPrioritize != null
+
         return (
           <div key={envId} className="space-y-1">
             <div className="flex items-center justify-between">
@@ -373,6 +407,16 @@ function SuggestionPanel({
                 <span className="text-zinc-500"> (cuesta {fmtCRC(topCostCRC)}, tenés {fmtCRC(balance)})</span>
                 {monthsToGo != null && <span className="text-zinc-500"> · ~{monthsToGo} {monthsToGo === 1 ? 'mes' : 'meses'} más al ritmo actual</span>}
               </p>
+            )}
+            {affordable.length > 0 && nextUp && (
+              <p className="text-[9px] text-zinc-500">📌 próximo en la fila: &quot;{nextUp.title}&quot;</p>
+            )}
+            {hasPlan && (
+              <button onClick={() => applyPlan(envId, toStart, toPrioritize)} disabled={applyPending}
+                title="Mueve en el kanban lo que alcanza hoy a en curso, y marca priorizado lo que sigue"
+                className="text-[9px] font-black text-emerald-400/80 hover:text-emerald-400 disabled:opacity-50">
+                {applyPending && applyingEnvId === envId ? 'Aplicando...' : '🚀 Aplicar plan en el kanban'}
+              </button>
             )}
           </div>
         )
@@ -416,13 +460,21 @@ function KanbanColumn({
         {STATUS_LABEL[status]} <span className="text-zinc-700 normal-case tracking-normal">({items.length})</span>
         {isPending && <span className="text-sky-400/70 normal-case tracking-normal"> moviendo...</span>}
       </p>
-      <div className="space-y-1.5 min-h-[2rem]">
+      <div className="space-y-2.5 min-h-[2rem]">
         {items.length === 0 ? (
           <p className="text-[9px] text-zinc-700 italic py-1">{dragOver ? 'soltá acá' : 'vacío'}</p>
         ) : (
-          items.map(item => (
-            <ItemCard key={item.id} item={item} envelopeName={envelopeName(item.envelope_id)} leafEnvelopes={leafEnvelopes} ratings={ratings} onChanged={onChanged}
-              checked={checkedIds.has(item.id)} onToggleCheck={() => onToggleCheck(item.id)} />
+          // Grouped by sobre first, then by whatever order the caller already
+          // sorted within each status (priorityIndex for idea/priorizado,
+          // date for en_curso/hecho) — grouping preserves that relative order.
+          groupByEnvelope(items, envelopeName).map(group => (
+            <div key={group.id ?? 'none'} className="space-y-1.5">
+              <p className="text-[8px] font-black text-zinc-600 uppercase tracking-wider">💰 {group.name}</p>
+              {group.items.map(item => (
+                <ItemCard key={item.id} item={item} envelopeName={envelopeName(item.envelope_id)} leafEnvelopes={leafEnvelopes} ratings={ratings} onChanged={onChanged}
+                  checked={checkedIds.has(item.id)} onToggleCheck={() => onToggleCheck(item.id)} />
+              ))}
+            </div>
           ))
         )}
       </div>
@@ -691,7 +743,7 @@ export function MejorasCasaSection({
 
       {!collapsed && (
         <div className="px-5 pb-5 space-y-4">
-          <SuggestionPanel items={items} envelopes={envelopes} envelopeBalanceMap={envelopeBalanceMap} envelopeMonthlyBudgetMap={envelopeMonthlyBudgetMap} tcRate={tcRate} ratings={ratings} />
+          <SuggestionPanel items={items} envelopes={envelopes} envelopeBalanceMap={envelopeBalanceMap} envelopeMonthlyBudgetMap={envelopeMonthlyBudgetMap} tcRate={tcRate} ratings={ratings} onChanged={router.refresh} />
 
           <QuickRatePanel items={items} envelopeName={envelopeName} onChanged={router.refresh} />
 
