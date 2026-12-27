@@ -259,11 +259,12 @@ function AddItemForm({ leafEnvelopes, onAdded }: { leafEnvelopes: Envelope[]; on
 // can still cover the running total, so it answers "which ones, in what
 // order" rather than just "how much is left".
 function SuggestionPanel({
-  items, envelopes, envelopeBalanceMap, tcRate, ratings,
+  items, envelopes, envelopeBalanceMap, envelopeMonthlyBudgetMap, tcRate, ratings,
 }: {
   items: HomeImprovementItem[]
   envelopes: Envelope[]
   envelopeBalanceMap: Record<string, number>
+  envelopeMonthlyBudgetMap: Record<string, number>
   tcRate: number
   ratings: RatingRow[]
 }) {
@@ -297,6 +298,9 @@ function SuggestionPanel({
         }
         const top = candidates[0]
         const topCostCRC = top ? toCRC(top.estimated_amount ?? 0, top.currency_code, tcRate) : 0
+        const monthlyBudget = envelopeMonthlyBudgetMap[envId] ?? 0
+        const missing = topCostCRC - balance
+        const monthsToGo = monthlyBudget > 0 && missing > 0 ? Math.ceil(missing / monthlyBudget) : null
 
         return (
           <div key={envId} className="space-y-1">
@@ -304,6 +308,9 @@ function SuggestionPanel({
               <span className="text-[10px] text-zinc-300 font-bold">{envelopeName.get(envId) ?? 'Sobre'}</span>
               <span className="text-[10px] text-sky-400 font-bold tabular-nums">{fmtCRC(balance)}</span>
             </div>
+            {monthlyBudget > 0 && (
+              <p className="text-[8px] text-zinc-600">presupuesto estimado: {fmtCRC(monthlyBudget)}/mes</p>
+            )}
             {!top ? (
               <p className="text-[9px] text-zinc-600">no hay ítems pendientes en este sobre</p>
             ) : affordable.length > 0 ? (
@@ -315,8 +322,9 @@ function SuggestionPanel({
               </p>
             ) : (
               <p className="text-[9px] text-amber-400/90">
-                ⏳ Acumulá para <span className="font-bold">&quot;{top.title}&quot;</span> — te faltan {fmtCRC(topCostCRC - balance)}
+                ⏳ Acumulá para <span className="font-bold">&quot;{top.title}&quot;</span> — te faltan {fmtCRC(missing)}
                 <span className="text-zinc-500"> (cuesta {fmtCRC(topCostCRC)}, tenés {fmtCRC(balance)})</span>
+                {monthsToGo != null && <span className="text-zinc-500"> · ~{monthsToGo} {monthsToGo === 1 ? 'mes' : 'meses'} más al ritmo actual</span>}
               </p>
             )}
           </div>
@@ -510,11 +518,12 @@ function RatingLinksPanel({ tokens, onChanged }: { tokens: RatingToken[]; onChan
 }
 
 export function MejorasCasaSection({
-  items, envelopes, envelopeBalanceMap, tcRate, ratings, ratingTokens,
+  items, envelopes, envelopeBalanceMap, envelopeMonthlyBudgetMap, tcRate, ratings, ratingTokens,
 }: {
   items: HomeImprovementItem[]
   envelopes: Envelope[]
   envelopeBalanceMap: Record<string, number>
+  envelopeMonthlyBudgetMap: Record<string, number>
   tcRate: number
   ratings: RatingRow[]
   ratingTokens: RatingToken[]
@@ -556,7 +565,7 @@ export function MejorasCasaSection({
 
       {!collapsed && (
         <div className="px-5 pb-5 space-y-4">
-          <SuggestionPanel items={items} envelopes={envelopes} envelopeBalanceMap={envelopeBalanceMap} tcRate={tcRate} ratings={ratings} />
+          <SuggestionPanel items={items} envelopes={envelopes} envelopeBalanceMap={envelopeBalanceMap} envelopeMonthlyBudgetMap={envelopeMonthlyBudgetMap} tcRate={tcRate} ratings={ratings} />
 
           <QuickRatePanel items={items} envelopeName={envelopeName} onChanged={router.refresh} />
 

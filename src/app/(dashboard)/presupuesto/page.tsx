@@ -502,6 +502,15 @@ export default async function PresupuestoPage({
     envelopeBalanceMap[e.id] = rollupBalance(e.id, envChildrenByParent, envOwnBalance, envCountableIds)
   }
 
+  // Active monthly savings budget per sobre — lets the Mejoras de casa
+  // recommendation estimate how many months until an item becomes
+  // affordable, not just whether it is right now.
+  const envelopeMonthlyBudgetMap: Record<string, number> = {}
+  for (const b of budgetRows) {
+    if (b.budget_type !== 'savings' || !b.envelope_id) continue
+    envelopeMonthlyBudgetMap[b.envelope_id] = (envelopeMonthlyBudgetMap[b.envelope_id] ?? 0) + Number(b.monthly_limit ?? 0)
+  }
+
   return (
     <div className="p-4 md:p-6 max-w-5xl mx-auto space-y-6">
       <PresupuestoClient
@@ -544,6 +553,7 @@ export default async function PresupuestoPage({
         items={(homeImprovementRows ?? []) as HomeImprovementItem[]}
         envelopes={(envelopeRows ?? []) as Envelope[]}
         envelopeBalanceMap={envelopeBalanceMap}
+        envelopeMonthlyBudgetMap={envelopeMonthlyBudgetMap}
         tcRate={tcRate}
         ratings={(homeImprovementRatingRows ?? []).map(r => ({
           item_id: r.item_id, rater_name: r.rater_name, urgency: r.urgency, impact: r.impact,
