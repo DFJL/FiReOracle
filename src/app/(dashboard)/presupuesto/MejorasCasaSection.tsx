@@ -276,10 +276,13 @@ function SuggestionPanel({
   const envelopeName = new Map(envelopes.map(e => [e.id, e.name]))
 
   return (
-    <div className="rounded-xl bg-white/[0.02] border border-white/[0.05] p-3 space-y-2.5">
-      <p className="text-[9px] font-black text-zinc-500 uppercase tracking-wider">Sugerencia según saldo disponible</p>
+    <div className="rounded-xl bg-white/[0.02] border border-white/[0.05] p-3 space-y-3">
+      <p className="text-[9px] font-black text-zinc-500 uppercase tracking-wider">Recomendación según calificación + saldo</p>
       {envelopeIdsInUse.map(envId => {
         const balance = envelopeBalanceMap[envId] ?? 0
+        // Highest blended score first (everyone's votes, item's own as the
+        // owner's) — ties go to the cheaper item, since it does more with
+        // the same priority per colón available.
         const candidates = items
           .filter(i => i.envelope_id === envId && (i.status === 'idea' || i.status === 'priorizado'))
           .sort((a, b) => score(b, ratings) - score(a, ratings) || toCRC(a.estimated_amount ?? 0, a.currency_code, tcRate) - toCRC(b.estimated_amount ?? 0, b.currency_code, tcRate))
@@ -292,6 +295,8 @@ function SuggestionPanel({
           running += costCRC
           affordable.push(c)
         }
+        const top = candidates[0]
+        const topCostCRC = top ? toCRC(top.estimated_amount ?? 0, top.currency_code, tcRate) : 0
 
         return (
           <div key={envId} className="space-y-1">
@@ -299,12 +304,19 @@ function SuggestionPanel({
               <span className="text-[10px] text-zinc-300 font-bold">{envelopeName.get(envId) ?? 'Sobre'}</span>
               <span className="text-[10px] text-sky-400 font-bold tabular-nums">{fmtCRC(balance)}</span>
             </div>
-            {affordable.length === 0 ? (
-              <p className="text-[9px] text-zinc-600">todavía no alcanza para ningún ítem pendiente de este sobre</p>
+            {!top ? (
+              <p className="text-[9px] text-zinc-600">no hay ítems pendientes en este sobre</p>
+            ) : affordable.length > 0 ? (
+              <p className="text-[9px] text-emerald-400/90">
+                ✅ Empezá con <span className="font-bold">&quot;{top.title}&quot;</span> ({fmtMoney(top.estimated_amount ?? 0, top.currency_code)})
+                {affordable.length > 1 && (
+                  <span className="text-zinc-500"> — también alcanza para: {affordable.slice(1).map(a => a.title).join(', ')} <span className="text-zinc-600">(≈{fmtCRC(running)})</span></span>
+                )}
+              </p>
             ) : (
-              <p className="text-[9px] text-zinc-500">
-                alcanza para: {affordable.map(a => a.title).join(', ')}
-                <span className="text-zinc-600"> (≈{fmtCRC(running)})</span>
+              <p className="text-[9px] text-amber-400/90">
+                ⏳ Acumulá para <span className="font-bold">&quot;{top.title}&quot;</span> — te faltan {fmtCRC(topCostCRC - balance)}
+                <span className="text-zinc-500"> (cuesta {fmtCRC(topCostCRC)}, tenés {fmtCRC(balance)})</span>
               </p>
             )}
           </div>
