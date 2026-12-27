@@ -268,6 +268,9 @@ function SuggestionPanel({
   tcRate: number
   ratings: RatingRow[]
 }) {
+  const router = useRouter()
+  const [isPending, startTransition] = useTransition()
+
   const envelopeIdsInUse = useMemo(
     () => [...new Set(items.filter(i => i.envelope_id && i.status !== 'hecho').map(i => i.envelope_id!))],
     [items],
@@ -278,7 +281,14 @@ function SuggestionPanel({
 
   return (
     <div className="rounded-xl bg-white/[0.02] border border-white/[0.05] p-3 space-y-3">
-      <p className="text-[9px] font-black text-zinc-500 uppercase tracking-wider">Recomendación según calificación + saldo</p>
+      <div className="flex items-center justify-between">
+        <p className="text-[9px] font-black text-zinc-500 uppercase tracking-wider">Recomendación según calificación + saldo</p>
+        <button onClick={() => startTransition(() => router.refresh())} disabled={isPending}
+          title="Vuelve a traer saldos, calificaciones y costos actuales y recalcula la recomendación"
+          className="text-[9px] font-black text-sky-400/70 hover:text-sky-400 disabled:opacity-50 shrink-0">
+          {isPending ? 'Analizando...' : '🔄 Re-analizar'}
+        </button>
+      </div>
       {envelopeIdsInUse.map(envId => {
         const balance = envelopeBalanceMap[envId] ?? 0
         // Highest blended score first (everyone's votes, item's own as the
