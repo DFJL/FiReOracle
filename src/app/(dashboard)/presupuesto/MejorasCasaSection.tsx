@@ -44,6 +44,34 @@ function score(item: HomeImprovementItem, ratings: RatingRow[]) {
   return votes.reduce((a, b) => a + b, 0) / votes.length
 }
 
+// The actual ranking key: rating score discounted by how many months away
+// this item is from being affordable at its sobre's current savings rate.
+// A cheap item that's already (or almost) within reach climbs ahead of a
+// pricier one that scored higher but would take many more months — it's
+// real momentum, not just stated priority. No sobre, or a sobre with no
+// active savings budget to measure a timeline against, means no discount
+// (boost=1): there's nothing to penalize it against yet.
+function priorityIndex(
+  item: HomeImprovementItem,
+  ratings: RatingRow[],
+  envelopeBalanceMap: Record<string, number>,
+  envelopeMonthlyBudgetMap: Record<string, number>,
+  tcRate: number,
+): number {
+  const s = score(item, ratings)
+  if (!item.envelope_id) return s
+
+  const costCRC = toCRC(item.estimated_amount ?? 0, item.currency_code, tcRate)
+  const balance = envelopeBalanceMap[item.envelope_id] ?? 0
+  if (costCRC <= balance) return s
+
+  const monthlyBudget = envelopeMonthlyBudgetMap[item.envelope_id] ?? 0
+  if (monthlyBudget <= 0) return s
+
+  const monthsToGo = (costCRC - balance) / monthlyBudget
+  return s / (1 + monthsToGo)
+}
+
 function ScoreBadge({ item, ratings }: { item: HomeImprovementItem; ratings: RatingRow[] }) {
   const s = score(item, ratings)
   return (
@@ -291,12 +319,14 @@ function SuggestionPanel({
       </div>
       {envelopeIdsInUse.map(envId => {
         const balance = envelopeBalanceMap[envId] ?? 0
-        // Highest blended score first (everyone's votes, item's own as the
-        // owner's) — ties go to the cheaper item, since it does more with
-        // the same priority per colón available.
+        // Ranked by priorityIndex (rating discounted by months-to-afford at
+        // this sobre's own savings rate), not raw score — ties go to the
+        // cheaper item, since it does more with the same priority per colón.
         const candidates = items
           .filter(i => i.envelope_id === envId && (i.status === 'idea' || i.status === 'priorizado'))
-          .sort((a, b) => score(b, ratings) - score(a, ratings) || toCRC(a.estimated_amount ?? 0, a.currency_code, tcRate) - toCRC(b.estimated_amount ?? 0, b.currency_code, tcRate))
+          .sort((a, b) =>
+            priorityIndex(b, ratings, envelopeBalanceMap, envelopeMonthlyBudgetMap, tcRate) - priorityIndex(a, ratings, envelopeBalanceMap, envelopeMonthlyBudgetMap, tcRate)
+            || toCRC(a.estimated_amount ?? 0, a.currency_code, tcRate) - toCRC(b.estimated_amount ?? 0, b.currency_code, tcRate))
 
         let running = 0
         const affordable: HomeImprovementItem[] = []
@@ -553,8 +583,9 @@ export function MejorasCasaSection({
     idea: [], priorizado: [], en_curso: [], hecho: [],
   }
   for (const item of items) byStatus[item.status].push(item)
-  byStatus.idea.sort((a, b) => score(b, ratings) - score(a, ratings))
-  byStatus.priorizado.sort((a, b) => score(b, ratings) - score(a, ratings))
+  const rank = (item: HomeImprovementItem) => priorityIndex(item, ratings, envelopeBalanceMap, envelopeMonthlyBudgetMap, tcRate)
+  byStatus.idea.sort((a, b) => rank(b) - rank(a))
+  byStatus.priorizado.sort((a, b) => rank(b) - rank(a))
   byStatus.en_curso.sort((a, b) => a.created_at.localeCompare(b.created_at))
   byStatus.hecho.sort((a, b) => (b.completed_at ?? '').localeCompare(a.completed_at ?? ''))
 
