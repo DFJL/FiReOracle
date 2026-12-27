@@ -136,11 +136,17 @@ export function RatingForm({ token, items, envelopes }: { token: string; items: 
 
   // Grouped by sobre (rubro) so the current available budget shows right
   // next to the items it would fund — items with no sobre yet fall into
-  // their own bucket at the end, with no budget line to show.
+  // their own bucket at the end, with no budget line to show. Within each
+  // group, anything she hasn't rated yet (e.g. a new item added since her
+  // last visit) floats to the top and gets highlighted, so she doesn't have
+  // to scroll the whole list to find what's actually new.
+  const isUnrated = (item: RatingFormItem) => item.myRating == null
   const groups: { id: string | null; name: string; balance: number | null; items: RatingFormItem[] }[] = [
     ...envelopes.map(env => ({ id: env.id as string | null, name: env.name, balance: env.balance, items: items.filter(i => i.envelope_id === env.id) })),
     { id: null, name: 'Sin rubro asignado', balance: null, items: items.filter(i => !i.envelope_id) },
-  ].filter(g => g.items.length > 0)
+  ]
+    .map(g => ({ ...g, items: [...g.items].sort((a, b) => Number(isUnrated(b)) - Number(isUnrated(a))) }))
+    .filter(g => g.items.length > 0)
 
   return (
     <div className="space-y-4">
@@ -156,9 +162,12 @@ export function RatingForm({ token, items, envelopes }: { token: string; items: 
               )}
             </div>
             {group.items.map(item => (
-              <div key={item.id} className="rounded-xl bg-white/[0.03] border border-white/[0.08] p-3 space-y-2">
+              <div key={item.id} className={`rounded-xl p-3 space-y-2 border ${isUnrated(item) ? 'bg-amber-400/[0.06] border-amber-400/30' : 'bg-white/[0.03] border-white/[0.08]'}`}>
                 <div className="flex items-start justify-between gap-2">
-                  <p className="text-[12px] text-zinc-100 font-semibold flex-1">{item.title}</p>
+                  <div className="flex-1 space-y-0.5">
+                    {isUnrated(item) && <p className="text-[9px] font-black text-amber-400 uppercase tracking-wider">🆕 Sin calificar</p>}
+                    <p className="text-[12px] text-zinc-100 font-semibold">{item.title}</p>
+                  </div>
                   {item.estimated_amount != null && (
                     <span className="text-[10px] text-sky-400/80 font-bold tabular-nums shrink-0">{fmtMoney(item.estimated_amount, item.currency_code)}</span>
                   )}
