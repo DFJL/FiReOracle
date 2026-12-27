@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
-import { submitRatings, addRatingFormItem, type RatingFormItem, type RatingFormEnvelope } from '@/app/actions/homeImprovementRatings'
+import { submitRatings, addRatingFormItem, updateRatingFormItemNotes, type RatingFormItem, type RatingFormEnvelope } from '@/app/actions/homeImprovementRatings'
 
 function fmtCRC(n: number) {
   return `₡${Math.round(n).toLocaleString('es-CR')}`
@@ -58,11 +58,38 @@ export function RatingForm({ token, items, envelopes }: { token: string; items: 
   const [isAdding, startAddTransition] = useTransition()
   const [addError, setAddError] = useState<string | null>(null)
 
+  // Per-item description, editable right here so a rater can add detail
+  // (e.g. "ya tengo X, falta Y") and get a better AI cost guess without
+  // needing the authenticated app.
+  const [notesDrafts, setNotesDrafts] = useState<Record<string, string>>(
+    () => Object.fromEntries(items.map(i => [i.id, i.notes ?? ''])),
+  )
+  const [savingNotesId, setSavingNotesId] = useState<string | null>(null)
+  const [notesError, setNotesError] = useState<string | null>(null)
+
   // Items added after mount (via the form below + router.refresh()) arrive
   // in `items` without a matching `values` entry yet — fall back to the
   // item's own default instead of indexing a missing key.
   function getValue(item: RatingFormItem) {
     return values[item.id] ?? item.myRating ?? { urgency: 3, impact: 3 }
+  }
+
+  function getNotesDraft(item: RatingFormItem) {
+    return notesDrafts[item.id] ?? item.notes ?? ''
+  }
+
+  async function saveNotes(item: RatingFormItem) {
+    setNotesError(null)
+    setSavingNotesId(item.id)
+    try {
+      const res = await updateRatingFormItemNotes(token, item.id, getNotesDraft(item).trim() || null)
+      if (res.error) { setNotesError(res.error); return }
+      router.refresh()
+    } catch {
+      setNotesError('No se pudo actualizar — probá recargar la página')
+    } finally {
+      setSavingNotesId(null)
+    }
   }
 
   function setValue(itemId: string, field: 'urgency' | 'impact', value: number) {
@@ -136,7 +163,19 @@ export function RatingForm({ token, items, envelopes }: { token: string; items: 
                     <span className="text-[10px] text-sky-400/80 font-bold tabular-nums shrink-0">{fmtMoney(item.estimated_amount, item.currency_code)}</span>
                   )}
                 </div>
-                {item.notes && <p className="text-[10px] text-zinc-500">{item.notes}</p>}
+                <textarea
+                  value={getNotesDraft(item)}
+                  onChange={e => setNotesDrafts(prev => ({ ...prev, [item.id]: e.target.value }))}
+                  placeholder="Agregá detalle (qué hace falta, medidas, etc.) para mejorar el estimado de costo"
+                  rows={2}
+                  className="w-full bg-white/[0.06] border border-white/[0.08] rounded-lg px-2 py-1.5 text-[10px] text-zinc-300 placeholder-zinc-600 focus:outline-none focus:border-sky-400/40 resize-none"
+                />
+                {getNotesDraft(item) !== (item.notes ?? '') && (
+                  <button onClick={() => saveNotes(item)} disabled={savingNotesId === item.id}
+                    className="text-[9px] font-black text-sky-400/70 hover:text-sky-400 disabled:opacity-50">
+                    {savingNotesId === item.id ? 'Actualizando estimado...' : '✨ Guardar y re-estimar costo'}
+                  </button>
+                )}
                 <div className="flex gap-3">
                   <label className="flex-1 space-y-1">
                     <span className="text-[9px] text-zinc-500 uppercase tracking-wider">Urgencia</span>
@@ -158,6 +197,8 @@ export function RatingForm({ token, items, envelopes }: { token: string; items: 
           </div>
         ))
       )}
+
+      {notesError && <p className="text-[9px] text-rose-400">{notesError}</p>}
 
       {items.length > 0 && (
         <div className="space-y-2">

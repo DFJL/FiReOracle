@@ -134,6 +134,31 @@ export async function updateHomeImprovementItem(input: UpdateHomeImprovementItem
   return { error: null }
 }
 
+// Dedicated from updateHomeImprovementItem: saving a longer description is
+// exactly the case where the AI estimate is worth refreshing, so this does
+// both in one call instead of making the caller remember to chain them. A
+// failed/empty re-estimate just keeps whatever cost was already there.
+export async function updateNotesAndReestimate(id: string, notes: string | null): Promise<{ error: string | null }> {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'No autenticado' }
+
+  const admin = createAdminClient()
+  const { data: row } = await admin.from('home_improvement_items')
+    .select('title').eq('id', id).eq('user_id', user.id).maybeSingle()
+  if (!row) return { error: 'Ítem no encontrado' }
+
+  const guess = await estimateHomeImprovementCost(row.title, notes)
+  const patch: Record<string, unknown> = { notes: notes?.trim() || null }
+  if (guess.amount != null) patch.estimated_amount = guess.amount
+
+  const { error } = await admin.from('home_improvement_items').update(patch as never).eq('id', id).eq('user_id', user.id)
+  if (error) return { error: error.message }
+
+  revalidatePath('/presupuesto')
+  return { error: null }
+}
+
 // Dedicated from updateHomeImprovementItem since moving through the kanban
 // also needs to stamp/clear completed_at — a plain field edit never touches it.
 export async function setHomeImprovementItemStatus(id: string, status: HomeImprovementStatus): Promise<{ error: string | null }> {

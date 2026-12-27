@@ -157,6 +157,32 @@ export async function addRatingFormItem(token: string, title: string, notes: str
   return { error: null }
 }
 
+// Lets a rater add detail to an EXISTING item (not just brand-new ones via
+// addRatingFormItem) so the AI cost guess can improve — same ownership
+// check as submitRatings: only items this token's account actually owns.
+export async function updateRatingFormItemNotes(token: string, itemId: string, notes: string | null): Promise<{ error: string | null }> {
+  const admin = createAdminClient()
+  const { data: tokenRow } = await admin.from('home_improvement_rating_tokens')
+    .select('user_id')
+    .eq('token', token)
+    .maybeSingle()
+  if (!tokenRow) return { error: 'Este link ya no es válido' }
+
+  const { data: row } = await admin.from('home_improvement_items')
+    .select('title').eq('id', itemId).eq('user_id', tokenRow.user_id).maybeSingle()
+  if (!row) return { error: 'Ítem no encontrado' }
+
+  const guess = await estimateHomeImprovementCost(row.title, notes)
+  const patch: Record<string, unknown> = { notes: notes?.trim() || null }
+  if (guess.amount != null) patch.estimated_amount = guess.amount
+
+  const { error } = await admin.from('home_improvement_items').update(patch as never).eq('id', itemId).eq('user_id', tokenRow.user_id)
+  if (error) return { error: error.message }
+
+  revalidatePath('/presupuesto')
+  return { error: null }
+}
+
 export async function submitRatings(
   token: string,
   ratings: { item_id: string; urgency: number; impact: number }[],

@@ -4,7 +4,7 @@ import { useMemo, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   addHomeImprovementItem, updateHomeImprovementItem, setHomeImprovementItemStatus, deleteHomeImprovementItem,
-  estimateHomeImprovementCost,
+  estimateHomeImprovementCost, updateNotesAndReestimate,
   type HomeImprovementItem, type HomeImprovementStatus,
 } from '@/app/actions/homeImprovements'
 import {
@@ -348,26 +348,57 @@ function KanbanColumn({
 // both feel like the same feature.
 function QuickRateRow({ item, onChanged }: { item: HomeImprovementItem; onChanged: () => void }) {
   const [isPending, startTransition] = useTransition()
+  const [notesOpen, setNotesOpen] = useState(false)
+  const [notesDraft, setNotesDraft] = useState(item.notes ?? '')
+  const [savingNotes, setSavingNotes] = useState(false)
+
   function set(field: 'urgency' | 'impact', value: number) {
     startTransition(async () => {
       await updateHomeImprovementItem({ id: item.id, [field]: value })
       onChanged()
     })
   }
+
+  async function saveNotes() {
+    setSavingNotes(true)
+    await updateNotesAndReestimate(item.id, notesDraft.trim() || null)
+    setSavingNotes(false)
+    onChanged()
+  }
+
   return (
-    <div className="flex items-center gap-2 py-1.5">
-      <p className="flex-1 min-w-0 text-[10px] text-zinc-300 truncate">{item.title}</p>
-      {item.estimated_amount != null && (
-        <span className="text-[9px] text-zinc-500 tabular-nums shrink-0 hidden sm:inline">{fmtMoney(item.estimated_amount, item.currency_code)}</span>
+    <div className="py-1.5 space-y-1">
+      <div className="flex items-center gap-2">
+        <button onClick={() => setNotesOpen(v => !v)}
+          className="flex-1 min-w-0 text-left text-[10px] text-zinc-300 truncate hover:text-sky-400/80"
+          title="Agregar detalle para mejorar el estimado de IA">
+          {item.title}
+        </button>
+        {item.estimated_amount != null && (
+          <span className="text-[9px] text-zinc-500 tabular-nums shrink-0 hidden sm:inline">{fmtMoney(item.estimated_amount, item.currency_code)}</span>
+        )}
+        <select value={item.urgency} disabled={isPending} onChange={e => set('urgency', parseInt(e.target.value))}
+          className="shrink-0 bg-white/[0.06] border border-white/[0.08] rounded px-1 py-0.5 text-[9px] text-white disabled:opacity-50">
+          {[1, 2, 3, 4, 5].map(n => <option key={n} value={n}>U{n}</option>)}
+        </select>
+        <select value={item.impact} disabled={isPending} onChange={e => set('impact', parseInt(e.target.value))}
+          className="shrink-0 bg-white/[0.06] border border-white/[0.08] rounded px-1 py-0.5 text-[9px] text-white disabled:opacity-50">
+          {[1, 2, 3, 4, 5].map(n => <option key={n} value={n}>I{n}</option>)}
+        </select>
+      </div>
+      {notesOpen && (
+        <div className="space-y-1 pl-1">
+          <textarea value={notesDraft} onChange={e => setNotesDraft(e.target.value)} rows={2}
+            placeholder="Agregá detalle (qué hace falta, medidas, etc.) para mejorar el estimado de costo"
+            className="w-full bg-white/[0.06] border border-white/[0.08] rounded-lg px-2 py-1.5 text-[10px] text-zinc-300 placeholder-zinc-600 focus:outline-none focus:border-sky-400/40 resize-none" />
+          {notesDraft !== (item.notes ?? '') && (
+            <button onClick={saveNotes} disabled={savingNotes}
+              className="text-[9px] font-black text-sky-400/70 hover:text-sky-400 disabled:opacity-50">
+              {savingNotes ? 'Actualizando estimado...' : '✨ Guardar y re-estimar costo'}
+            </button>
+          )}
+        </div>
       )}
-      <select value={item.urgency} disabled={isPending} onChange={e => set('urgency', parseInt(e.target.value))}
-        className="shrink-0 bg-white/[0.06] border border-white/[0.08] rounded px-1 py-0.5 text-[9px] text-white disabled:opacity-50">
-        {[1, 2, 3, 4, 5].map(n => <option key={n} value={n}>U{n}</option>)}
-      </select>
-      <select value={item.impact} disabled={isPending} onChange={e => set('impact', parseInt(e.target.value))}
-        className="shrink-0 bg-white/[0.06] border border-white/[0.08] rounded px-1 py-0.5 text-[9px] text-white disabled:opacity-50">
-        {[1, 2, 3, 4, 5].map(n => <option key={n} value={n}>I{n}</option>)}
-      </select>
     </div>
   )
 }
