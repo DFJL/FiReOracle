@@ -1579,6 +1579,60 @@ export type Database = {
         }
         Relationships: []
       }
+      home_improvement_items: {
+        Row: {
+          completed_at: string | null
+          created_at: string
+          currency_code: string
+          envelope_id: string | null
+          estimated_amount: number | null
+          id: string
+          impact: number
+          notes: string | null
+          status: string
+          title: string
+          urgency: number
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          completed_at?: string | null
+          created_at?: string
+          currency_code?: string
+          envelope_id?: string | null
+          estimated_amount?: number | null
+          id?: string
+          impact?: number
+          notes?: string | null
+          status?: string
+          title: string
+          urgency?: number
+          user_id: string
+        }
+        Update: {
+          completed_at?: string | null
+          created_at?: string
+          currency_code?: string
+          envelope_id?: string | null
+          estimated_amount?: number | null
+          id?: string
+          impact?: number
+          notes?: string | null
+          status?: string
+          title?: string
+          urgency?: number
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "home_improvement_items_envelope_id_fkey"
+            columns: ["envelope_id"]
+            isOneToOne: false
+            referencedRelation: "savings_envelopes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       investment_instruments: {
         Row: {
           annual_rate: number | null
