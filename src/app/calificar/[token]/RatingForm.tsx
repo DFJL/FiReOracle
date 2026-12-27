@@ -14,13 +14,44 @@ function fmtMoney(amount: number, currencyCode: string) {
   return currencyCode === 'USD' ? fmtUSD(amount) : fmtCRC(amount)
 }
 
+type Values = Record<string, { urgency: number; impact: number }>
+
+function draftKey(token: string) {
+  return `mejoras-casa-rating-draft-${token}`
+}
+
+function loadDraft(token: string): Values {
+  if (typeof window === 'undefined') return {}
+  try {
+    return JSON.parse(window.localStorage.getItem(draftKey(token)) ?? '{}') as Values
+  } catch {
+    return {}
+  }
+}
+
+function saveDraft(token: string, values: Values) {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(draftKey(token), JSON.stringify(values))
+  } catch {
+    // localStorage can be full/disabled — the draft is a convenience, not critical
+  }
+}
+
 export function RatingForm({ token, items, envelopes }: { token: string; items: RatingFormItem[]; envelopes: RatingFormEnvelope[] }) {
   const router = useRouter()
-  const [values, setValues] = useState<Record<string, { urgency: number; impact: number }>>(
-    () => Object.fromEntries(items.map(i => [i.id, i.myRating ?? { urgency: 3, impact: 3 }])),
-  )
+  // A draft saved in this browser (from an edit that hasn't been confirmed
+  // saved yet) wins over the server's last-saved value — otherwise a failed
+  // submit (e.g. after the app redeployed mid-session, invalidating the
+  // page's server action references) would silently drop her unsaved work
+  // on the next render.
+  const [values, setValues] = useState<Values>(() => {
+    const draft = loadDraft(token)
+    return Object.fromEntries(items.map(i => [i.id, draft[i.id] ?? i.myRating ?? { urgency: 3, impact: 3 }]))
+  })
   const [isPending, startTransition] = useTransition()
   const [done, setDone] = useState(false)
+  const [submitError, setSubmitError] = useState(false)
 
   const [newTitle, setNewTitle] = useState('')
   const [newNotes, setNewNotes] = useState('')
@@ -35,14 +66,29 @@ export function RatingForm({ token, items, envelopes }: { token: string; items: 
   }
 
   function setValue(itemId: string, field: 'urgency' | 'impact', value: number) {
-    setValues(prev => ({ ...prev, [itemId]: { ...(prev[itemId] ?? { urgency: 3, impact: 3 }), [field]: value } }))
+    setValues(prev => {
+      const next = { ...prev, [itemId]: { ...(prev[itemId] ?? { urgency: 3, impact: 3 }), [field]: value } }
+      saveDraft(token, next)
+      return next
+    })
     setDone(false)
+    setSubmitError(false)
   }
 
   function submit() {
     startTransition(async () => {
-      await submitRatings(token, items.map(i => ({ item_id: i.id, ...getValue(i) })))
-      setDone(true)
+      try {
+        const res = await submitRatings(token, items.map(i => ({ item_id: i.id, ...getValue(i) })))
+        if (res.error) { setSubmitError(true); return }
+        saveDraft(token, {}) // confirmed saved server-side — the local draft can go
+        setSubmitError(false)
+        setDone(true)
+      } catch {
+        // Most commonly: the app redeployed while this page was open, so the
+        // browser's JS no longer matches the server. The draft above is
+        // untouched, so reloading and resubmitting recovers everything.
+        setSubmitError(true)
+      }
     })
   }
 
@@ -50,10 +96,14 @@ export function RatingForm({ token, items, envelopes }: { token: string; items: 
     if (!newTitle.trim()) { setAddError('Poné un título'); return }
     setAddError(null)
     startAddTransition(async () => {
-      const res = await addRatingFormItem(token, newTitle, newNotes.trim() || null)
-      if (res.error) { setAddError(res.error); return }
-      setNewTitle(''); setNewNotes('')
-      router.refresh()
+      try {
+        const res = await addRatingFormItem(token, newTitle, newNotes.trim() || null)
+        if (res.error) { setAddError(res.error); return }
+        setNewTitle(''); setNewNotes('')
+        router.refresh()
+      } catch {
+        setAddError('No se pudo agregar — probá recargar la página')
+      }
     })
   }
 
@@ -110,10 +160,23 @@ export function RatingForm({ token, items, envelopes }: { token: string; items: 
       )}
 
       {items.length > 0 && (
-        <button onClick={submit} disabled={isPending}
-          className="w-full py-2.5 rounded-xl bg-sky-400/15 text-sky-400 text-[12px] font-black disabled:opacity-50">
-          {isPending ? 'Guardando...' : done ? '✓ Guardado — podés seguir editando' : 'Guardar mis calificaciones'}
-        </button>
+        <div className="space-y-2">
+          <button onClick={submit} disabled={isPending}
+            className="w-full py-2.5 rounded-xl bg-sky-400/15 text-sky-400 text-[12px] font-black disabled:opacity-50">
+            {isPending ? 'Guardando...' : done ? '✓ Guardado — podés seguir editando' : 'Guardar mis calificaciones'}
+          </button>
+          {submitError && (
+            <div className="rounded-lg bg-rose-400/10 border border-rose-400/20 p-2.5 space-y-1.5">
+              <p className="text-[10px] text-rose-300">
+                No se pudo guardar — probablemente la página se actualizó mientras calificabas. Tus respuestas están a salvo en este navegador: recargá y volvé a tocar &quot;Guardar&quot;.
+              </p>
+              <button onClick={() => window.location.reload()}
+                className="w-full py-1.5 rounded-lg bg-rose-400/15 text-rose-300 text-[10px] font-black">
+                Recargar página
+              </button>
+            </div>
+          )}
+        </div>
       )}
 
       <div className="rounded-xl bg-white/[0.02] border border-white/[0.05] p-3 space-y-1.5">
