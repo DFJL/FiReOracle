@@ -134,6 +134,27 @@ export async function updateHomeImprovementItem(input: UpdateHomeImprovementItem
   return { error: null }
 }
 
+// Reassigns several items to the same sobre in one shot — e.g. after
+// consolidating two "mejoras casa" envelopes into one, the items still
+// point at whichever sobre they were created under and need to be moved
+// over by hand.
+export async function updateHomeImprovementItemsEnvelope(ids: string[], envelopeId: string | null): Promise<{ error: string | null }> {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'No autenticado' }
+  if (ids.length === 0) return { error: null }
+
+  const admin = createAdminClient()
+  const { error } = await admin.from('home_improvement_items')
+    .update({ envelope_id: envelopeId } as never)
+    .in('id', ids)
+    .eq('user_id', user.id)
+  if (error) return { error: error.message }
+
+  revalidatePath('/presupuesto')
+  return { error: null }
+}
+
 // Dedicated from updateHomeImprovementItem: saving a longer description is
 // exactly the case where the AI estimate is worth refreshing, so this does
 // both in one call instead of making the caller remember to chain them. A

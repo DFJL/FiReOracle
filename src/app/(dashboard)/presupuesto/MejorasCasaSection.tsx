@@ -1,10 +1,10 @@
 'use client'
 
-import { useMemo, useState, useTransition } from 'react'
+import { useMemo, useState, useTransition, type DragEvent } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   addHomeImprovementItem, updateHomeImprovementItem, setHomeImprovementItemStatus, deleteHomeImprovementItem,
-  estimateHomeImprovementCost, updateNotesAndReestimate,
+  estimateHomeImprovementCost, updateNotesAndReestimate, updateHomeImprovementItemsEnvelope,
   type HomeImprovementItem, type HomeImprovementStatus,
 } from '@/app/actions/homeImprovements'
 import {
@@ -82,13 +82,15 @@ function ScoreBadge({ item, ratings }: { item: HomeImprovementItem; ratings: Rat
 }
 
 function ItemCard({
-  item, envelopeName, leafEnvelopes, ratings, onChanged,
+  item, envelopeName, leafEnvelopes, ratings, onChanged, checked, onToggleCheck,
 }: {
   item: HomeImprovementItem
   envelopeName: string | null
   leafEnvelopes: Envelope[]
   ratings: RatingRow[]
   onChanged: () => void
+  checked: boolean
+  onToggleCheck: () => void
 }) {
   const [editing, setEditing] = useState(false)
   const [isPending, startTransition] = useTransition()
@@ -112,8 +114,13 @@ function ItemCard({
   }
 
   return (
-    <div className="rounded-lg bg-white/[0.03] border border-white/[0.06] p-2 space-y-1.5">
+    <div
+      draggable
+      onDragStart={e => { e.dataTransfer.setData('text/plain', item.id); e.dataTransfer.effectAllowed = 'move' }}
+      className="rounded-lg bg-white/[0.03] border border-white/[0.06] p-2 space-y-1.5 cursor-grab active:cursor-grabbing">
       <div className="flex items-start gap-1.5">
+        <input type="checkbox" checked={checked} onChange={onToggleCheck}
+          className="mt-0.5 shrink-0 accent-sky-400 w-3 h-3 cursor-pointer" />
         <p className="text-[10px] text-zinc-200 flex-1 min-w-0">{item.title}</p>
         <ScoreBadge item={item} ratings={ratings} />
       </div>
@@ -375,7 +382,7 @@ function SuggestionPanel({
 }
 
 function KanbanColumn({
-  status, items, envelopeName, leafEnvelopes, ratings, onChanged,
+  status, items, envelopeName, leafEnvelopes, ratings, onChanged, checkedIds, onToggleCheck,
 }: {
   status: HomeImprovementStatus
   items: HomeImprovementItem[]
@@ -383,21 +390,90 @@ function KanbanColumn({
   leafEnvelopes: Envelope[]
   ratings: RatingRow[]
   onChanged: () => void
+  checkedIds: Set<string>
+  onToggleCheck: (id: string) => void
 }) {
+  const [isPending, startTransition] = useTransition()
+  const [dragOver, setDragOver] = useState(false)
+
+  function handleDrop(e: DragEvent<HTMLDivElement>) {
+    e.preventDefault()
+    setDragOver(false)
+    const id = e.dataTransfer.getData('text/plain')
+    if (!id) return
+    const item = items.find(i => i.id === id)
+    if (item) return // already in this column
+    startTransition(async () => { await setHomeImprovementItemStatus(id, status); onChanged() })
+  }
+
   return (
-    <div className="space-y-1.5 min-w-0">
+    <div
+      onDragOver={e => { e.preventDefault(); setDragOver(true) }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={handleDrop}
+      className={`space-y-1.5 min-w-0 rounded-lg transition-colors ${dragOver ? 'bg-sky-400/[0.06] ring-1 ring-sky-400/30' : ''}`}>
       <p className="text-[9px] font-black text-zinc-500 uppercase tracking-wider">
         {STATUS_LABEL[status]} <span className="text-zinc-700 normal-case tracking-normal">({items.length})</span>
+        {isPending && <span className="text-sky-400/70 normal-case tracking-normal"> moviendo...</span>}
       </p>
-      <div className="space-y-1.5">
+      <div className="space-y-1.5 min-h-[2rem]">
         {items.length === 0 ? (
-          <p className="text-[9px] text-zinc-700 italic py-1">vacío</p>
+          <p className="text-[9px] text-zinc-700 italic py-1">{dragOver ? 'soltá acá' : 'vacío'}</p>
         ) : (
           items.map(item => (
-            <ItemCard key={item.id} item={item} envelopeName={envelopeName(item.envelope_id)} leafEnvelopes={leafEnvelopes} ratings={ratings} onChanged={onChanged} />
+            <ItemCard key={item.id} item={item} envelopeName={envelopeName(item.envelope_id)} leafEnvelopes={leafEnvelopes} ratings={ratings} onChanged={onChanged}
+              checked={checkedIds.has(item.id)} onToggleCheck={() => onToggleCheck(item.id)} />
           ))
         )}
       </div>
+    </div>
+  )
+}
+
+// Sticky bar that appears once something is checked in the kanban — mirrors
+// the "✏️ Editar N seleccionados" batch pattern from /tarjetas, scoped here
+// to the one field worth reassigning in bulk: the sobre.
+function BatchSobreBar({
+  checkedIds, leafEnvelopes, onApplied, onClear,
+}: {
+  checkedIds: Set<string>
+  leafEnvelopes: Envelope[]
+  onApplied: () => void
+  onClear: () => void
+}) {
+  const [envelopeId, setEnvelopeId] = useState('')
+  const [isPending, startTransition] = useTransition()
+  const [error, setError] = useState<string | null>(null)
+
+  if (checkedIds.size === 0) return null
+
+  function apply() {
+    setError(null)
+    startTransition(async () => {
+      const res = await updateHomeImprovementItemsEnvelope([...checkedIds], envelopeId || null)
+      if (res.error) { setError(res.error); return }
+      setEnvelopeId('')
+      onClear()
+      onApplied()
+    })
+  }
+
+  return (
+    <div className="sticky top-2 z-10 flex items-center gap-2 flex-wrap rounded-lg bg-zinc-900 border border-sky-400/30 px-3 py-1.5 shadow-lg">
+      <span className="text-[9px] text-zinc-400 shrink-0">✏️ {checkedIds.size} seleccionado{checkedIds.size !== 1 ? 's' : ''}: mover a sobre</span>
+      <select value={envelopeId} onChange={e => setEnvelopeId(e.target.value)}
+        className="bg-white/[0.06] border border-white/[0.08] rounded px-1.5 py-0.5 text-[10px] text-white">
+        <option value="">💭 Sin sobre asignado</option>
+        {leafEnvelopes.map(e => (
+          <option key={e.id} value={e.id}>{e.name}{e.custodio ? ` (${e.custodio})` : ''}</option>
+        ))}
+      </select>
+      <button onClick={apply} disabled={isPending}
+        className="px-2 py-0.5 rounded bg-sky-400/15 text-sky-400 text-[9px] font-black disabled:opacity-50">
+        {isPending ? '...' : 'Aplicar'}
+      </button>
+      <button onClick={onClear} className="px-2 py-0.5 rounded bg-white/[0.06] text-zinc-400 text-[9px]">Cancelar</button>
+      {error && <span className="text-[9px] text-rose-400">{error}</span>}
     </div>
   )
 }
@@ -571,6 +647,15 @@ export function MejorasCasaSection({
   const router = useRouter()
   const [collapsed, setCollapsed] = useState(false)
   const [showAdd, setShowAdd] = useState(false)
+  const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set())
+
+  function toggleCheck(id: string) {
+    setCheckedIds(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id); else next.add(id)
+      return next
+    })
+  }
 
   const leafEnvelopes = useMemo(
     () => envelopes.filter(e => !envelopes.some(child => child.parent_envelope_id === e.id)),
@@ -612,6 +697,8 @@ export function MejorasCasaSection({
 
           <RatingLinksPanel tokens={ratingTokens} onChanged={router.refresh} />
 
+          <BatchSobreBar checkedIds={checkedIds} leafEnvelopes={leafEnvelopes} onApplied={router.refresh} onClear={() => setCheckedIds(new Set())} />
+
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             {STATUS_ORDER.map(status => (
               <KanbanColumn
@@ -622,6 +709,8 @@ export function MejorasCasaSection({
                 leafEnvelopes={leafEnvelopes}
                 ratings={ratings}
                 onChanged={router.refresh}
+                checkedIds={checkedIds}
+                onToggleCheck={toggleCheck}
               />
             ))}
           </div>
