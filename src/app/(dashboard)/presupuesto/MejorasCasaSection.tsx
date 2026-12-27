@@ -49,11 +49,21 @@ function groupByEnvelope(items: HomeImprovementItem[], envelopeName: (id: string
 // Each vote is one person's urgencia+impacto (2-10): the item's own fields
 // count as the account owner's vote, and every row in `ratings` for this
 // item (e.g. Sita's, submitted through /calificar/[token]) adds another.
-// The score is the plain average across all of them, so an extra rater
-// just blends in instead of requiring the formula to be rebalanced.
+// The base score is the plain average across all of them, so an extra
+// rater just blends in instead of requiring the formula to be rebalanced.
+// On top of that, items where everyone who rated agrees closely get a small
+// consensus bonus — two people independently landing on the same urgency
+// says more than either one scoring high alone, since it isn't just one
+// person's pet priority. With only one vote there's nothing to agree on,
+// so no bonus applies.
+const AGREEMENT_BONUS_MAX = 1.5
 function score(item: HomeImprovementItem, ratings: RatingRow[]) {
   const votes = [item.urgency + item.impact, ...ratings.filter(r => r.item_id === item.id).map(r => r.urgency + r.impact)]
-  return votes.reduce((a, b) => a + b, 0) / votes.length
+  const base = votes.reduce((a, b) => a + b, 0) / votes.length
+  if (votes.length < 2) return base
+  const spread = Math.max(...votes) - Math.min(...votes) // 0 (all agree) to 8 (one said 2, another said 10)
+  const agreement = 1 - spread / 8
+  return base + agreement * AGREEMENT_BONUS_MAX
 }
 
 // The actual ranking key: rating score discounted by how many months away
@@ -86,9 +96,14 @@ function priorityIndex(
 
 function ScoreBadge({ item, ratings }: { item: HomeImprovementItem; ratings: RatingRow[] }) {
   const s = score(item, ratings)
+  const votes = [item.urgency + item.impact, ...ratings.filter(r => r.item_id === item.id).map(r => r.urgency + r.impact)]
+  const highAgreement = votes.length >= 2 && Math.max(...votes) - Math.min(...votes) <= 1
   return (
-    <span className="shrink-0 text-[9px] font-black tabular-nums px-1.5 py-0.5 rounded bg-sky-400/15 text-sky-400">
-      {Number.isInteger(s) ? s : s.toFixed(1)}
+    <span className="shrink-0 flex items-center gap-1">
+      {highAgreement && <span title="Todos los que calificaron coinciden de cerca">🤝</span>}
+      <span className="text-[9px] font-black tabular-nums px-1.5 py-0.5 rounded bg-sky-400/15 text-sky-400">
+        {Number.isInteger(s) ? s : s.toFixed(1)}
+      </span>
     </span>
   )
 }
@@ -371,8 +386,11 @@ function SuggestionPanel({
         const top = candidates[0]
         const topCostCRC = top ? toCRC(top.estimated_amount ?? 0, top.currency_code, tcRate) : 0
         const monthlyBudget = envelopeMonthlyBudgetMap[envId] ?? 0
+        const quincenaBudget = monthlyBudget / 2
         const missing = topCostCRC - balance
-        const monthsToGo = monthlyBudget > 0 && missing > 0 ? Math.ceil(missing / monthlyBudget) : null
+        // Quincenas, not months: money actually lands twice a month (payday
+        // cadence), so that's the unit that matches when it'll really show up.
+        const quincenasToGo = quincenaBudget > 0 && missing > 0 ? Math.ceil(missing / quincenaBudget) : null
 
         // Turns the recommendation into actual kanban moves: whatever fits
         // the balance today goes to en_curso, and whatever's next in line
@@ -390,7 +408,7 @@ function SuggestionPanel({
               <span className="text-[10px] text-sky-400 font-bold tabular-nums">{fmtCRC(balance)}</span>
             </div>
             {monthlyBudget > 0 && (
-              <p className="text-[8px] text-zinc-600">presupuesto estimado: {fmtCRC(monthlyBudget)}/mes</p>
+              <p className="text-[8px] text-zinc-600">presupuesto estimado: {fmtCRC(monthlyBudget)}/mes (≈{fmtCRC(quincenaBudget)}/quincena)</p>
             )}
             {!top ? (
               <p className="text-[9px] text-zinc-600">no hay ítems pendientes en este sobre</p>
@@ -405,7 +423,7 @@ function SuggestionPanel({
               <p className="text-[9px] text-amber-400/90">
                 ⏳ Acumulá para <span className="font-bold">&quot;{top.title}&quot;</span> — te faltan {fmtCRC(missing)}
                 <span className="text-zinc-500"> (cuesta {fmtCRC(topCostCRC)}, tenés {fmtCRC(balance)})</span>
-                {monthsToGo != null && <span className="text-zinc-500"> · ~{monthsToGo} {monthsToGo === 1 ? 'mes' : 'meses'} más al ritmo actual</span>}
+                {quincenasToGo != null && <span className="text-zinc-500"> · ~{quincenasToGo} {quincenasToGo === 1 ? 'quincena' : 'quincenas'} más al ritmo actual</span>}
               </p>
             )}
             {affordable.length > 0 && nextUp && (

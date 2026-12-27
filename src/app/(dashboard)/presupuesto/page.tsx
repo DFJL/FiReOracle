@@ -502,12 +502,15 @@ export default async function PresupuestoPage({
     envelopeBalanceMap[e.id] = rollupBalance(e.id, envChildrenByParent, envOwnBalance, envCountableIds)
   }
 
-  // Active monthly savings budget per sobre — lets the Mejoras de casa
-  // recommendation estimate how many months until an item becomes
-  // affordable, not just whether it is right now.
+  // Active monthly budget per sobre — lets the Mejoras de casa recommendation
+  // estimate how long until an item becomes affordable, not just whether it
+  // is right now. Any budget_type counts here (not just 'savings'): e.g. the
+  // CrossFit sobre's line is a recurring 'expense' (membership), but it's
+  // still the rate money moves through that sobre, so it's still the right
+  // number to measure a home-gym item's timeline against.
   const envelopeMonthlyBudgetMap: Record<string, number> = {}
   for (const b of budgetRows) {
-    if (b.budget_type !== 'savings' || !b.envelope_id) continue
+    if (!b.envelope_id) continue
     envelopeMonthlyBudgetMap[b.envelope_id] = (envelopeMonthlyBudgetMap[b.envelope_id] ?? 0) + Number(b.monthly_limit ?? 0)
   }
 
