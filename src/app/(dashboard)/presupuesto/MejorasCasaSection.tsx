@@ -7,6 +7,10 @@ import {
   estimateHomeImprovementCost,
   type HomeImprovementItem, type HomeImprovementStatus,
 } from '@/app/actions/homeImprovements'
+import {
+  createRatingToken, deleteRatingToken,
+  type RatingToken, type RatingRow,
+} from '@/app/actions/homeImprovementRatings'
 import type { Envelope } from './PresupuestoClient'
 
 function fmtCRC(n: number) {
@@ -30,27 +34,32 @@ const STATUS_LABEL: Record<HomeImprovementStatus, string> = {
 }
 const STATUS_ORDER: HomeImprovementStatus[] = ['idea', 'priorizado', 'en_curso', 'hecho']
 
-// Simple, transparent default: urgencia + impacto (2-10). Ties go to the
-// cheaper item first — same urgency+impact but less money gets more done
-// per colón available in the sobre.
-function score(item: HomeImprovementItem) {
-  return item.urgency + item.impact
+// Each vote is one person's urgencia+impacto (2-10): the item's own fields
+// count as the account owner's vote, and every row in `ratings` for this
+// item (e.g. Sita's, submitted through /calificar/[token]) adds another.
+// The score is the plain average across all of them, so an extra rater
+// just blends in instead of requiring the formula to be rebalanced.
+function score(item: HomeImprovementItem, ratings: RatingRow[]) {
+  const votes = [item.urgency + item.impact, ...ratings.filter(r => r.item_id === item.id).map(r => r.urgency + r.impact)]
+  return votes.reduce((a, b) => a + b, 0) / votes.length
 }
 
-function ScoreBadge({ item }: { item: HomeImprovementItem }) {
+function ScoreBadge({ item, ratings }: { item: HomeImprovementItem; ratings: RatingRow[] }) {
+  const s = score(item, ratings)
   return (
     <span className="shrink-0 text-[9px] font-black tabular-nums px-1.5 py-0.5 rounded bg-sky-400/15 text-sky-400">
-      {score(item)}
+      {Number.isInteger(s) ? s : s.toFixed(1)}
     </span>
   )
 }
 
 function ItemCard({
-  item, envelopeName, leafEnvelopes, onChanged,
+  item, envelopeName, leafEnvelopes, ratings, onChanged,
 }: {
   item: HomeImprovementItem
   envelopeName: string | null
   leafEnvelopes: Envelope[]
+  ratings: RatingRow[]
   onChanged: () => void
 }) {
   const [editing, setEditing] = useState(false)
@@ -78,14 +87,17 @@ function ItemCard({
     <div className="rounded-lg bg-white/[0.03] border border-white/[0.06] p-2 space-y-1.5">
       <div className="flex items-start gap-1.5">
         <p className="text-[10px] text-zinc-200 flex-1 min-w-0">{item.title}</p>
-        <ScoreBadge item={item} />
+        <ScoreBadge item={item} ratings={ratings} />
       </div>
       {item.notes && <p className="text-[9px] text-zinc-600">{item.notes}</p>}
       <div className="flex items-center gap-1.5 flex-wrap">
         {item.estimated_amount != null && (
           <span className="text-[9px] text-zinc-400 tabular-nums">{fmtMoney(item.estimated_amount, item.currency_code)}</span>
         )}
-        <span className="text-[8px] text-zinc-600">U{item.urgency}·I{item.impact}</span>
+        <span className="text-[8px] text-zinc-600">🗳️ Yo: U{item.urgency}·I{item.impact}</span>
+        {ratings.filter(r => r.item_id === item.id).map(r => (
+          <span key={r.rater_name} className="text-[8px] text-zinc-600">🗳️ {r.rater_name}: U{r.urgency}·I{r.impact}</span>
+        ))}
         {envelopeName && <span className="text-[8px] text-sky-400/70 truncate">💰 {envelopeName}</span>}
       </div>
       <div className="flex items-center justify-between pt-0.5">
@@ -247,12 +259,13 @@ function AddItemForm({ leafEnvelopes, onAdded }: { leafEnvelopes: Envelope[]; on
 // can still cover the running total, so it answers "which ones, in what
 // order" rather than just "how much is left".
 function SuggestionPanel({
-  items, envelopes, envelopeBalanceMap, tcRate,
+  items, envelopes, envelopeBalanceMap, tcRate, ratings,
 }: {
   items: HomeImprovementItem[]
   envelopes: Envelope[]
   envelopeBalanceMap: Record<string, number>
   tcRate: number
+  ratings: RatingRow[]
 }) {
   const envelopeIdsInUse = useMemo(
     () => [...new Set(items.filter(i => i.envelope_id && i.status !== 'hecho').map(i => i.envelope_id!))],
@@ -269,7 +282,7 @@ function SuggestionPanel({
         const balance = envelopeBalanceMap[envId] ?? 0
         const candidates = items
           .filter(i => i.envelope_id === envId && (i.status === 'idea' || i.status === 'priorizado'))
-          .sort((a, b) => score(b) - score(a) || toCRC(a.estimated_amount ?? 0, a.currency_code, tcRate) - toCRC(b.estimated_amount ?? 0, b.currency_code, tcRate))
+          .sort((a, b) => score(b, ratings) - score(a, ratings) || toCRC(a.estimated_amount ?? 0, a.currency_code, tcRate) - toCRC(b.estimated_amount ?? 0, b.currency_code, tcRate))
 
         let running = 0
         const affordable: HomeImprovementItem[] = []
@@ -302,12 +315,13 @@ function SuggestionPanel({
 }
 
 function KanbanColumn({
-  status, items, envelopeName, leafEnvelopes, onChanged,
+  status, items, envelopeName, leafEnvelopes, ratings, onChanged,
 }: {
   status: HomeImprovementStatus
   items: HomeImprovementItem[]
   envelopeName: (id: string | null) => string | null
   leafEnvelopes: Envelope[]
+  ratings: RatingRow[]
   onChanged: () => void
 }) {
   return (
@@ -320,7 +334,7 @@ function KanbanColumn({
           <p className="text-[9px] text-zinc-700 italic py-1">vacío</p>
         ) : (
           items.map(item => (
-            <ItemCard key={item.id} item={item} envelopeName={envelopeName(item.envelope_id)} leafEnvelopes={leafEnvelopes} onChanged={onChanged} />
+            <ItemCard key={item.id} item={item} envelopeName={envelopeName(item.envelope_id)} leafEnvelopes={leafEnvelopes} ratings={ratings} onChanged={onChanged} />
           ))
         )}
       </div>
@@ -328,13 +342,72 @@ function KanbanColumn({
   )
 }
 
+// Shareable public links so someone outside the app (e.g. Sita) can rate
+// each item's urgencia/impacto without logging in — the full URL is the
+// credential, so it's shown here to copy and send, never logged anywhere else.
+function RatingLinksPanel({ tokens, onChanged }: { tokens: RatingToken[]; onChanged: () => void }) {
+  const [name, setName] = useState('')
+  const [isPending, startTransition] = useTransition()
+  const [copiedToken, setCopiedToken] = useState<string | null>(null)
+  const [origin] = useState(() => (typeof window !== 'undefined' ? window.location.origin : ''))
+
+  function create() {
+    if (!name.trim()) return
+    startTransition(async () => {
+      const res = await createRatingToken(name)
+      if (!res.error) { setName(''); onChanged() }
+    })
+  }
+  function remove(token: string) {
+    startTransition(async () => { await deleteRatingToken(token); onChanged() })
+  }
+  function copy(token: string) {
+    navigator.clipboard.writeText(`${origin}/calificar/${token}`)
+    setCopiedToken(token)
+    setTimeout(() => setCopiedToken(null), 1500)
+  }
+
+  return (
+    <div className="rounded-xl bg-white/[0.02] border border-white/[0.05] p-3 space-y-2">
+      <p className="text-[9px] font-black text-zinc-500 uppercase tracking-wider">Links para calificar</p>
+      {tokens.length > 0 && (
+        <div className="space-y-1">
+          {tokens.map(t => (
+            <div key={t.token} className="flex items-center justify-between gap-2">
+              <span className="text-[10px] text-zinc-300 font-bold shrink-0">{t.rater_name}</span>
+              <button onClick={() => copy(t.token)}
+                className="flex-1 min-w-0 truncate text-left text-sky-400/70 hover:text-sky-400 font-mono text-[9px]">
+                {copiedToken === t.token ? '✓ copiado al portapapeles' : `${origin}/calificar/${t.token}`}
+              </button>
+              <button onClick={() => remove(t.token)} disabled={isPending}
+                className="shrink-0 text-[9px] font-black text-zinc-700 uppercase hover:text-rose-400 transition-colors disabled:opacity-40">
+                Borrar
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="flex gap-1.5">
+        <input value={name} onChange={e => setName(e.target.value)} placeholder="Nombre (ej: Sita)"
+          className="flex-1 bg-white/[0.06] border border-white/[0.08] rounded-lg px-2 py-1 text-[10px] text-white placeholder-zinc-600 focus:outline-none focus:border-sky-400/40" />
+        <button onClick={create} disabled={isPending || !name.trim()}
+          className="px-3 py-1 rounded bg-sky-400/15 text-sky-400 text-[10px] font-black disabled:opacity-50">
+          + Link
+        </button>
+      </div>
+    </div>
+  )
+}
+
 export function MejorasCasaSection({
-  items, envelopes, envelopeBalanceMap, tcRate,
+  items, envelopes, envelopeBalanceMap, tcRate, ratings, ratingTokens,
 }: {
   items: HomeImprovementItem[]
   envelopes: Envelope[]
   envelopeBalanceMap: Record<string, number>
   tcRate: number
+  ratings: RatingRow[]
+  ratingTokens: RatingToken[]
 }) {
   const router = useRouter()
   const [collapsed, setCollapsed] = useState(false)
@@ -351,8 +424,8 @@ export function MejorasCasaSection({
     idea: [], priorizado: [], en_curso: [], hecho: [],
   }
   for (const item of items) byStatus[item.status].push(item)
-  byStatus.idea.sort((a, b) => score(b) - score(a))
-  byStatus.priorizado.sort((a, b) => score(b) - score(a))
+  byStatus.idea.sort((a, b) => score(b, ratings) - score(a, ratings))
+  byStatus.priorizado.sort((a, b) => score(b, ratings) - score(a, ratings))
   byStatus.en_curso.sort((a, b) => a.created_at.localeCompare(b.created_at))
   byStatus.hecho.sort((a, b) => (b.completed_at ?? '').localeCompare(a.completed_at ?? ''))
 
@@ -373,7 +446,9 @@ export function MejorasCasaSection({
 
       {!collapsed && (
         <div className="px-5 pb-5 space-y-4">
-          <SuggestionPanel items={items} envelopes={envelopes} envelopeBalanceMap={envelopeBalanceMap} tcRate={tcRate} />
+          <SuggestionPanel items={items} envelopes={envelopes} envelopeBalanceMap={envelopeBalanceMap} tcRate={tcRate} ratings={ratings} />
+
+          <RatingLinksPanel tokens={ratingTokens} onChanged={router.refresh} />
 
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             {STATUS_ORDER.map(status => (
@@ -383,6 +458,7 @@ export function MejorasCasaSection({
                 items={byStatus[status]}
                 envelopeName={envelopeName}
                 leafEnvelopes={leafEnvelopes}
+                ratings={ratings}
                 onChanged={router.refresh}
               />
             ))}

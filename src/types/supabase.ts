@@ -1633,6 +1633,67 @@ export type Database = {
           },
         ]
       }
+      home_improvement_rating_tokens: {
+        Row: {
+          created_at: string
+          rater_name: string
+          token: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          rater_name: string
+          token?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          rater_name?: string
+          token?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      home_improvement_ratings: {
+        Row: {
+          created_at: string
+          id: string
+          impact: number
+          item_id: string
+          rater_name: string
+          updated_at: string
+          urgency: number
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: string
+          impact: number
+          item_id: string
+          rater_name: string
+          updated_at?: string
+          urgency: number
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          impact?: number
+          item_id?: string
+          rater_name?: string
+          updated_at?: string
+          urgency?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "home_improvement_ratings_item_id_fkey"
+            columns: ["item_id"]
+            isOneToOne: false
+            referencedRelation: "home_improvement_items"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       investment_instruments: {
         Row: {
           annual_rate: number | null

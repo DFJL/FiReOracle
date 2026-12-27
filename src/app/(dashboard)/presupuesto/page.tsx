@@ -7,6 +7,7 @@ import { AguinaldoSection } from './AguinaldoSection'
 import type { AguinaldoAllocation, AguinaldoAllocationItem } from '@/app/actions/aguinaldo'
 import { MejorasCasaSection } from './MejorasCasaSection'
 import type { HomeImprovementItem } from '@/app/actions/homeImprovements'
+import type { RatingToken } from '@/app/actions/homeImprovementRatings'
 import { getGroupLabel, displayCategory } from '../resumen/categoryUtils'
 import { fetchExchangeRate } from '@/lib/exchange-rate'
 import { computeEnvelopeBalances, rollupBalance } from '@/lib/envelopeBalances'
@@ -79,6 +80,8 @@ export default async function PresupuestoPage({
     { data: aguinaldoYearRows },
     { data: envelopeMovementRows },
     { data: homeImprovementRows },
+    { data: homeImprovementRatingRows },
+    { data: homeImprovementRatingTokenRows },
   ] = await Promise.all([
     admin.from('budgets')
       .select('id, category, monthly_limit, q1_amount, q2_amount, q1_done, q2_done, sort_order, budget_type, effective_from, notes, envelope_id, auto_tx_category_code, auto_tx_account_id')
@@ -216,6 +219,15 @@ export default async function PresupuestoPage({
       .select('id, title, notes, estimated_amount, currency_code, urgency, impact, status, envelope_id, created_at, completed_at')
       .eq('user_id', user.id)
       .order('created_at'),
+
+    admin.from('home_improvement_ratings')
+      .select('item_id, rater_name, urgency, impact, home_improvement_items!inner(user_id)')
+      .eq('home_improvement_items.user_id', user.id),
+
+    admin.from('home_improvement_rating_tokens')
+      .select('token, rater_name, created_at')
+      .eq('user_id', user.id)
+      .order('created_at', { ascending: false }),
   ])
 
   // Dedup: keep only the most recent effective row per category + budget_type
@@ -533,6 +545,10 @@ export default async function PresupuestoPage({
         envelopes={(envelopeRows ?? []) as Envelope[]}
         envelopeBalanceMap={envelopeBalanceMap}
         tcRate={tcRate}
+        ratings={(homeImprovementRatingRows ?? []).map(r => ({
+          item_id: r.item_id, rater_name: r.rater_name, urgency: r.urgency, impact: r.impact,
+        }))}
+        ratingTokens={(homeImprovementRatingTokenRows ?? []) as RatingToken[]}
       />
     </div>
   )
