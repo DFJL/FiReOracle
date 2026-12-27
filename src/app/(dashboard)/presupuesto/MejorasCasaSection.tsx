@@ -321,11 +321,12 @@ function AddItemForm({ leafEnvelopes, onAdded }: { leafEnvelopes: Envelope[]; on
 // can still cover the running total, so it answers "which ones, in what
 // order" rather than just "how much is left".
 function SuggestionPanel({
-  items, envelopes, envelopeBalanceMap, envelopeMonthlyBudgetMap, tcRate, ratings, onChanged,
+  items, envelopes, envelopeBalanceMap, availableBalanceMap, envelopeMonthlyBudgetMap, tcRate, ratings, onChanged,
 }: {
   items: HomeImprovementItem[]
   envelopes: Envelope[]
   envelopeBalanceMap: Record<string, number>
+  availableBalanceMap: Record<string, number>
   envelopeMonthlyBudgetMap: Record<string, number>
   tcRate: number
   ratings: RatingRow[]
@@ -365,14 +366,20 @@ function SuggestionPanel({
         </button>
       </div>
       {envelopeIdsInUse.map(envId => {
-        const balance = envelopeBalanceMap[envId] ?? 0
+        const rawBalance = envelopeBalanceMap[envId] ?? 0
+        // Money already committed to en_curso items isn't free to plan
+        // with again — otherwise "Aplicar plan" would keep stacking more
+        // items on top every time it's clicked, as if that balance were
+        // still fully available.
+        const balance = availableBalanceMap[envId] ?? rawBalance
+        const committed = rawBalance - balance
         // Ranked by priorityIndex (rating discounted by months-to-afford at
         // this sobre's own savings rate), not raw score — ties go to the
         // cheaper item, since it does more with the same priority per colón.
         const candidates = items
           .filter(i => i.envelope_id === envId && (i.status === 'idea' || i.status === 'priorizado'))
           .sort((a, b) =>
-            priorityIndex(b, ratings, envelopeBalanceMap, envelopeMonthlyBudgetMap, tcRate) - priorityIndex(a, ratings, envelopeBalanceMap, envelopeMonthlyBudgetMap, tcRate)
+            priorityIndex(b, ratings, availableBalanceMap, envelopeMonthlyBudgetMap, tcRate) - priorityIndex(a, ratings, availableBalanceMap, envelopeMonthlyBudgetMap, tcRate)
             || toCRC(a.estimated_amount ?? 0, a.currency_code, tcRate) - toCRC(b.estimated_amount ?? 0, b.currency_code, tcRate))
 
         let running = 0
@@ -405,8 +412,13 @@ function SuggestionPanel({
           <div key={envId} className="space-y-1">
             <div className="flex items-center justify-between">
               <span className="text-[10px] text-zinc-300 font-bold">{envelopeName.get(envId) ?? 'Sobre'}</span>
-              <span className="text-[10px] text-sky-400 font-bold tabular-nums">{fmtCRC(balance)}</span>
+              <span className="text-[10px] text-sky-400 font-bold tabular-nums">{fmtCRC(rawBalance)}</span>
             </div>
+            {committed > 0 && (
+              <p className="text-[8px] text-amber-400/80">
+                🔧 {fmtCRC(committed)} comprometido en ítems &quot;en curso&quot; — disponible para planear: {fmtCRC(balance)}
+              </p>
+            )}
             {monthlyBudget > 0 && (
               <p className="text-[8px] text-zinc-600">presupuesto estimado: {fmtCRC(monthlyBudget)}/mes (≈{fmtCRC(quincenaBudget)}/quincena)</p>
             )}
@@ -734,11 +746,26 @@ export function MejorasCasaSection({
   const envelopeNameById = useMemo(() => new Map(envelopes.map(e => [e.id, e.name])), [envelopes])
   const envelopeName = (id: string | null) => (id ? envelopeNameById.get(id) ?? null : null)
 
+  // Items already en_curso have committed part of their sobre's balance to
+  // something specific — ranking and "which fits today" need the balance
+  // left AFTER that, or they'd keep treating already-spoken-for money as
+  // free, and re-applying the plan would just stack more items on top.
+  const availableBalanceMap = useMemo(() => {
+    const committed: Record<string, number> = {}
+    for (const item of items) {
+      if (item.status !== 'en_curso' || !item.envelope_id) continue
+      committed[item.envelope_id] = (committed[item.envelope_id] ?? 0) + toCRC(item.estimated_amount ?? 0, item.currency_code, tcRate)
+    }
+    const m: Record<string, number> = {}
+    for (const envId of Object.keys(envelopeBalanceMap)) m[envId] = envelopeBalanceMap[envId] - (committed[envId] ?? 0)
+    return m
+  }, [items, envelopeBalanceMap, tcRate])
+
   const byStatus: Record<HomeImprovementStatus, HomeImprovementItem[]> = {
     idea: [], priorizado: [], en_curso: [], hecho: [],
   }
   for (const item of items) byStatus[item.status].push(item)
-  const rank = (item: HomeImprovementItem) => priorityIndex(item, ratings, envelopeBalanceMap, envelopeMonthlyBudgetMap, tcRate)
+  const rank = (item: HomeImprovementItem) => priorityIndex(item, ratings, availableBalanceMap, envelopeMonthlyBudgetMap, tcRate)
   byStatus.idea.sort((a, b) => rank(b) - rank(a))
   byStatus.priorizado.sort((a, b) => rank(b) - rank(a))
   byStatus.en_curso.sort((a, b) => a.created_at.localeCompare(b.created_at))
@@ -761,7 +788,7 @@ export function MejorasCasaSection({
 
       {!collapsed && (
         <div className="px-5 pb-5 space-y-4">
-          <SuggestionPanel items={items} envelopes={envelopes} envelopeBalanceMap={envelopeBalanceMap} envelopeMonthlyBudgetMap={envelopeMonthlyBudgetMap} tcRate={tcRate} ratings={ratings} onChanged={router.refresh} />
+          <SuggestionPanel items={items} envelopes={envelopes} envelopeBalanceMap={envelopeBalanceMap} availableBalanceMap={availableBalanceMap} envelopeMonthlyBudgetMap={envelopeMonthlyBudgetMap} tcRate={tcRate} ratings={ratings} onChanged={router.refresh} />
 
           <QuickRatePanel items={items} envelopeName={envelopeName} onChanged={router.refresh} />
 
