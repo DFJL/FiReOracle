@@ -4,6 +4,7 @@ import { useMemo, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   addHomeImprovementItem, updateHomeImprovementItem, setHomeImprovementItemStatus, deleteHomeImprovementItem,
+  estimateHomeImprovementCost,
   type HomeImprovementItem, type HomeImprovementStatus,
 } from '@/app/actions/homeImprovements'
 import type { Envelope } from './PresupuestoClient'
@@ -124,8 +125,20 @@ function ItemForm({
   const [envelopeId, setEnvelopeId] = useState(initial.envelope_id ?? '')
   const [isPending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
+  const [estimating, startEstimateTransition] = useTransition()
+  const [estimateReason, setEstimateReason] = useState<string | null>(null)
 
   const inp = 'bg-white/[0.06] border border-white/[0.08] rounded-lg px-2 py-1 text-[10px] text-white placeholder-zinc-600 focus:outline-none focus:border-sky-400/40'
+
+  function reestimate() {
+    if (!title.trim()) { setError('Poné un título primero'); return }
+    setError(null)
+    startEstimateTransition(async () => {
+      const res = await estimateHomeImprovementCost(title, notes.trim() || null)
+      if (res.amount != null) { setAmount(String(res.amount)); setCurrency('CRC') }
+      setEstimateReason(res.reasoning)
+    })
+  }
 
   function submit() {
     if (!title.trim()) { setError('Poné un título'); return }
@@ -150,12 +163,18 @@ function ItemForm({
       <input value={title} onChange={e => setTitle(e.target.value)} placeholder="¿Qué hay que mejorar?" className={`${inp} w-full`} />
       <input value={notes} onChange={e => setNotes(e.target.value)} placeholder="Notas (opcional)" className={`${inp} w-full`} />
       <div className="flex gap-1.5">
-        <input value={amount} onChange={e => setAmount(e.target.value)} placeholder="Costo estimado" className={`${inp} flex-1`} />
+        <input value={amount} onChange={e => { setAmount(e.target.value); setEstimateReason(null) }} placeholder="Costo estimado" className={`${inp} flex-1`} />
         <select value={currency} onChange={e => setCurrency(e.target.value as 'CRC' | 'USD')} className={inp}>
           <option value="CRC">₡</option>
           <option value="USD">$</option>
         </select>
+        <button type="button" onClick={reestimate} disabled={estimating}
+          title="Estimar costo con IA a partir del título y la descripción"
+          className="px-2 rounded bg-white/[0.06] text-zinc-400 text-[9px] font-bold hover:text-sky-400 disabled:opacity-50 whitespace-nowrap">
+          {estimating ? '...' : '✨ IA'}
+        </button>
       </div>
+      {estimateReason && <p className="text-[9px] text-zinc-600 italic">{estimateReason}</p>}
       <div className="flex gap-1.5">
         <label className="flex-1 flex items-center gap-1">
           <span className="text-[8px] text-zinc-600 uppercase shrink-0">Urgencia</span>

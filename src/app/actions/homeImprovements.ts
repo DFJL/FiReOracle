@@ -3,6 +3,43 @@
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { revalidatePath } from 'next/cache'
+import Anthropic from '@anthropic-ai/sdk'
+
+const ESTIMATE_SYSTEM_PROMPT = `Eres un estimador de costos de remodelación/mejoras de casa y compra de equipo para un usuario en Costa Rica (moneda: colones CRC, precios de mercado costarricense actuales).
+Dado el título y (si hay) la descripción de un ítem, das un estimado aproximado de cuánto costaría hacerlo o comprarlo HOY en Costa Rica, incluyendo materiales y mano de obra cuando aplique.
+Responde SOLO con JSON: {"amount": <número entero en colones, sin símbolos ni comas>, "reasoning": "<una frase breve de por qué, en español>"}
+Si el ítem ya menciona qué piezas/equipo se tienen y pregunta qué falta, estima solo el costo de completar lo que falta, no de todo el set.
+No expliques nada más, solo el JSON.`
+
+// Rough initial estimate so a new item isn't born with an empty cost — the
+// user edits it from there, so "close enough" beats "blank". Best-effort:
+// any failure (no API key, bad response, etc.) just leaves the field empty
+// instead of blocking the save.
+export async function estimateHomeImprovementCost(title: string, notes: string | null): Promise<{ amount: number | null; reasoning: string | null }> {
+  const apiKey = process.env.ANTHROPIC_API_KEY
+  if (!apiKey || !title.trim()) return { amount: null, reasoning: null }
+
+  try {
+    const client = new Anthropic({ apiKey })
+    const msg = await client.messages.create({
+      model: 'claude-haiku-4-5-20251001',
+      max_tokens: 256,
+      system: ESTIMATE_SYSTEM_PROMPT,
+      messages: [{
+        role: 'user',
+        content: `Título: ${title}${notes ? `\nDescripción: ${notes}` : ''}`,
+      }],
+    })
+    const text = msg.content[0].type === 'text' ? msg.content[0].text : ''
+    const jsonMatch = text.match(/\{[\s\S]*\}/)
+    if (!jsonMatch) return { amount: null, reasoning: null }
+    const parsed = JSON.parse(jsonMatch[0]) as { amount?: number; reasoning?: string }
+    const amount = typeof parsed.amount === 'number' && parsed.amount > 0 ? Math.round(parsed.amount) : null
+    return { amount, reasoning: parsed.reasoning ?? null }
+  } catch {
+    return { amount: null, reasoning: null }
+  }
+}
 
 export type HomeImprovementStatus = 'idea' | 'priorizado' | 'en_curso' | 'hecho'
 
@@ -36,12 +73,20 @@ export async function addHomeImprovementItem(input: AddHomeImprovementItemInput)
   if (!user) return { error: 'No autenticado' }
   if (!input.title.trim()) return { error: 'El título es requerido' }
 
+  // No costo dado todavía → la app lo estima sola para que el ítem no nazca
+  // vacío; sigue siendo 100% editable después, esto es solo el punto de partida.
+  let estimated_amount = input.estimated_amount ?? null
+  if (estimated_amount == null) {
+    const guess = await estimateHomeImprovementCost(input.title, input.notes ?? null)
+    estimated_amount = guess.amount
+  }
+
   const admin = createAdminClient()
   const { error } = await admin.from('home_improvement_items').insert({
     user_id: user.id,
     title: input.title.trim(),
     notes: input.notes?.trim() || null,
-    estimated_amount: input.estimated_amount ?? null,
+    estimated_amount,
     currency_code: input.currency_code ?? 'CRC',
     urgency: input.urgency ?? 3,
     impact: input.impact ?? 3,
