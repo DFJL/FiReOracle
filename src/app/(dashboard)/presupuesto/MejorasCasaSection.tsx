@@ -12,6 +12,7 @@ import {
   type RatingToken, type RatingRow,
 } from '@/app/actions/homeImprovementRatings'
 import type { Envelope } from './PresupuestoClient'
+import { openTxEntry } from '@/lib/txEntryBridge'
 
 function fmtCRC(n: number) {
   return `₡${Math.round(n).toLocaleString('es-CR')}`
@@ -24,6 +25,24 @@ function fmtMoney(amount: number, currencyCode: string) {
 }
 function toCRC(amount: number, currencyCode: string, tcRate: number) {
   return currencyCode === 'USD' ? amount * tcRate : amount
+}
+
+// Marking an item "hecho" no longer writes the ledger transaction itself —
+// it opens the global entry FAB pre-filled instead, so the real spend goes
+// through the full manual-entry flow (category, duplicate detection,
+// envelope debit, loan linking, AI mode) and linkHomeImprovementLedgerTx
+// wires the result back once it's saved from there.
+function openLedgerEntryForItem(item: HomeImprovementItem, tcRate: number) {
+  openTxEntry({
+    date: new Date().toISOString().slice(0, 10),
+    concept: item.title,
+    currency: item.currency_code,
+    amount: item.currency_code === 'CRC' && item.estimated_amount != null ? String(Math.round(item.estimated_amount)) : undefined,
+    amountUSD: item.currency_code === 'USD' && item.estimated_amount != null ? String(item.estimated_amount) : undefined,
+    fxRate: item.currency_code === 'USD' ? String(tcRate) : undefined,
+    debitEnvelopeId: item.envelope_id ?? undefined,
+    linkHomeImprovementItemId: item.id,
+  })
 }
 
 const STATUS_LABEL: Record<HomeImprovementStatus, string> = {
@@ -109,7 +128,7 @@ function ScoreBadge({ item, ratings }: { item: HomeImprovementItem; ratings: Rat
 }
 
 function ItemCard({
-  item, envelopeName, leafEnvelopes, ratings, onChanged, checked, onToggleCheck,
+  item, envelopeName, leafEnvelopes, ratings, onChanged, checked, onToggleCheck, tcRate,
 }: {
   item: HomeImprovementItem
   envelopeName: string | null
@@ -118,13 +137,18 @@ function ItemCard({
   onChanged: () => void
   checked: boolean
   onToggleCheck: () => void
+  tcRate: number
 }) {
   const [editing, setEditing] = useState(false)
   const [isPending, startTransition] = useTransition()
   const [deleting, setDeleting] = useState(false)
 
   function move(to: HomeImprovementStatus) {
-    startTransition(async () => { await setHomeImprovementItemStatus(item.id, to); onChanged() })
+    startTransition(async () => {
+      await setHomeImprovementItemStatus(item.id, to)
+      if (to === 'hecho') openLedgerEntryForItem(item, tcRate)
+      onChanged()
+    })
   }
   function remove() {
     if (!confirm(`¿Eliminar "${item.title}"?`)) return
@@ -162,7 +186,7 @@ function ItemCard({
         ))}
         {envelopeName && <span className="text-[8px] text-sky-400/70 truncate">💰 {envelopeName}</span>}
         {item.ledger_tx_id && (
-          <span className="text-[8px] text-amber-400/70" title="Generó una transacción en el ledger — revisar categoría y monto real en Auditoría">🧾 en ledger</span>
+          <span className="text-[8px] text-amber-400/70" title="Vinculado a una transacción en el ledger">🧾 en ledger</span>
         )}
       </div>
       <div className="flex items-center justify-between pt-0.5">
@@ -485,16 +509,18 @@ function SuggestionPanel({
 }
 
 function KanbanColumn({
-  status, items, envelopeName, leafEnvelopes, ratings, onChanged, checkedIds, onToggleCheck,
+  status, items, allItems, envelopeName, leafEnvelopes, ratings, onChanged, checkedIds, onToggleCheck, tcRate,
 }: {
   status: HomeImprovementStatus
   items: HomeImprovementItem[]
+  allItems: HomeImprovementItem[]
   envelopeName: (id: string | null) => string | null
   leafEnvelopes: Envelope[]
   ratings: RatingRow[]
   onChanged: () => void
   checkedIds: Set<string>
   onToggleCheck: (id: string) => void
+  tcRate: number
 }) {
   const [isPending, startTransition] = useTransition()
   const [dragOver, setDragOver] = useState(false)
@@ -506,7 +532,14 @@ function KanbanColumn({
     if (!id) return
     const item = items.find(i => i.id === id)
     if (item) return // already in this column
-    startTransition(async () => { await setHomeImprovementItemStatus(id, status); onChanged() })
+    startTransition(async () => {
+      await setHomeImprovementItemStatus(id, status)
+      if (status === 'hecho') {
+        const dragged = allItems.find(i => i.id === id)
+        if (dragged) openLedgerEntryForItem(dragged, tcRate)
+      }
+      onChanged()
+    })
   }
 
   return (
@@ -531,7 +564,7 @@ function KanbanColumn({
               <p className="text-[8px] font-black text-zinc-600 uppercase tracking-wider">💰 {group.name}</p>
               {group.items.map(item => (
                 <ItemCard key={item.id} item={item} envelopeName={envelopeName(item.envelope_id)} leafEnvelopes={leafEnvelopes} ratings={ratings} onChanged={onChanged}
-                  checked={checkedIds.has(item.id)} onToggleCheck={() => onToggleCheck(item.id)} />
+                  checked={checkedIds.has(item.id)} onToggleCheck={() => onToggleCheck(item.id)} tcRate={tcRate} />
               ))}
             </div>
           ))
@@ -831,12 +864,14 @@ export function MejorasCasaSection({
                 key={status}
                 status={status}
                 items={byStatus[status]}
+                allItems={items}
                 envelopeName={envelopeName}
                 leafEnvelopes={leafEnvelopes}
                 ratings={ratings}
                 onChanged={router.refresh}
                 checkedIds={checkedIds}
                 onToggleCheck={toggleCheck}
+                tcRate={tcRate}
               />
             ))}
           </div>

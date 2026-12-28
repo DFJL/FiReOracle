@@ -4,7 +4,9 @@ import { useState, useTransition, useEffect, useRef } from 'react'
 import { Plus, X, Sparkles, Camera, FileText, Loader2, ChevronDown } from 'lucide-react'
 import { createTransaction, createReceiptTransactions, checkDuplicateTransaction, type TxEntryType, type DuplicateHit } from '@/app/actions/transactions'
 import { linkTransactionToLoan } from '@/app/actions/loans'
+import { linkHomeImprovementLedgerTx } from '@/app/actions/homeImprovements'
 import { CONCEPT_CATALOG, lookupConcept } from '@/lib/concept-catalog'
+import { OPEN_TX_ENTRY_EVENT, type TxEntryPrefill } from '@/lib/txEntryBridge'
 
 // Persistent concept→category memory (localStorage).
 // When the user manually picks a category for a concept not in the static
@@ -135,6 +137,11 @@ export function TransactionEntryFAB({
 
   const [error, setError]             = useState<string | null>(null)
   const [isPending, startTransition]  = useTransition()
+
+  // Set when this entry was opened pre-filled from another module (e.g.
+  // "mejoras de casa" marking an item done) — the created tx gets linked
+  // back onto that item once saved.
+  const [hiLinkItemId, setHiLinkItemId] = useState<string | null>(null)
 
   // ── Side-effect fields (optional, gasto/ingreso only) ───────────────────────
   const [debitEnvelopeId, setDebitEnvelope]   = useState('')
@@ -378,6 +385,7 @@ export function TransactionEntryFAB({
     setAhorroVendor(''); setAhorroConcepto('')
     setDebitEnvelope(''); setLoanMode(''); setNewLoanDesc(''); setMortgageLoanId(''); setLoanBalAfter(''); setLoanPaymentType('normal')
     setError(null)
+    setHiLinkItemId(null)
     // reset AI state
     setAiMode(false); setAiText(''); setAiFile(null); setAiMessages([])
     setAiQuestion(null); setAiAnswer(''); setAiLoading(false)
@@ -558,6 +566,31 @@ export function TransactionEntryFAB({
     return () => document.removeEventListener('keydown', onKey)
   }, [open])
 
+  // Opened pre-filled by another module (e.g. "mejoras de casa" marking an
+  // item done) — mirrors the AI-prefill path: fill fields, resolve a
+  // category the same way AI mode does, then show the form for review.
+  useEffect(() => {
+    function onPrefill(e: Event) {
+      const detail = (e as CustomEvent<TxEntryPrefill>).detail
+      reset()
+      setType('gasto')
+      setDate(detail.date)
+      setCurrency(detail.currency)
+      if (detail.currency === 'USD') { setAmountUSD(detail.amountUSD ?? ''); setFxRate(detail.fxRate ?? '') }
+      else setAmount(detail.amount ?? '')
+      setConcept(detail.concept)
+      if (detail.vendor) setVendor(detail.vendor)
+      if (detail.debitEnvelopeId) setDebitEnvelope(detail.debitEnvelopeId)
+      const resolved = resolveCategory(detail.concept, 'expense')
+      if (resolved) setCategoryCode(resolved)
+      if (detail.linkHomeImprovementItemId) setHiLinkItemId(detail.linkHomeImprovementItemId)
+      setShowOpcionales(true)
+      setOpen(true)
+    }
+    window.addEventListener(OPEN_TX_ENTRY_EVENT, onPrefill)
+    return () => window.removeEventListener(OPEN_TX_ENTRY_EVENT, onPrefill)
+  }, [])
+
   function needsBucketConfirmation() {
     return type === 'ingreso' && isSettlement && !investmentBucketId && !bucketWarningAcked
   }
@@ -676,6 +709,7 @@ export function TransactionEntryFAB({
       }
 
       if (result?.error) { setError(result.error); return }
+      if (hiLinkItemId && result?.id) await linkHomeImprovementLedgerTx(hiLinkItemId, result.id)
       close()
     })
   }
@@ -752,6 +786,7 @@ export function TransactionEntryFAB({
       }
 
       if (result?.error) { setError(result.error); return }
+      if (hiLinkItemId && result?.id) await linkHomeImprovementLedgerTx(hiLinkItemId, result.id)
       reset()
     })
   }
