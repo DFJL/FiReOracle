@@ -14,6 +14,17 @@ export type WrappedData = {
   netWorth: { start: number; end: number }
   patrimony: { start: number; end: number; hasRealEstate: boolean }
   bestInvestment: { name: string; annPct: number; totalUsd: number } | null
+  portfolio: { allocation: { category: string; pct: number }[]; annPct: number | null } | null
+  mortgages: {
+    name: string
+    currencyCode: string
+    paidPct: number
+    extraCount: number
+    extraTotal: number
+    topMonth: string | null
+    interestSaved: number
+    monthsSaved: number
+  }[] | null
   vila: { noiCrc: number } | null
   patterns: {
     // label is already a human Spanish category name (getGroupLabel) — no
@@ -53,8 +64,19 @@ function pct(a: number, b: number) {
   if (!b) return null
   return ((a - b) / Math.abs(b)) * 100
 }
+function fmtByCurrency(n: number, currencyCode: string) {
+  return currencyCode === 'USD' ? fmtUSD(n) : fmtCRC(n)
+}
 
 const DOW_LABELS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb']
+
+const PORTFOLIO_CATEGORY_LABELS: Record<string, string> = {
+  pension_locked: 'Pensión (bloqueado)',
+  growth_global: 'Crecimiento global',
+  growth_high_risk: 'Crecimiento alto riesgo',
+  fixed_income_local: 'Renta fija local',
+  otros: 'Otros',
+}
 
 // ── Animated primitives ──────────────────────────────────────────────────────
 
@@ -270,6 +292,36 @@ function buildSlides(year: number, d: WrappedData): Slide[] {
     })
   }
 
+  if (d.portfolio && d.portfolio.allocation.length > 0) {
+    const { allocation, annPct } = d.portfolio
+    const top = allocation.slice(0, 3)
+    slides.push({
+      key: 'portfolio', bg: 'from-orange-950 to-[#0d120d]', accent: '#fb923c', eyebrow: 'Tu portafolio',
+      render: () => (
+        <div className="flex flex-col items-center justify-center h-full text-center gap-5 px-6">
+          <div className="flex flex-col gap-2 w-full max-w-[260px]">
+            {top.map(a => (
+              <div key={a.category} className="text-left">
+                <p className="text-3xl font-black text-orange-400 tabular-nums">
+                  <CountUp value={a.pct} format={n => `${n.toFixed(1)}%`} />
+                </p>
+                <p className="text-xs text-zinc-400">{PORTFOLIO_CATEGORY_LABELS[a.category] ?? a.category}</p>
+              </div>
+            ))}
+          </div>
+          {annPct !== null && (
+            <div className="pt-2">
+              <p className="text-5xl font-black text-white tabular-nums">
+                <CountUp value={annPct} format={n => `${n >= 0 ? '+' : ''}${n.toFixed(1)}%`} />
+              </p>
+              <p className="text-[10px] text-zinc-600 uppercase tracking-wider">rendimiento anualizado del portafolio</p>
+            </div>
+          )}
+        </div>
+      ),
+    })
+  }
+
   if (d.vila) {
     const vila = d.vila
     slides.push({
@@ -282,6 +334,43 @@ function buildSlides(year: number, d: WrappedData): Slide[] {
           </p>
           <p className="text-lg font-bold" style={{ color: '#b45309' }}>de ingreso neto de alquiler este {year}</p>
           <p className="text-sm text-zinc-500 max-w-xs">Alquiler menos gastos de la propiedad — sin contar la deuda ni la plusvalía.</p>
+        </div>
+      ),
+    })
+  }
+
+  if (d.mortgages && d.mortgages.length > 0) {
+    const mortgages = d.mortgages
+    slides.push({
+      key: 'mortgages', bg: 'from-yellow-950 to-[#0d120d]', accent: '#eab308', eyebrow: 'Progreso de hipoteca',
+      render: () => (
+        <div className="flex flex-col items-center justify-center h-full text-center gap-4 px-6 overflow-y-auto">
+          <p className="text-[11px] font-black tracking-[0.3em] uppercase text-yellow-400/70">Este {year} pagamos</p>
+          <div className="flex flex-col gap-4 w-full max-w-[280px]">
+            {mortgages.map(m => (
+              <div key={m.name} className="bg-white/[0.04] rounded-xl px-4 py-3 text-left">
+                <p className="text-xs font-bold text-zinc-400 truncate">{m.name}</p>
+                <p className="text-4xl font-black text-yellow-400 tabular-nums">
+                  <CountUp value={m.paidPct} format={n => `${n.toFixed(0)}%`} />
+                </p>
+                <div className="h-2 rounded-full bg-white/[0.06] overflow-hidden mt-1">
+                  <div className="h-full rounded-full bg-yellow-400" style={{ width: `${m.paidPct}%` }} />
+                </div>
+                {m.extraCount > 0 && (
+                  <p className="text-[11px] text-zinc-500 mt-2">
+                    {m.extraCount} abono{m.extraCount !== 1 ? 's' : ''} extra · {fmtByCurrency(m.extraTotal, m.currencyCode)}
+                    {m.topMonth ? ` · más grande en ${m.topMonth}` : ''}
+                  </p>
+                )}
+                {m.interestSaved > 0 && (
+                  <p className="text-[11px] text-emerald-400 font-bold mt-1">
+                    ~{fmtByCurrency(m.interestSaved, m.currencyCode)} ahorrados en intereses
+                    {m.monthsSaved >= 1 ? ` · se paga ${Math.round(m.monthsSaved)} mes${Math.round(m.monthsSaved) !== 1 ? 'es' : ''} antes` : ''}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
         </div>
       ),
     })

@@ -7,6 +7,7 @@ import { interpolatePropertyValue } from '@/lib/rentalPerformance'
 import { classifyFlowTx, computeFlowWindow } from '@/lib/ahorroInversionFlow'
 import { buildOutlierRootCodeMap, outlierFence } from '@/lib/lifestyleExpenses'
 import { inferCategory, getGroupLabel } from '@/app/(dashboard)/resumen/categoryUtils'
+import { simulateLumpSum } from '@/app/(dashboard)/prestamos/amortization'
 
 // Bucket codes that only describe where the money sits (the account/sobre),
 // not the economic nature of the transaction — same set InteractiveSection.tsx
@@ -80,6 +81,9 @@ export default async function WrappedPage({
     { data: categoriesRaw },
     { data: savingsEnvelopes },
     { data: envelopeMovements },
+    { data: mortgageLoans },
+    { data: extraPaymentsYear },
+    { data: investmentBuckets },
   ] = await Promise.all([
     admin.from('transactions')
       .select('amount, amount_usd, currency_code, vendor, concept, category_code, movement_type, expense_group, is_settlement, is_passive_income, is_survival_expense, date')
@@ -95,7 +99,7 @@ export default async function WrappedPage({
       .gte('snapshot_date', yearStart).lte('snapshot_date', yearEnd)
       .order('snapshot_date', { ascending: true }),
     admin.from('investment_yield_history')
-      .select('product_name, year_month, yield_usd, invested_usd')
+      .select('product_name, year_month, yield_usd, invested_usd, bucket_id')
       .eq('user_id', user.id)
       .gte('year_month', yearStart).lte('year_month', yearEnd),
     admin.from('self_loans')
@@ -124,6 +128,16 @@ export default async function WrappedPage({
     // Same ahorro-envelope rule /resumen, /progreso and /liquidez use.
     admin.from('savings_envelopes').select('id, counts_as_ahorro').eq('user_id', user.id).eq('is_active', true),
     admin.from('envelope_movements').select('amount, movement_type, envelope_id, date, notes, source_tx_id, self_loan_id').eq('user_id', user.id),
+    admin.from('loans')
+      .select('id, name, currency_code, original_amount, current_balance, interest_rate, monthly_insurance, end_date')
+      .eq('user_id', user.id).eq('loan_type', 'mortgage').eq('is_active', true),
+    admin.from('loan_payments')
+      .select('loan_id, payment_date, amount')
+      .eq('user_id', user.id).eq('payment_type', 'extra')
+      .gte('payment_date', yearStart).lte('payment_date', yearEnd),
+    admin.from('user_investment_buckets')
+      .select('id, portfolio_model_category')
+      .eq('user_id', user.id).eq('is_active', true),
   ])
   const getRootCode = buildOutlierRootCodeMap((categoriesRaw ?? []) as { code: string; parent_code?: string | null }[])
 
@@ -244,9 +258,87 @@ export default async function WrappedPage({
   const summaries = [...byProduct.entries()].map(([name, v]) => {
     const avgInvested = v.months > 0 ? v.investedSum / v.months : 0
     const annPct = avgInvested > 0 ? (v.totalUsd / avgInvested) * (12 / v.months) * 100 : 0
-    return { name, annPct, totalUsd: v.totalUsd }
+    return { name, annPct, totalUsd: v.totalUsd, avgInvested }
   }).filter(s => s.totalUsd !== 0)
   const bestInvestment = summaries.sort((a, b) => b.annPct - a.annPct)[0] ?? null
+
+  // ── Rendimiento ponderado del portafolio completo: mismo cálculo money-
+  // weighted de arriba, pero promediado entre TODOS los productos (ponderado
+  // por cuánto tenía invertido cada uno) en vez de quedarse solo con el mejor.
+  const portfolioWeightSum = summaries.reduce((s, x) => s + x.avgInvested, 0)
+  const portfolioAnnPct = portfolioWeightSum > 0
+    ? summaries.reduce((s, x) => s + x.annPct * x.avgInvested, 0) / portfolioWeightSum
+    : null
+
+  // ── Distribución del portafolio por categoría (pension/crecimiento/renta
+  // fija, etc.) — usa el invested_usd del mes más reciente del año de cada
+  // bucket como proxy de "cuánto tiene ahora mismo", igual que bestInvestment
+  // ya usa investment_yield_history en vez de reconstruir balances completos.
+  const bucketCategory = new Map((investmentBuckets ?? []).map(b => [b.id, b.portfolio_model_category ?? 'otros']))
+  const latestByBucket = new Map<string, { yearMonth: string; invested: number }>()
+  for (const r of yieldRows ?? []) {
+    if (!r.bucket_id) continue
+    const cur = latestByBucket.get(r.bucket_id)
+    if (!cur || r.year_month > cur.yearMonth) latestByBucket.set(r.bucket_id, { yearMonth: r.year_month, invested: Number(r.invested_usd) })
+  }
+  const allocByCategory = new Map<string, number>()
+  for (const [bucketId, { invested }] of latestByBucket) {
+    if (invested <= 0) continue
+    const cat = bucketCategory.get(bucketId) ?? 'otros'
+    allocByCategory.set(cat, (allocByCategory.get(cat) ?? 0) + invested)
+  }
+  const totalAllocated = [...allocByCategory.values()].reduce((s, v) => s + v, 0)
+  const allocation = [...allocByCategory.entries()]
+    .map(([category, amount]) => ({ category, pct: totalAllocated > 0 ? (amount / totalAllocated) * 100 : 0 }))
+    .sort((a, b) => b.pct - a.pct)
+
+  // ── Progreso de hipoteca(s): % pagado + impacto de los abonos extra de
+  // este año, con el mismo simulateLumpSum que /prestamos usa para mostrar
+  // "si aboné X, me ahorro Y de intereses y Z meses" ────────────────────────
+  function remainingMonthsFrom(endDate: string | null, from: Date): number {
+    if (!endDate) return 0
+    const end = new Date(endDate + 'T12:00:00')
+    const m = (end.getFullYear() - from.getFullYear()) * 12 + (end.getMonth() - from.getMonth())
+    return Math.max(0, m)
+  }
+  const mortgages = (mortgageLoans ?? []).map(loan => {
+    const originalAmount = Number(loan.original_amount)
+    const currentBalance = Number(loan.current_balance)
+    const paidPct = originalAmount > 0 ? Math.min(100, ((originalAmount - currentBalance) / originalAmount) * 100) : 0
+
+    const extras = (extraPaymentsYear ?? []).filter(p => p.loan_id === loan.id)
+    const extraCount = extras.length
+    const extraTotal = extras.reduce((s, p) => s + Number(p.amount), 0)
+
+    const extraByMonth = new Map<number, number>()
+    for (const p of extras) {
+      if (!p.payment_date) continue
+      const m = Number(p.payment_date.slice(5, 7))
+      extraByMonth.set(m, (extraByMonth.get(m) ?? 0) + Number(p.amount))
+    }
+    const topMonthEntry = [...extraByMonth.entries()].sort((a, b) => b[1] - a[1])[0]
+    const topMonth = topMonthEntry ? MONTH_NAMES_ES[topMonthEntry[0] - 1] : null
+
+    let interestSaved = 0
+    let monthsSaved = 0
+    if (extraTotal > 0 && loan.end_date) {
+      const remaining = remainingMonthsFrom(loan.end_date, now)
+      // Balance antes de los abonos extra de este año — se le suma de vuelta
+      // el total abonado, ya que current_balance ya refleja esos abonos.
+      const balanceBeforeExtras = currentBalance + extraTotal
+      const sim = simulateLumpSum(
+        balanceBeforeExtras, Number(loan.interest_rate), remaining,
+        Number(loan.monthly_insurance ?? 0), extraTotal, `${year}-01`,
+      )
+      interestSaved = sim.interestSaved
+      monthsSaved = sim.monthsSaved
+    }
+
+    return {
+      name: loan.name, currencyCode: loan.currency_code, paidPct,
+      extraCount, extraTotal, topMonth, interestSaved, monthsSaved,
+    }
+  })
 
   // ── Patrones de consumo: mismo filtro que /resumen y /progreso — gasto real
   // (classifyFlowTx === 'gasto'), lo que ya excluye settlements, valorización,
@@ -398,6 +490,8 @@ export default async function WrappedPage({
         netWorth: { start: netWorthStart, end: netWorthEnd },
         patrimony: { start: totalPatrimonyStart, end: totalPatrimonyEnd, hasRealEstate },
         bestInvestment,
+        portfolio: allocation.length > 0 ? { allocation, annPct: portfolioAnnPct } : null,
+        mortgages: mortgages.length > 0 ? mortgages : null,
         vila: vilaAsset ? { noiCrc: vilaNoiCrc } : null,
         patterns: {
           biggestIncrease,
