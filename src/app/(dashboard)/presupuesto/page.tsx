@@ -8,6 +8,7 @@ import type { AguinaldoAllocation, AguinaldoAllocationItem } from '@/app/actions
 import { MejorasCasaSection } from './MejorasCasaSection'
 import type { HomeImprovementItem } from '@/app/actions/homeImprovements'
 import type { RatingToken } from '@/app/actions/homeImprovementRatings'
+import { PresupuestoTabs } from './PresupuestoTabs'
 import { getGroupLabel, displayCategory } from '../resumen/categoryUtils'
 import { fetchExchangeRate } from '@/lib/exchange-rate'
 import { computeEnvelopeBalances, rollupBalance } from '@/lib/envelopeBalances'
@@ -515,53 +516,61 @@ export default async function PresupuestoPage({
   }
 
   return (
-    <div className="p-4 md:p-6 max-w-5xl mx-auto space-y-6">
-      <PresupuestoClient
-        budgets={budgetRows ?? []}
-        actualQ1={actualQ1}
-        actualQ2={actualQ2}
-        history={history}
-        incomeActual={incomeActual}
-        year={year}
-        month={month}
-        suggestions={suggestions}
-        envelopes={(envelopeRows ?? []) as Envelope[]}
-        txCategories={(catRows ?? []) as TxCategory[]}
-        accounts={(accountRows ?? []) as FinancialAccount[]}
-        ahorroGrossThisMonth={ahorroGrossThisMonth}
-        ahorroGrossHistAvg={ahorroGrossHistAvg}
-        trendData={trendData}
-        ahorroBreakdownThisMonth={ahorroBreakdownThisMonth}
-      />
-      <AguinaldoSection
-        year={aguinaldoYear}
-        periodStart={aguinaldoPeriodStart}
-        periodEnd={aguinaldoPeriodEnd}
-        estimatedAmount={aguinaldoEstimated}
-        estimateSource={aguinaldoSource}
-        monthsCovered={monthsCovered}
-        projectedAmount={aguinaldoProjected}
-        receivedAmount={aguinaldoReceived}
-        allocations={(aguinaldoAllocRows ?? []) as AguinaldoAllocation[]}
-        allocationItems={(aguinaldoItemRows ?? []) as AguinaldoAllocationItem[]}
-        grossSalaryEntries={aguinaldoGrossRows ?? []}
-        envelopes={(envelopeRows ?? []) as Envelope[]}
-        txCategories={(catRows ?? []) as TxCategory[]}
-        envelopeBalanceMap={envelopeBalanceMap}
-        availableYears={availableAguinaldoYears}
-        hasExplicitYear={hasExplicitAguinaldoYear}
-        tcRate={tcRate}
-      />
-      <MejorasCasaSection
-        items={(homeImprovementRows ?? []) as HomeImprovementItem[]}
-        envelopes={(envelopeRows ?? []) as Envelope[]}
-        envelopeBalanceMap={envelopeBalanceMap}
-        envelopeMonthlyBudgetMap={envelopeMonthlyBudgetMap}
-        tcRate={tcRate}
-        ratings={(homeImprovementRatingRows ?? []).map(r => ({
-          item_id: r.item_id, rater_name: r.rater_name, urgency: r.urgency, impact: r.impact,
-        }))}
-        ratingTokens={(homeImprovementRatingTokenRows ?? []) as RatingToken[]}
+    <div className="p-4 md:p-6 max-w-5xl mx-auto">
+      <PresupuestoTabs
+        mensual={
+          <PresupuestoClient
+            budgets={budgetRows ?? []}
+            actualQ1={actualQ1}
+            actualQ2={actualQ2}
+            history={history}
+            incomeActual={incomeActual}
+            year={year}
+            month={month}
+            suggestions={suggestions}
+            envelopes={(envelopeRows ?? []) as Envelope[]}
+            txCategories={(catRows ?? []) as TxCategory[]}
+            accounts={(accountRows ?? []) as FinancialAccount[]}
+            ahorroGrossThisMonth={ahorroGrossThisMonth}
+            ahorroGrossHistAvg={ahorroGrossHistAvg}
+            trendData={trendData}
+            ahorroBreakdownThisMonth={ahorroBreakdownThisMonth}
+          />
+        }
+        aguinaldo={
+          <AguinaldoSection
+            year={aguinaldoYear}
+            periodStart={aguinaldoPeriodStart}
+            periodEnd={aguinaldoPeriodEnd}
+            estimatedAmount={aguinaldoEstimated}
+            estimateSource={aguinaldoSource}
+            monthsCovered={monthsCovered}
+            projectedAmount={aguinaldoProjected}
+            receivedAmount={aguinaldoReceived}
+            allocations={(aguinaldoAllocRows ?? []) as AguinaldoAllocation[]}
+            allocationItems={(aguinaldoItemRows ?? []) as AguinaldoAllocationItem[]}
+            grossSalaryEntries={aguinaldoGrossRows ?? []}
+            envelopes={(envelopeRows ?? []) as Envelope[]}
+            txCategories={(catRows ?? []) as TxCategory[]}
+            envelopeBalanceMap={envelopeBalanceMap}
+            availableYears={availableAguinaldoYears}
+            hasExplicitYear={hasExplicitAguinaldoYear}
+            tcRate={tcRate}
+          />
+        }
+        mejorasCasa={
+          <MejorasCasaSection
+            items={(homeImprovementRows ?? []) as HomeImprovementItem[]}
+            envelopes={(envelopeRows ?? []) as Envelope[]}
+            envelopeBalanceMap={envelopeBalanceMap}
+            envelopeMonthlyBudgetMap={envelopeMonthlyBudgetMap}
+            tcRate={tcRate}
+            ratings={(homeImprovementRatingRows ?? []).map(r => ({
+              item_id: r.item_id, rater_name: r.rater_name, urgency: r.urgency, impact: r.impact,
+            }))}
+            ratingTokens={(homeImprovementRatingTokenRows ?? []) as RatingToken[]}
+          />
+        }
       />
     </div>
   )
