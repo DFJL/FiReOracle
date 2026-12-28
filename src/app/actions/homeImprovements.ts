@@ -4,6 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { revalidatePath } from 'next/cache'
 import Anthropic from '@anthropic-ai/sdk'
+import { fetchExchangeRate } from '@/lib/exchange-rate'
 
 const ESTIMATE_SYSTEM_PROMPT = `Eres un estimador de costos de remodelación/mejoras de casa y compra de equipo para un usuario en Costa Rica (moneda: colones CRC, precios de mercado costarricense actuales).
 Dado el título y (si hay) la descripción de un ítem, das un estimado aproximado de cuánto costaría hacerlo o comprarlo HOY en Costa Rica, incluyendo materiales y mano de obra cuando aplique.
@@ -55,6 +56,7 @@ export type HomeImprovementItem = {
   envelope_id: string | null
   created_at: string
   completed_at: string | null
+  ledger_tx_id: string | null
 }
 
 export type AddHomeImprovementItemInput = {
@@ -181,20 +183,73 @@ export async function updateNotesAndReestimate(id: string, notes: string | null)
 }
 
 // Dedicated from updateHomeImprovementItem since moving through the kanban
-// also needs to stamp/clear completed_at — a plain field edit never touches it.
+// also needs to stamp/clear completed_at — a plain field edit never touches
+// it. Marking an item "hecho" also drops a transaction into the ledger (plus
+// a matching withdrawal from its sobre, if it has one) so the actual spend
+// shows up for review instead of the envelope balance just staying inflated
+// forever — left uncategorized on purpose, so it surfaces in Auditoría for
+// the real amount/categoría to be confirmed. Moving it back out of "hecho"
+// undoes exactly that: deletes the tx and its envelope movement again.
 export async function setHomeImprovementItemStatus(id: string, status: HomeImprovementStatus): Promise<{ error: string | null }> {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { error: 'No autenticado' }
 
   const admin = createAdminClient()
+  const { data: item, error: fetchErr } = await admin.from('home_improvement_items')
+    .select('title, status, estimated_amount, currency_code, envelope_id, ledger_tx_id')
+    .eq('id', id)
+    .eq('user_id', user.id)
+    .single()
+  if (fetchErr || !item) return { error: fetchErr?.message ?? 'Ítem no encontrado' }
+
+  const patch: Record<string, unknown> = { status, completed_at: status === 'hecho' ? new Date().toISOString() : null }
+
+  if (status === 'hecho' && item.status !== 'hecho' && !item.ledger_tx_id && item.estimated_amount != null) {
+    const amountCRC = item.currency_code === 'USD' ? item.estimated_amount * (await fetchExchangeRate()).sell : item.estimated_amount
+
+    const { data: tx, error: txErr } = await admin.from('transactions').insert({
+      user_id: user.id,
+      date: new Date().toISOString().slice(0, 10),
+      amount: Math.round(amountCRC),
+      currency_code: 'CRC',
+      movement_type: 'expense',
+      concept: `Mejoras de casa: "${item.title}"`,
+      expense_group: 'na',
+      notes: 'Generado al marcar el ítem como hecho — revisar categoría y monto real.',
+      is_settlement: false,
+      is_survival_expense: false,
+    }).select('id').single()
+    if (txErr) return { error: txErr.message }
+
+    if (item.envelope_id) {
+      await admin.from('envelope_movements').insert({
+        user_id: user.id,
+        envelope_id: item.envelope_id,
+        date: new Date().toISOString().slice(0, 10),
+        source_tx_id: tx.id,
+        amount: -Math.round(amountCRC),
+        movement_type: 'retiro',
+        notes: `"${item.title}" (mejoras de casa)`,
+      } as never)
+    }
+
+    patch.ledger_tx_id = tx.id
+  } else if (status !== 'hecho' && item.status === 'hecho' && item.ledger_tx_id) {
+    await admin.from('envelope_movements').delete().eq('source_tx_id', item.ledger_tx_id)
+    await admin.from('transactions').delete().eq('id', item.ledger_tx_id)
+    patch.ledger_tx_id = null
+  }
+
   const { error } = await admin.from('home_improvement_items')
-    .update({ status, completed_at: status === 'hecho' ? new Date().toISOString() : null } as never)
+    .update(patch as never)
     .eq('id', id)
     .eq('user_id', user.id)
   if (error) return { error: error.message }
 
   revalidatePath('/presupuesto')
+  revalidatePath('/movimientos')
+  revalidatePath('/resumen')
   return { error: null }
 }
 

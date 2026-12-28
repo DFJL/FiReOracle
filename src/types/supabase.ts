@@ -1588,6 +1588,7 @@ export type Database = {
           estimated_amount: number | null
           id: string
           impact: number
+          ledger_tx_id: string | null
           notes: string | null
           status: string
           title: string
@@ -1603,6 +1604,7 @@ export type Database = {
           estimated_amount?: number | null
           id?: string
           impact?: number
+          ledger_tx_id?: string | null
           notes?: string | null
           status?: string
           title: string
@@ -1617,6 +1619,7 @@ export type Database = {
           estimated_amount?: number | null
           id?: string
           impact?: number
+          ledger_tx_id?: string | null
           notes?: string | null
           status?: string
           title?: string
@@ -1629,6 +1632,13 @@ export type Database = {
             columns: ["envelope_id"]
             isOneToOne: false
             referencedRelation: "savings_envelopes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "home_improvement_items_ledger_tx_id_fkey"
+            columns: ["ledger_tx_id"]
+            isOneToOne: false
+            referencedRelation: "transactions"
             referencedColumns: ["id"]
           },
         ]

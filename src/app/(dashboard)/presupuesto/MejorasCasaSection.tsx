@@ -161,6 +161,9 @@ function ItemCard({
           <span key={r.rater_name} className="text-[8px] text-zinc-600">🗳️ {r.rater_name}: U{r.urgency}·I{r.impact}</span>
         ))}
         {envelopeName && <span className="text-[8px] text-sky-400/70 truncate">💰 {envelopeName}</span>}
+        {item.ledger_tx_id && (
+          <span className="text-[8px] text-amber-400/70" title="Generó una transacción en el ledger — revisar categoría y monto real en Auditoría">🧾 en ledger</span>
+        )}
       </div>
       <div className="flex items-center justify-between pt-0.5">
         <div className="flex items-center gap-1">
@@ -373,6 +376,7 @@ function SuggestionPanel({
         // still fully available.
         const balance = availableBalanceMap[envId] ?? rawBalance
         const committed = rawBalance - balance
+        const enCurso = items.filter(i => i.envelope_id === envId && i.status === 'en_curso')
         // Ranked by priorityIndex (rating discounted by months-to-afford at
         // this sobre's own savings rate), not raw score — ties go to the
         // cheaper item, since it does more with the same priority per colón.
@@ -437,6 +441,11 @@ function SuggestionPanel({
             )}
             {overCommitted && (
               <p className="text-[8px] text-rose-400/90">⚠️ lo comprometido en curso ya supera el saldo del sobre</p>
+            )}
+            {enCurso.length > 0 && (
+              <p className="text-[8px] text-amber-400/80">
+                🔧 en ejecución: {enCurso.map(i => `"${i.title}"${i.estimated_amount != null ? ` (${fmtMoney(i.estimated_amount, i.currency_code)})` : ''}`).join(', ')}
+              </p>
             )}
 
             {monthlyBudget > 0 && (

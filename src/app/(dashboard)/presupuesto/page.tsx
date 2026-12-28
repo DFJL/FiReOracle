@@ -217,7 +217,7 @@ export default async function PresupuestoPage({
       .eq('user_id', user.id),
 
     admin.from('home_improvement_items')
-      .select('id, title, notes, estimated_amount, currency_code, urgency, impact, status, envelope_id, created_at, completed_at')
+      .select('id, title, notes, estimated_amount, currency_code, urgency, impact, status, envelope_id, created_at, completed_at, ledger_tx_id')
       .eq('user_id', user.id)
       .order('created_at'),
 
