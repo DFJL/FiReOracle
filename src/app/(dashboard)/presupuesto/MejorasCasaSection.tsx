@@ -408,17 +408,37 @@ function SuggestionPanel({
         const toPrioritize = nextUp && nextUp.status === 'idea' ? nextUp : null
         const hasPlan = toStart.length > 0 || toPrioritize != null
 
+        const committedPct = rawBalance > 0 ? Math.min(100, Math.max(0, (committed / rawBalance) * 100)) : 0
+        const overCommitted = balance < 0
+
         return (
-          <div key={envId} className="space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] text-zinc-300 font-bold">{envelopeName.get(envId) ?? 'Sobre'}</span>
-              <span className="text-[10px] text-sky-400 font-bold tabular-nums">{fmtCRC(rawBalance)}</span>
+          <div key={envId} className="space-y-1.5">
+            <span className="text-[10px] text-zinc-300 font-bold block">{envelopeName.get(envId) ?? 'Sobre'}</span>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <p className="text-[7px] text-zinc-600 uppercase tracking-wider">Saldo total</p>
+                <p className="text-[11px] text-zinc-300 font-bold tabular-nums">{fmtCRC(rawBalance)}</p>
+              </div>
+              <div>
+                <p className="text-[7px] text-zinc-600 uppercase tracking-wider">Comprometido</p>
+                <p className="text-[11px] text-amber-400 font-bold tabular-nums">{committed > 0 ? fmtCRC(committed) : '—'}</p>
+              </div>
+              <div>
+                <p className="text-[7px] text-zinc-600 uppercase tracking-wider">Disponible</p>
+                <p className={`text-[11px] font-bold tabular-nums ${overCommitted ? 'text-rose-400' : 'text-emerald-400'}`}>{fmtCRC(balance)}</p>
+              </div>
             </div>
+
             {committed > 0 && (
-              <p className="text-[8px] text-amber-400/80">
-                🔧 {fmtCRC(committed)} comprometido en ítems &quot;en curso&quot; — disponible para planear: {fmtCRC(balance)}
-              </p>
+              <div className="h-1 rounded-full bg-white/[0.06] overflow-hidden">
+                <div className={`h-full ${overCommitted ? 'bg-rose-400/70' : 'bg-amber-400/70'}`} style={{ width: `${Math.max(committedPct, 6)}%` }} />
+              </div>
             )}
+            {overCommitted && (
+              <p className="text-[8px] text-rose-400/90">⚠️ lo comprometido en curso ya supera el saldo del sobre</p>
+            )}
+
             {monthlyBudget > 0 && (
               <p className="text-[8px] text-zinc-600">presupuesto estimado: {fmtCRC(monthlyBudget)}/mes (≈{fmtCRC(quincenaBudget)}/quincena)</p>
             )}
