@@ -77,12 +77,20 @@ function CustodioRow({
   year: number
   month: number
 }) {
+  // Keyed by category, NOT budget id — upsertBudget (every plan edit, in
+  // Mensual or the annual grid) deactivates the old row and inserts a new
+  // one with a fresh id, so an id-keyed Map/Set here would silently go
+  // blank for whichever lines happened to get re-versioned elsewhere while
+  // this row stayed mounted. Category is the stable identity across those
+  // versions; actual registration below still reads the live `items` for
+  // each line's current id/envelope.
+  //
   // Done items start unchecked (already registered) but remain selectable for additional deposits
   const [checked, setChecked] = useState<Set<string>>(
-    () => new Set(items.filter(i => !i.qDone).map(i => i.id))
+    () => new Set(items.filter(i => !i.qDone).map(i => i.category))
   )
   const [amounts, setAmounts] = useState<Map<string, string>>(
-    () => new Map(items.map(i => [i.id, String(Math.round(i.amount))]))
+    () => new Map(items.map(i => [i.category, String(Math.round(i.amount))]))
   )
   const [fromId, setFromId] = useState('')
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10))
@@ -100,10 +108,10 @@ function CustodioRow({
     }
   }, [checked.size, items.length])
 
-  function toggleItem(id: string) {
+  function toggleItem(category: string) {
     setChecked(prev => {
       const next = new Set(prev)
-      if (next.has(id)) next.delete(id); else next.add(id)
+      if (next.has(category)) next.delete(category); else next.add(category)
       return next
     })
   }
@@ -111,14 +119,14 @@ function CustodioRow({
   function toggleAll() {
     setChecked(checked.size === items.length
       ? new Set()
-      : new Set(items.map(i => i.id)))
+      : new Set(items.map(i => i.category)))
   }
 
-  function getAmt(id: string) { return parseFloat(amounts.get(id) ?? '0') || 0 }
-  function setAmt(id: string, v: string) { setAmounts(prev => new Map(prev).set(id, v)) }
+  function getAmt(category: string) { return parseFloat(amounts.get(category) ?? '0') || 0 }
+  function setAmt(category: string, v: string) { setAmounts(prev => new Map(prev).set(category, v)) }
 
-  const checkedItems = items.filter(i => checked.has(i.id))
-  const subtotal = checkedItems.reduce((s, i) => s + getAmt(i.id), 0)
+  const checkedItems = items.filter(i => checked.has(i.category))
+  const subtotal = checkedItems.reduce((s, i) => s + getAmt(i.category), 0)
 
   function register() {
     if (checkedItems.length === 0) { setErr('Seleccioná al menos una línea'); return }
@@ -136,7 +144,7 @@ function CustodioRow({
       // All selected lines: deposito to their envelopes
       const movements = checkedItems.map(i => ({
         envelope_id:   i.envId,
-        amount:        getAmt(i.id),
+        amount:        getAmt(i.category),
         movement_type: 'deposito' as const,
         notes:         fromName ? `Plan transferencias: ${i.category} (← ${fromName})` : `Plan transferencias: ${i.category}`,
       }))
@@ -191,13 +199,13 @@ function CustodioRow({
       </tr>
       {/* Line items */}
       {items.map(l => (
-        <tr key={l.id}
+        <tr key={l.category}
           className={`border-t border-white/[0.03] transition-opacity ${
-            checked.has(l.id) ? 'hover:bg-white/[0.02]' : 'opacity-40'
+            checked.has(l.category) ? 'hover:bg-white/[0.02]' : 'opacity-40'
           }`}
         >
           <td className="px-3 py-1 w-7">
-            <input type="checkbox" checked={checked.has(l.id)} onChange={() => toggleItem(l.id)}
+            <input type="checkbox" checked={checked.has(l.category)} onChange={() => toggleItem(l.category)}
               className="accent-[#a3e635] w-3 h-3 cursor-pointer" />
           </td>
           <td className="px-2 py-1 text-[11px] text-zinc-400">
@@ -211,8 +219,8 @@ function CustodioRow({
           <td className="px-4 py-1 text-right">
             <input
               type="number"
-              value={amounts.get(l.id) ?? ''}
-              onChange={e => setAmt(l.id, e.target.value)}
+              value={amounts.get(l.category) ?? ''}
+              onChange={e => setAmt(l.category, e.target.value)}
               className="w-24 text-right bg-transparent border border-transparent hover:border-white/[0.08] focus:border-[#a3e635]/40 rounded px-1.5 py-0.5 text-[11px] text-zinc-300 focus:outline-none focus:text-white"
             />
           </td>
