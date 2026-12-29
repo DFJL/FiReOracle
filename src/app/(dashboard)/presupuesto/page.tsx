@@ -16,17 +16,21 @@ import { computeEnvelopeBalances, rollupBalance } from '@/lib/envelopeBalances'
 export default async function PresupuestoPage({
   searchParams,
 }: {
-  searchParams: Promise<{ m?: string; ay?: string }>
+  searchParams: Promise<{ m?: string; ay?: string; gy?: string }>
 }) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect('/login')
 
-  const { m, ay } = await searchParams
+  const { m, ay, gy } = await searchParams
   const now = new Date()
   const [yearStr, monthStr] = (m ?? '').split('-')
   const year  = parseInt(yearStr)  || now.getFullYear()
   const month = parseInt(monthStr) || (now.getMonth() + 1)
+  // "Vista anual" (rubro × mes) has its own year, independent of the month
+  // being browsed in Mensual above — defaults to that month's year, but is
+  // freely switchable (e.g. keep reviewing 2025/2026 after 2027 starts).
+  const gridYear = parseInt(gy ?? '') || year
 
   const admin  = createAdminClient()
   const tcRate = (await fetchExchangeRate()).sell
@@ -234,10 +238,11 @@ export default async function PresupuestoPage({
       .order('created_at', { ascending: false }),
 
     // ── "Vista anual" (rubro × mes) — independent of the viewed month above,
-    // always the calendar year of `year`. Every active version ever (no
-    // effective_from upper bound) so each of the 12 months can resolve which
-    // version applied to IT specifically, same rule the per-month query
-    // above already uses (lte(effective_from) + take the latest).
+    // scoped to `gridYear` (its own switchable year, not the Mensual month's
+    // year). Every active version ever (no effective_from upper bound) so
+    // each of the 12 months can resolve which version applied to IT
+    // specifically, same rule the per-month query above already uses
+    // (lte(effective_from) + take the latest).
     admin.from('budgets')
       .select('category, budget_type, q1_amount, q2_amount, effective_from, sort_order, envelope_id, auto_tx_category_code, auto_tx_account_id')
       .eq('user_id', user.id)
@@ -249,13 +254,13 @@ export default async function PresupuestoPage({
       .select('category_code, amount, currency_code, amount_usd, expense_group, month')
       .eq('user_id', user.id)
       .in('movement_type', ['expense', 'cash_withdrawal'])
-      .eq('year', year)
+      .eq('year', gridYear)
       .not('amount', 'is', null),
 
     admin.from('budget_monthly_done')
       .select('category, month, q1_actual, q2_actual')
       .eq('user_id', user.id)
-      .eq('year', year),
+      .eq('year', gridYear),
   ])
 
   // Dedup: keep only the most recent effective row per category + budget_type
@@ -595,7 +600,7 @@ export default async function PresupuestoPage({
     const resolvedKey = resolveGroupKey(category, latest.auto_tx_category_code)
 
     const months = Array.from({ length: 12 }, (_, i) => i + 1).map(mo => {
-      const monthStart = `${year}-${String(mo).padStart(2, '0')}-01`
+      const monthStart = `${gridYear}-${String(mo).padStart(2, '0')}-01`
       const version = sorted.find(v => v.effective_from <= monthStart)
       const planned = version ? Number(version.q1_amount ?? 0) + Number(version.q2_amount ?? 0) : 0
 
@@ -636,7 +641,7 @@ export default async function PresupuestoPage({
             ahorroGrossHistAvg={ahorroGrossHistAvg}
             trendData={trendData}
             ahorroBreakdownThisMonth={ahorroBreakdownThisMonth}
-            annualBudget={{ year, rows: annualBudgetRows }}
+            annualBudget={{ year: gridYear, rows: annualBudgetRows }}
           />
         }
         aguinaldo={

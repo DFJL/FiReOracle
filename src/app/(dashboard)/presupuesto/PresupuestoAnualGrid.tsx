@@ -1,9 +1,10 @@
 'use client'
 
-import { Fragment, useState, useTransition } from 'react'
-import { useRouter } from 'next/navigation'
-import { Pencil } from 'lucide-react'
+import { useState, useTransition } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { ChevronLeft, ChevronRight, Pencil } from 'lucide-react'
 import { upsertBudget } from '@/app/actions/budgets'
+import { Section, type SectionAccent } from '@/components/ui/Section'
 
 export type AnnualBudgetMonth = { month: number; planned: number; actual: number }
 export type AnnualBudgetRow = {
@@ -18,9 +19,11 @@ export type AnnualBudgetRow = {
 export type AnnualBudget = { year: number; rows: AnnualBudgetRow[] }
 
 const MONTH_LABELS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic']
-const SECTION_LABELS: Record<AnnualBudgetRow['budgetType'], string> = {
-  expense: 'Gastos', savings: 'Ahorros / Inversión', income: 'Ingresos esperados',
-}
+const SECTIONS: { key: AnnualBudgetRow['budgetType']; label: string; accent: SectionAccent }[] = [
+  { key: 'expense', label: 'Gastos', accent: 'rose' },
+  { key: 'savings', label: 'Ahorros / Inversión', accent: 'blue' },
+  { key: 'income', label: 'Ingresos esperados', accent: 'lime' },
+]
 
 function fmt(n: number) {
   if (Math.abs(n) >= 1_000_000) return `₡${(n / 1_000_000).toFixed(1)}M`
@@ -42,12 +45,18 @@ type EditingCell = { category: string; budgetType: string; month: number }
 
 export function PresupuestoAnualGrid({ annualBudget }: { annualBudget: AnnualBudget }) {
   const router = useRouter()
+  const searchParams = useSearchParams()
   const [isPending, startTransition] = useTransition()
   const [editing, setEditing] = useState<EditingCell | null>(null)
   const [editVal, setEditVal] = useState('')
 
   const { year, rows } = annualBudget
-  const sections: AnnualBudgetRow['budgetType'][] = ['expense', 'savings', 'income']
+
+  function navigateYear(delta: number) {
+    const params = new URLSearchParams(searchParams.toString())
+    params.set('gy', String(year + delta))
+    router.push(`/presupuesto?${params.toString()}`)
+  }
 
   function yearTotal(row: AnnualBudgetRow, key: 'planned' | 'actual') {
     return row.months.reduce((s, m) => s + m[key], 0)
@@ -75,33 +84,50 @@ export function PresupuestoAnualGrid({ annualBudget }: { annualBudget: AnnualBud
   }
 
   return (
-    <div className="space-y-5">
-      <p className="text-[11px] text-zinc-500">
-        Gasto real por mes de {year}. Hacé clic en el plan de una celda para cambiarlo desde ese mes en adelante — el real se sigue editando por quincena en la vista Mensual.
-      </p>
-      <div className="overflow-x-auto rounded-xl border border-zinc-800">
-        <table className="w-full text-[11px] border-collapse">
-          <thead>
-            <tr className="bg-zinc-900 text-zinc-500">
-              <th className="sticky left-0 bg-zinc-900 px-3 py-2 text-left font-black uppercase tracking-wider whitespace-nowrap z-10">Rubro</th>
-              {MONTH_LABELS.map(l => <th key={l} className="px-2 py-2 text-right font-black uppercase tracking-wider whitespace-nowrap">{l}</th>)}
-              <th className="px-3 py-2 text-right font-black uppercase tracking-wider whitespace-nowrap">Año</th>
-            </tr>
-          </thead>
-          <tbody>
-            {sections.map(section => {
-              const sectionRows = rows.filter(r => r.budgetType === section)
-              if (sectionRows.length === 0) return null
-              return (
-                <Fragment key={section}>
-                  <tr className="bg-zinc-950/60">
-                    <td colSpan={14} className="sticky left-0 bg-zinc-950/60 px-3 py-1.5 text-[9px] font-black text-zinc-600 uppercase tracking-widest">
-                      {SECTION_LABELS[section]}
-                    </td>
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <p className="text-[11px] text-zinc-500 max-w-md">
+          Gasto real por mes. Hacé clic en el plan de una celda para cambiarlo desde ese mes en adelante — el real se sigue editando por quincena en la vista Mensual.
+        </p>
+        <div className="flex items-center gap-1 shrink-0">
+          <button onClick={() => navigateYear(-1)}
+            className="p-1.5 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-white transition-colors">
+            <ChevronLeft size={16} />
+          </button>
+          <span className="text-sm font-semibold text-white min-w-[50px] text-center">{year}</span>
+          <button onClick={() => navigateYear(1)}
+            className="p-1.5 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-white transition-colors">
+            <ChevronRight size={16} />
+          </button>
+        </div>
+      </div>
+
+      {SECTIONS.map(({ key, label, accent }) => {
+        const sectionRows = rows.filter(r => r.budgetType === key)
+        if (sectionRows.length === 0) return null
+        return (
+          <Section
+            key={key}
+            title={label}
+            subtitle={`${sectionRows.length} rubro${sectionRows.length !== 1 ? 's' : ''}`}
+            sectionId={`presupuesto.anual.${key}`}
+            defaultOpen={false}
+            accent={accent}
+            bodyClassName="!px-0 !pb-0"
+          >
+            <div className="overflow-x-auto">
+              <table className="w-full text-[11px] border-collapse">
+                <thead>
+                  <tr className="text-zinc-500">
+                    <th className="sticky left-0 bg-[#0d120d] px-3 py-2 text-left font-black uppercase tracking-wider whitespace-nowrap z-10">Rubro</th>
+                    {MONTH_LABELS.map(l => <th key={l} className="px-2 py-2 text-right font-black uppercase tracking-wider whitespace-nowrap">{l}</th>)}
+                    <th className="px-3 py-2 text-right font-black uppercase tracking-wider whitespace-nowrap">Año</th>
                   </tr>
+                </thead>
+                <tbody>
                   {sectionRows.map(row => (
-                    <tr key={`${section}-${row.category}`} className="border-t border-zinc-800/60 hover:bg-zinc-900/40 group">
-                      <td className="sticky left-0 bg-zinc-950 group-hover:bg-zinc-900 px-3 py-1.5 text-zinc-300 font-medium whitespace-nowrap">
+                    <tr key={row.category} className="border-t border-white/[0.06] hover:bg-white/[0.02] group">
+                      <td className="sticky left-0 bg-[#0d120d] group-hover:bg-white/[0.02] px-3 py-1.5 text-zinc-300 font-medium whitespace-nowrap">
                         {row.category}
                       </td>
                       {row.months.map(m => {
@@ -142,12 +168,12 @@ export function PresupuestoAnualGrid({ annualBudget }: { annualBudget: AnnualBud
                       </td>
                     </tr>
                   ))}
-                </Fragment>
-              )
-            })}
-          </tbody>
-        </table>
-      </div>
+                </tbody>
+              </table>
+            </div>
+          </Section>
+        )
+      })}
     </div>
   )
 }
