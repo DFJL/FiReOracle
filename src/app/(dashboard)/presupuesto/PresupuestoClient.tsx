@@ -304,7 +304,17 @@ function TransferSummary({
   year: number
   month: number
 }) {
-  const [q, setQ] = useState<1 | 2>(1)
+  // Persist the quincena choice across visits — resetting to Q1 on every
+  // reload meant a user working in Q2 could forget to re-toggle and
+  // register under the wrong quincena without noticing.
+  const [q, setQInternal] = useState<1 | 2>(() => {
+    if (typeof window === 'undefined') return 1
+    return window.localStorage.getItem('fo-transfer-quincena') === '2' ? 2 : 1
+  })
+  function setQ(next: 1 | 2) {
+    setQInternal(next)
+    if (typeof window !== 'undefined') window.localStorage.setItem('fo-transfer-quincena', String(next))
+  }
 
   const envelopeMap = new Map(envelopes.map(e => [e.id, e]))
 
