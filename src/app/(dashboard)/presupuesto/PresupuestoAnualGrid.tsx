@@ -1,0 +1,153 @@
+'use client'
+
+import { Fragment, useState, useTransition } from 'react'
+import { useRouter } from 'next/navigation'
+import { Pencil } from 'lucide-react'
+import { upsertBudget } from '@/app/actions/budgets'
+
+export type AnnualBudgetMonth = { month: number; planned: number; actual: number }
+export type AnnualBudgetRow = {
+  category: string
+  budgetType: 'expense' | 'savings' | 'income'
+  sortOrder: number
+  envelopeId: string | null
+  autoTxCategoryCode: string | null
+  autoTxAccountId: string | null
+  months: AnnualBudgetMonth[]
+}
+export type AnnualBudget = { year: number; rows: AnnualBudgetRow[] }
+
+const MONTH_LABELS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic']
+const SECTION_LABELS: Record<AnnualBudgetRow['budgetType'], string> = {
+  expense: 'Gastos', savings: 'Ahorros / Inversión', income: 'Ingresos esperados',
+}
+
+function fmt(n: number) {
+  if (Math.abs(n) >= 1_000_000) return `₡${(n / 1_000_000).toFixed(1)}M`
+  if (Math.abs(n) >= 1_000)     return `₡${Math.round(n / 1_000)}K`
+  return `₡${Math.round(n)}`
+}
+
+// Inverted for income — a healthy income line runs AT OR ABOVE plan, not under it.
+function actualCls(planned: number, actual: number, budgetType: AnnualBudgetRow['budgetType']) {
+  if (planned <= 0) return 'text-zinc-400'
+  const pct = actual / planned
+  if (budgetType === 'income') return pct >= 0.9 ? 'text-[#a3e635]' : pct >= 0.6 ? 'text-amber-400' : 'text-rose-400'
+  if (pct >= 1)   return 'text-rose-400'
+  if (pct >= 0.8) return 'text-amber-400'
+  return 'text-zinc-300'
+}
+
+type EditingCell = { category: string; budgetType: string; month: number }
+
+export function PresupuestoAnualGrid({ annualBudget }: { annualBudget: AnnualBudget }) {
+  const router = useRouter()
+  const [isPending, startTransition] = useTransition()
+  const [editing, setEditing] = useState<EditingCell | null>(null)
+  const [editVal, setEditVal] = useState('')
+
+  const { year, rows } = annualBudget
+  const sections: AnnualBudgetRow['budgetType'][] = ['expense', 'savings', 'income']
+
+  function yearTotal(row: AnnualBudgetRow, key: 'planned' | 'actual') {
+    return row.months.reduce((s, m) => s + m[key], 0)
+  }
+
+  function startEdit(row: AnnualBudgetRow, month: number) {
+    const cell = row.months.find(m => m.month === month)
+    setEditing({ category: row.category, budgetType: row.budgetType, month })
+    setEditVal(cell ? String(Math.round(cell.planned)) : '')
+  }
+
+  function saveEdit(row: AnnualBudgetRow, month: number) {
+    const total = parseFloat(editVal) || 0
+    const half = total / 2
+    const effectiveFrom = `${year}-${String(month).padStart(2, '0')}-01`
+    startTransition(async () => {
+      await upsertBudget(
+        row.category, half, half, row.budgetType,
+        row.envelopeId, row.autoTxCategoryCode, row.autoTxAccountId,
+        effectiveFrom,
+      )
+      setEditing(null)
+      router.refresh()
+    })
+  }
+
+  return (
+    <div className="space-y-5">
+      <p className="text-[11px] text-zinc-500">
+        Gasto real por mes de {year}. Hacé clic en el plan de una celda para cambiarlo desde ese mes en adelante — el real se sigue editando por quincena en la vista Mensual.
+      </p>
+      <div className="overflow-x-auto rounded-xl border border-zinc-800">
+        <table className="w-full text-[11px] border-collapse">
+          <thead>
+            <tr className="bg-zinc-900 text-zinc-500">
+              <th className="sticky left-0 bg-zinc-900 px-3 py-2 text-left font-black uppercase tracking-wider whitespace-nowrap z-10">Rubro</th>
+              {MONTH_LABELS.map(l => <th key={l} className="px-2 py-2 text-right font-black uppercase tracking-wider whitespace-nowrap">{l}</th>)}
+              <th className="px-3 py-2 text-right font-black uppercase tracking-wider whitespace-nowrap">Año</th>
+            </tr>
+          </thead>
+          <tbody>
+            {sections.map(section => {
+              const sectionRows = rows.filter(r => r.budgetType === section)
+              if (sectionRows.length === 0) return null
+              return (
+                <Fragment key={section}>
+                  <tr className="bg-zinc-950/60">
+                    <td colSpan={14} className="sticky left-0 bg-zinc-950/60 px-3 py-1.5 text-[9px] font-black text-zinc-600 uppercase tracking-widest">
+                      {SECTION_LABELS[section]}
+                    </td>
+                  </tr>
+                  {sectionRows.map(row => (
+                    <tr key={`${section}-${row.category}`} className="border-t border-zinc-800/60 hover:bg-zinc-900/40 group">
+                      <td className="sticky left-0 bg-zinc-950 group-hover:bg-zinc-900 px-3 py-1.5 text-zinc-300 font-medium whitespace-nowrap">
+                        {row.category}
+                      </td>
+                      {row.months.map(m => {
+                        const isEditing = editing?.category === row.category && editing.budgetType === row.budgetType && editing.month === m.month
+                        return (
+                          <td key={m.month} className="px-2 py-1.5 text-right align-top">
+                            {isEditing ? (
+                              <input
+                                autoFocus type="number" value={editVal}
+                                onChange={e => setEditVal(e.target.value)}
+                                onBlur={() => saveEdit(row, m.month)}
+                                onKeyDown={e => { if (e.key === 'Enter') saveEdit(row, m.month); if (e.key === 'Escape') setEditing(null) }}
+                                className="w-16 bg-white/[0.08] border border-[#a3e635]/40 rounded px-1 py-0.5 text-right text-white text-[11px] tabular-nums focus:outline-none"
+                              />
+                            ) : (
+                              <div className="flex flex-col items-end">
+                                <button
+                                  onClick={() => startEdit(row, m.month)}
+                                  disabled={isPending}
+                                  className="text-[9px] text-zinc-600 hover:text-[#a3e635] tabular-nums flex items-center gap-0.5 group/plan"
+                                >
+                                  {fmt(m.planned)}
+                                  <Pencil size={8} className="opacity-0 group-hover/plan:opacity-100" />
+                                </button>
+                                <span className={`font-bold tabular-nums ${actualCls(m.planned, m.actual, row.budgetType)}`}>
+                                  {fmt(m.actual)}
+                                </span>
+                              </div>
+                            )}
+                          </td>
+                        )
+                      })}
+                      <td className="px-3 py-1.5 text-right align-top">
+                        <div className="flex flex-col items-end">
+                          <span className="text-[9px] text-zinc-600 tabular-nums">{fmt(yearTotal(row, 'planned'))}</span>
+                          <span className="font-black tabular-nums text-white">{fmt(yearTotal(row, 'actual'))}</span>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </Fragment>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}

@@ -83,6 +83,9 @@ export default async function PresupuestoPage({
     { data: homeImprovementRows },
     { data: homeImprovementRatingRows },
     { data: homeImprovementRatingTokenRows },
+    { data: allActiveBudgetVersions },
+    { data: yearTxRows },
+    { data: yearMonthlyDoneRows },
   ] = await Promise.all([
     admin.from('budgets')
       .select('id, category, monthly_limit, q1_amount, q2_amount, q1_done, q2_done, sort_order, budget_type, effective_from, notes, envelope_id, auto_tx_category_code, auto_tx_account_id')
@@ -229,6 +232,30 @@ export default async function PresupuestoPage({
       .select('token, rater_name, created_at')
       .eq('user_id', user.id)
       .order('created_at', { ascending: false }),
+
+    // ── "Vista anual" (rubro × mes) — independent of the viewed month above,
+    // always the calendar year of `year`. Every active version ever (no
+    // effective_from upper bound) so each of the 12 months can resolve which
+    // version applied to IT specifically, same rule the per-month query
+    // above already uses (lte(effective_from) + take the latest).
+    admin.from('budgets')
+      .select('category, budget_type, q1_amount, q2_amount, effective_from, sort_order, envelope_id, auto_tx_category_code, auto_tx_account_id')
+      .eq('user_id', user.id)
+      .eq('is_active', true)
+      .order('category')
+      .order('effective_from', { ascending: false }),
+
+    admin.from('transactions')
+      .select('category_code, amount, currency_code, amount_usd, expense_group, month')
+      .eq('user_id', user.id)
+      .in('movement_type', ['expense', 'cash_withdrawal'])
+      .eq('year', year)
+      .not('amount', 'is', null),
+
+    admin.from('budget_monthly_done')
+      .select('category, month, q1_actual, q2_actual')
+      .eq('user_id', user.id)
+      .eq('year', year),
   ])
 
   // Dedup: keep only the most recent effective row per category + budget_type
@@ -515,6 +542,80 @@ export default async function PresupuestoPage({
     envelopeMonthlyBudgetMap[b.envelope_id] = (envelopeMonthlyBudgetMap[b.envelope_id] ?? 0) + Number(b.monthly_limit ?? 0)
   }
 
+  // ── Vista anual (rubro × mes) ────────────────────────────────────────────────
+  // One row per (category, budget_type), its plan resolved month-by-month from
+  // the same effective_from versioning the Mensual view already uses — just
+  // applied across the whole calendar year instead of a single viewed month.
+  const versionsByCategoryKey = new Map<string, typeof allActiveBudgetVersions>()
+  for (const b of allActiveBudgetVersions ?? []) {
+    const key = `${b.category}|${b.budget_type}`
+    const list = versionsByCategoryKey.get(key) ?? []
+    list.push(b)
+    versionsByCategoryKey.set(key, list)
+  }
+
+  // Real spend per resolved group key, by month (1-12) — same expense_group
+  // exclusion and group/code double-indexing actualQ1/Q2 above already use.
+  const yearActualByKeyMonth: Record<string, Record<number, number>> = {}
+  for (const tx of yearTxRows ?? []) {
+    if (tx.expense_group === 'objetivos_financieros') continue
+    const code  = tx.category_code ?? 'MISC_EXPENSE'
+    const group = getGroupLabel(code)
+    const crc   = toCRC(tx)
+    const mo    = tx.month ?? 0
+    for (const key of code !== group ? [group, code] : [group]) {
+      const byMonth = yearActualByKeyMonth[key] ?? {}
+      byMonth[mo] = (byMonth[mo] ?? 0) + crc
+      yearActualByKeyMonth[key] = byMonth
+    }
+  }
+  const allYearActualKeys = new Set(Object.keys(yearActualByKeyMonth))
+
+  // Same priority rule as PresupuestoClient's resolveKey(): exact auto_tx
+  // code → exact category name → prefix fuzzy match.
+  function resolveGroupKey(category: string, autoTxCode: string | null): string {
+    if (autoTxCode) return autoTxCode
+    if (allYearActualKeys.has(category)) return category
+    const catLower = category.toLowerCase()
+    const hit = [...allYearActualKeys].find(k => {
+      const kl = k.toLowerCase()
+      return catLower.startsWith(kl) || kl.startsWith(catLower)
+    })
+    return hit ?? category
+  }
+
+  const yearDoneByKey = new Map(
+    (yearMonthlyDoneRows ?? []).map(d => [`${d.category}|${d.month}`, d]),
+  )
+
+  const annualBudgetRows = [...versionsByCategoryKey.entries()].map(([key, versions]) => {
+    const [category, budgetType] = key.split('|')
+    const sorted = [...(versions ?? [])].sort((a, b) => b.effective_from.localeCompare(a.effective_from))
+    const latest = sorted[0]
+    const resolvedKey = resolveGroupKey(category, latest.auto_tx_category_code)
+
+    const months = Array.from({ length: 12 }, (_, i) => i + 1).map(mo => {
+      const monthStart = `${year}-${String(mo).padStart(2, '0')}-01`
+      const version = sorted.find(v => v.effective_from <= monthStart)
+      const planned = version ? Number(version.q1_amount ?? 0) + Number(version.q2_amount ?? 0) : 0
+
+      const override = yearDoneByKey.get(`${category}|${mo}`)
+      const manualActual = override && (override.q1_actual !== null || override.q2_actual !== null)
+        ? Number(override.q1_actual ?? 0) + Number(override.q2_actual ?? 0)
+        : null
+      const actual = manualActual ?? (yearActualByKeyMonth[resolvedKey]?.[mo] ?? 0)
+
+      return { month: mo, planned, actual }
+    })
+
+    return {
+      category, budgetType: budgetType as 'expense' | 'savings' | 'income',
+      sortOrder: latest.sort_order, envelopeId: latest.envelope_id,
+      autoTxCategoryCode: latest.auto_tx_category_code, autoTxAccountId: latest.auto_tx_account_id,
+      months,
+    }
+  }).sort((a, b) => a.sortOrder - b.sortOrder || a.category.localeCompare(b.category))
+
   return (
     <div className="p-4 md:p-6 max-w-5xl mx-auto">
       <PresupuestoTabs
@@ -535,6 +636,7 @@ export default async function PresupuestoPage({
             ahorroGrossHistAvg={ahorroGrossHistAvg}
             trendData={trendData}
             ahorroBreakdownThisMonth={ahorroBreakdownThisMonth}
+            annualBudget={{ year, rows: annualBudgetRows }}
           />
         }
         aguinaldo={

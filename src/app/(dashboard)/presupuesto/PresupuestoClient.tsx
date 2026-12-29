@@ -11,6 +11,7 @@ import { upsertBudget, deleteBudget, renameBudgetCategory, toggleQuincena, bulkT
 import type { Budget } from '@/app/actions/budgets'
 import { getGroupLabel } from '@/app/(dashboard)/resumen/categoryUtils'
 import { Section } from '@/components/ui/Section'
+import { PresupuestoAnualGrid, type AnnualBudget } from './PresupuestoAnualGrid'
 
 export type Envelope = {
   id: string
@@ -429,14 +430,16 @@ interface Props {
   trendData: { month: string; ahorro: number }[]
   // Segundo nivel — qué sobres componen el ahorro de este mes.
   ahorroBreakdownThisMonth: { name: string; amount: number }[]
+  annualBudget: AnnualBudget
 }
 
 export function PresupuestoClient({
   budgets, actualQ1, actualQ2, history, incomeActual, year, month, suggestions, envelopes, txCategories, accounts,
-  ahorroGrossThisMonth, ahorroGrossHistAvg, trendData, ahorroBreakdownThisMonth,
+  ahorroGrossThisMonth, ahorroGrossHistAvg, trendData, ahorroBreakdownThisMonth, annualBudget,
 }: Props) {
   const router = useRouter()
   const [isPending, startTransition] = useTransition()
+  const [view, setView] = useState<'mensual' | 'anual'>('mensual')
 
   type OptAction =
     | { type: 'toggle'; id: string; q: 1 | 2; done: boolean }
@@ -1132,22 +1135,40 @@ export function PresupuestoClient({
       </datalist>
 
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between flex-wrap gap-2">
         <h1 className="text-xl font-black text-white">Presupuesto</h1>
-        <div className="flex items-center gap-1">
-          <button onClick={() => navigate(-1)}
-            className="p-1.5 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-white transition-colors">
-            <ChevronLeft size={16} />
-          </button>
-          <span className="text-sm font-semibold text-white min-w-[80px] text-center">
-            {MONTH_LABELS[month - 1]} {year}
-          </span>
-          <button onClick={() => navigate(1)} disabled={isCurrentMonth}
-            className="p-1.5 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-white transition-colors disabled:opacity-30 disabled:cursor-not-allowed">
-            <ChevronRight size={16} />
-          </button>
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-0.5 bg-white/[0.04] rounded-lg p-0.5 border border-white/[0.08]">
+            <button onClick={() => setView('mensual')}
+              className={`px-2.5 py-1 rounded-md text-[10px] font-black transition-all ${view === 'mensual' ? 'bg-white/[0.10] text-white' : 'text-zinc-500 hover:text-zinc-300'}`}>
+              Mensual
+            </button>
+            <button onClick={() => setView('anual')}
+              className={`px-2.5 py-1 rounded-md text-[10px] font-black transition-all ${view === 'anual' ? 'bg-white/[0.10] text-white' : 'text-zinc-500 hover:text-zinc-300'}`}>
+              Año completo
+            </button>
+          </div>
+          {view === 'mensual' && (
+            <div className="flex items-center gap-1">
+              <button onClick={() => navigate(-1)}
+                className="p-1.5 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-white transition-colors">
+                <ChevronLeft size={16} />
+              </button>
+              <span className="text-sm font-semibold text-white min-w-[80px] text-center">
+                {MONTH_LABELS[month - 1]} {year}
+              </span>
+              <button onClick={() => navigate(1)} disabled={isCurrentMonth}
+                className="p-1.5 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-white transition-colors disabled:opacity-30 disabled:cursor-not-allowed">
+                <ChevronRight size={16} />
+              </button>
+            </div>
+          )}
         </div>
       </div>
+
+      {view === 'anual' && <PresupuestoAnualGrid annualBudget={annualBudget} />}
+
+      {view === 'mensual' && <>
 
       {/* Income summary cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-center">
@@ -1434,6 +1455,8 @@ export function PresupuestoClient({
           )}
         </div>
       )}
+
+      </>}
     </div>
   )
 }
