@@ -1170,33 +1170,36 @@ export function PresupuestoClient({
 
       {view === 'mensual' && <>
 
-      {/* Income summary cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-center">
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2.5">
-          <p className="text-[10px] text-zinc-500 mb-0.5">Ing. esperado</p>
-          <p className="text-sm font-black text-white">{fmt(incomeExpected || 0)}</p>
-          <p className="text-[10px] text-zinc-600 mt-0.5 truncate">
-            {incomeLines.length ? incomeLines.map(b => b.category).join(', ') : 'Agregar ingreso ↓'}
-          </p>
-        </div>
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2.5">
-          <p className="text-[10px] text-zinc-500 mb-0.5">Ing. real</p>
-          <p className="text-sm font-black text-emerald-400">{fmt(incomeActual)}</p>
-          <p className="text-[10px] text-zinc-600 mt-0.5">de transacciones</p>
-        </div>
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2.5">
-          <p className="text-[10px] text-zinc-500 mb-0.5">Balance del plan</p>
-          {incomeExpected > 0 ? (
-            <>
-              <p className={`text-sm font-black ${incomeExpected >= totalPlan ? 'text-[#a3e635]' : 'text-rose-400'}`}>
-                {fmt(Math.abs(incomeExpected - totalPlan))}
-              </p>
-              <p className="text-[10px] text-zinc-600 mt-0.5">
-                {incomeExpected >= totalPlan ? 'sobrante presupuestado' : 'déficit presupuestado'}
-              </p>
-            </>
-          ) : <p className="text-sm font-black text-zinc-600">—</p>}
-        </div>
+      {/* Income summary cards — same seamless KPI-row look as Resumen's hero
+          tiles (gap-px dividers over one rounded card, not 3 separate boxes
+          that collapse into full-width rows on mobile). */}
+      <div className="grid grid-cols-3 gap-px bg-white/[0.06] rounded-2xl overflow-hidden border border-white/[0.08]">
+        {[
+          {
+            label: 'Ing. esperado',
+            display: fmt(incomeExpected || 0),
+            color: 'text-white',
+            sub: incomeLines.length ? incomeLines.map(b => b.category).join(', ') : 'Agregar ingreso ↓',
+          },
+          {
+            label: 'Ing. real',
+            display: fmt(incomeActual),
+            color: 'text-emerald-400',
+            sub: 'de transacciones',
+          },
+          {
+            label: 'Balance del plan',
+            display: incomeExpected > 0 ? fmt(Math.abs(incomeExpected - totalPlan)) : '—',
+            color: incomeExpected > 0 ? (incomeExpected >= totalPlan ? 'text-[#a3e635]' : 'text-rose-400') : 'text-zinc-600',
+            sub: incomeExpected > 0 ? (incomeExpected >= totalPlan ? 'sobrante presupuestado' : 'déficit presupuestado') : null,
+          },
+        ].map(k => (
+          <div key={k.label} className="bg-[#0d120d] px-3 py-3 sm:px-4 sm:py-4 flex flex-col gap-1">
+            <p className={`text-base sm:text-2xl font-black tabular-nums leading-none ${k.color}`}>{k.display}</p>
+            <p className="text-[9px] font-bold text-zinc-500 uppercase tracking-[0.16em] mt-0.5">{k.label}</p>
+            {k.sub && <p className="text-[9px] text-zinc-600 truncate">{k.sub}</p>}
+          </div>
+        ))}
       </div>
 
       {/* Ahorro real — colapsable: no es lo primordial del módulo (eso es la
