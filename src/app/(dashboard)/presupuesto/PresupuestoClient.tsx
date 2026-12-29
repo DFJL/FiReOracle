@@ -101,6 +101,26 @@ function CustodioRow({
   const [fromWarningAcked, setFromWarningAcked] = useState(false)
   const fromSelectRef = useRef<HTMLSelectElement>(null)
 
+  // Toggling Q1/Q2 (in the parent) re-sends `items` with each line's OTHER
+  // quincena's amount/qDone — but that alone doesn't touch this component's
+  // own checked/amounts state, so an untouched line kept showing whatever
+  // quincena was active when the row first mounted. Re-seed the draft from
+  // the (now current-quincena) `items` whenever `q` changes — a deliberate
+  // reset, not the id-churn bug fixed above: switching quincena is a mode
+  // switch, so unsaved edits for the OTHER quincena shouldn't carry over.
+  // Adjusting state during render (React's own pattern for "reset on prop
+  // change") instead of an effect, so it applies before paint with no flash.
+  const [prevQ, setPrevQ] = useState(q)
+  if (q !== prevQ) {
+    setPrevQ(q)
+    setChecked(new Set(items.filter(i => !i.qDone).map(i => i.category)))
+    setAmounts(new Map(items.map(i => [i.category, String(Math.round(i.amount))])))
+    setOk(false)
+    setErr('')
+    setShowFromWarning(false)
+    setFromWarningAcked(false)
+  }
+
   const allCheckRef = useRef<HTMLInputElement>(null)
   useEffect(() => {
     if (allCheckRef.current) {
