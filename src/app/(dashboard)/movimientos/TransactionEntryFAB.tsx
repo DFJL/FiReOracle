@@ -7,6 +7,7 @@ import { linkTransactionToLoan } from '@/app/actions/loans'
 import { linkHomeImprovementLedgerTx } from '@/app/actions/homeImprovements'
 import { CONCEPT_CATALOG, lookupConcept } from '@/lib/concept-catalog'
 import { OPEN_TX_ENTRY_EVENT, type TxEntryPrefill } from '@/lib/txEntryBridge'
+import { EnvelopeSelect as SharedEnvelopeSelect } from '@/components/EnvelopeSelect'
 
 // Persistent concept→category memory (localStorage).
 // When the user manually picks a category for a concept not in the static
@@ -42,14 +43,6 @@ type Category = {
 
 function today() { return new Date().toISOString().slice(0, 10) }
 
-function envelopeLabel(env: Envelope, all: Envelope[]) {
-  if (!env.parent_envelope_id) return `${env.custodio} › ${env.name}`
-  const parent = all.find(e => e.id === env.parent_envelope_id)
-  return parent
-    ? `${env.custodio} › ${parent.name} › ${env.name}`
-    : `${env.custodio} › ${env.name}`
-}
-
 // Build grouped <optgroup> for category picker
 function CategorySelect({
   categories, value, onChange, typeFilter, className,
@@ -57,18 +50,20 @@ function CategorySelect({
   categories: Category[]; value: string; onChange: (v: string) => void
   typeFilter: 'expense' | 'income'; className: string
 }) {
-  const parents = categories.filter(c => !c.parent_code && c.category_type === typeFilter)
-  const children = categories.filter(c => c.parent_code && c.category_type === typeFilter)
-  // Also include parent-level items that have no children as standalone
+  const all = categories.filter(c => c.category_type === typeFilter)
+  // A "top" category here is either a true root, or a child whose parent
+  // isn't in this type's set (e.g. inactive) — so every category of this
+  // type renders exactly once instead of silently vanishing.
+  const parents = all.filter(c => !c.parent_code || !all.some(p => p.code === c.parent_code))
   return (
     <select value={value} onChange={e => onChange(e.target.value)} className={className}>
       <option value="">Sin categoría</option>
       {parents.map(p => {
-        const kids = children.filter(c => c.parent_code === p.code)
+        const kids = all.filter(c => c.parent_code === p.code && c.code !== p.code)
         return kids.length > 0 ? (
           <optgroup key={p.code} label={p.name}>
             <option value={p.code}>{p.name}</option>
-            {kids.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
+            {kids.map(c => <option key={c.code} value={c.code}>{'\u00A0\u00A0'}↳ {c.name}</option>)}
           </optgroup>
         ) : (
           <option key={p.code} value={p.code}>{p.name}</option>
@@ -977,12 +972,10 @@ export function TransactionEntryFAB({
                 {leafEnvelopes.length > 0 && (
                   <div>
                     <label className={lbl}>Sobre de origen <span className="text-zinc-700 normal-case tracking-normal">(opcional)</span></label>
-                    <select value={receiptEnvelopeId} onChange={e => setReceiptEnvelopeId(e.target.value)} className={inputCls}>
-                      <option value="">Sin sobre (solo registra el gasto)</option>
-                      {leafEnvelopes.map(env => (
-                        <option key={env.id} value={env.id}>{envelopeLabel(env, leafEnvelopes)}</option>
-                      ))}
-                    </select>
+                    <SharedEnvelopeSelect
+                      envelopes={leafEnvelopes} value={receiptEnvelopeId} onChange={setReceiptEnvelopeId}
+                      placeholder="Sin sobre (solo registra el gasto)" className={inputCls}
+                    />
                   </div>
                 )}
 
@@ -1080,26 +1073,24 @@ export function TransactionEntryFAB({
                           className="w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-zinc-600 focus:outline-none focus:border-[#a3e635]/40" />
                       )}
                       {it.type === 'ahorro' ? (
-                        <select value={it.envelope_id} onChange={e => updateBatchItem(i, { envelope_id: e.target.value })}
-                          className="w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#a3e635]/40">
-                          <option value="">— elegí el sobre —</option>
-                          {leafEnvelopes.map(env => (
-                            <option key={env.id} value={env.id}>{envelopeLabel(env, leafEnvelopes)}</option>
-                          ))}
-                        </select>
+                        <SharedEnvelopeSelect
+                          envelopes={leafEnvelopes} value={it.envelope_id}
+                          onChange={v => updateBatchItem(i, { envelope_id: v })}
+                          placeholder="— elegí el sobre —"
+                          className="w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#a3e635]/40"
+                        />
                       ) : (
                         <>
                           <CategorySelect categories={categories} value={it.category_code}
                             onChange={v => updateBatchItem(i, { category_code: v })}
                             typeFilter={it.type === 'ingreso' ? 'income' : 'expense'}
                             className="w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#a3e635]/40" />
-                          <select value={it.envelope_id} onChange={e => updateBatchItem(i, { envelope_id: e.target.value })}
-                            className="w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-[11px] text-zinc-400 focus:outline-none focus:border-[#a3e635]/40">
-                            <option value="">{it.type === 'ingreso' ? 'Crédito a sobre (opcional)' : 'Débito de sobre (opcional)'}</option>
-                            {leafEnvelopes.map(env => (
-                              <option key={env.id} value={env.id}>{envelopeLabel(env, leafEnvelopes)}</option>
-                            ))}
-                          </select>
+                          <SharedEnvelopeSelect
+                            envelopes={leafEnvelopes} value={it.envelope_id}
+                            onChange={v => updateBatchItem(i, { envelope_id: v })}
+                            placeholder={it.type === 'ingreso' ? 'Crédito a sobre (opcional)' : 'Débito de sobre (opcional)'}
+                            className="w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-[11px] text-zinc-400 focus:outline-none focus:border-[#a3e635]/40"
+                          />
                         </>
                       )}
                     </div>
@@ -1443,13 +1434,10 @@ export function TransactionEntryFAB({
                 <>
                   <div>
                     <label className={lbl}>Sobre destino</label>
-                    <select value={envelopeId} onChange={e => setEnvelopeId(e.target.value)}
-                      className={inputCls} required>
-                      <option value="">Seleccioná un sobre…</option>
-                      {leafEnvelopes.map(env => (
-                        <option key={env.id} value={env.id}>{envelopeLabel(env, envelopes)}</option>
-                      ))}
-                    </select>
+                    <SharedEnvelopeSelect
+                      envelopes={leafEnvelopes} value={envelopeId} onChange={setEnvelopeId}
+                      className={inputCls}
+                    />
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
@@ -1487,12 +1475,10 @@ export function TransactionEntryFAB({
                       {type === 'gasto' && (
                         <div>
                           <label className={lbl}>Débito de sobre</label>
-                          <select value={debitEnvelopeId} onChange={e => setDebitEnvelope(e.target.value)} className={inputCls}>
-                            <option value="">— ninguno —</option>
-                            {leafEnvelopes.map(env => (
-                              <option key={env.id} value={env.id}>{envelopeLabel(env, envelopes)}</option>
-                            ))}
-                          </select>
+                          <SharedEnvelopeSelect
+                            envelopes={leafEnvelopes} value={debitEnvelopeId} onChange={setDebitEnvelope}
+                            placeholder="— ninguno —" className={inputCls}
+                          />
                         </div>
                       )}
                       {type === 'gasto' && buckets.length > 0 && (
@@ -1510,12 +1496,10 @@ export function TransactionEntryFAB({
                       {type === 'ingreso' && (
                         <div>
                           <label className={lbl}>Crédito a sobre <span className="text-zinc-700 normal-case tracking-normal">(el ingreso llega directo a este sobre)</span></label>
-                          <select value={creditEnvelopeId} onChange={e => setCreditEnvelope(e.target.value)} className={inputCls}>
-                            <option value="">— ninguno —</option>
-                            {leafEnvelopes.map(env => (
-                              <option key={env.id} value={env.id}>{envelopeLabel(env, envelopes)}</option>
-                            ))}
-                          </select>
+                          <SharedEnvelopeSelect
+                            envelopes={leafEnvelopes} value={creditEnvelopeId} onChange={setCreditEnvelope}
+                            placeholder="— ninguno —" className={inputCls}
+                          />
                         </div>
                       )}
                       <div>
@@ -1594,23 +1578,17 @@ export function TransactionEntryFAB({
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className={lbl}>Desde</label>
-                    <select value={fromEnvelopeId} onChange={e => setFromEnvelopeId(e.target.value)}
-                      className={inputCls} required>
-                      <option value="">Origen…</option>
-                      {leafEnvelopes.map(env => (
-                        <option key={env.id} value={env.id}>{envelopeLabel(env, envelopes)}</option>
-                      ))}
-                    </select>
+                    <SharedEnvelopeSelect
+                      envelopes={leafEnvelopes} value={fromEnvelopeId} onChange={setFromEnvelopeId}
+                      placeholder="Origen…" className={inputCls}
+                    />
                   </div>
                   <div>
                     <label className={lbl}>Hacia</label>
-                    <select value={toEnvelopeId} onChange={e => setToEnvelopeId(e.target.value)}
-                      className={inputCls} required>
-                      <option value="">Destino…</option>
-                      {leafEnvelopes.filter(e => e.id !== fromEnvelopeId).map(env => (
-                        <option key={env.id} value={env.id}>{envelopeLabel(env, envelopes)}</option>
-                      ))}
-                    </select>
+                    <SharedEnvelopeSelect
+                      envelopes={leafEnvelopes.filter(e => e.id !== fromEnvelopeId)} value={toEnvelopeId} onChange={setToEnvelopeId}
+                      placeholder="Destino…" className={inputCls}
+                    />
                   </div>
                 </div>
               )}

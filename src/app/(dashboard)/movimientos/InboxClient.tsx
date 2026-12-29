@@ -12,6 +12,7 @@ import { processStatementPaste, confirmStatementRows, discardStatementDraft, typ
 import Link from 'next/link'
 import { isCreditCardEmail, extractSenderDomain } from '@/lib/inbox-utils'
 import { Section } from '@/components/ui/Section'
+import { EnvelopeSelect as SharedEnvelopeSelect, envelopeLabel } from '@/components/EnvelopeSelect'
 import {
   CheckCircle, XCircle, Mail, Clock, ChevronDown, ChevronUp, Inbox,
   ClipboardPaste, Loader2, RefreshCw, Plus, Trash2,
@@ -21,20 +22,37 @@ import {
 type Category = {
   code: string
   name: string
+  parent_code: string | null
   category_type: string
   group_gasto: string | null
   is_passive_income: boolean
 }
 
-// Same labeling TransactionEntryFAB uses — shows custodio/parent context so
-// two envelopes with the same name at different nesting levels (e.g. two
-// "Mariam" sobres) stay distinguishable once every level is listed, not just leaves.
-function envelopeLabel(env: Envelope, all: Envelope[]) {
-  const custodio = env.custodio ?? ''
-  if (!env.parent_envelope_id) return custodio ? `${custodio} › ${env.name}` : env.name
-  const parent = all.find(e => e.id === env.parent_envelope_id)
-  if (!parent) return custodio ? `${custodio} › ${env.name}` : env.name
-  return custodio ? `${custodio} › ${parent.name} › ${env.name}` : `${parent.name} › ${env.name}`
+// Same parent/child optgroup grouping TransactionEntryFAB's picker uses —
+// `cats` is already whatever subset/order the caller wants (relevantCats
+// filters by movement type), this just hierarchizes it.
+function CategorySelect({
+  cats, value, onChange, disabled, className,
+}: {
+  cats: Category[]; value: string; onChange: (v: string) => void; disabled?: boolean; className: string
+}) {
+  const parents = cats.filter(c => !c.parent_code || !cats.some(p => p.code === c.parent_code))
+  return (
+    <select value={value} onChange={e => onChange(e.target.value)} disabled={disabled} className={className}>
+      <option value="" className="bg-[#111]">(sin categoría)</option>
+      {parents.map(p => {
+        const kids = cats.filter(c => c.parent_code === p.code && c.code !== p.code)
+        return kids.length > 0 ? (
+          <optgroup key={p.code} label={p.name}>
+            <option value={p.code} className="bg-[#111]">{p.name}</option>
+            {kids.map(c => <option key={c.code} value={c.code} className="bg-[#111]">{'\u00A0\u00A0'}↳ {c.name}</option>)}
+          </optgroup>
+        ) : (
+          <option key={p.code} value={p.code} className="bg-[#111]">{p.name}</option>
+        )
+      })}
+    </select>
+  )
 }
 
 type ConnectedAccount = {
@@ -110,7 +128,7 @@ function relativeTime(iso: string | null): string {
 // one(s) matching the detected bank marked ★ and sorted first — a wrong or
 // absent match must never block picking a different one.
 function EnvelopePicker({
-  label, custodio, all, recommended, value, onChange, renderLabel = e => e.name,
+  label, custodio, all, recommended, value, onChange,
 }: {
   label: string
   custodio: string | null
@@ -118,7 +136,6 @@ function EnvelopePicker({
   recommended: Envelope[]
   value: string
   onChange: (id: string) => void
-  renderLabel?: (e: Envelope) => string
 }) {
   const [editing, setEditing] = useState(recommended.length !== 1)
   const sublabel = custodio ? ` (${custodio})` : ''
@@ -137,7 +154,7 @@ function EnvelopePicker({
       <div>
         <label className="text-[8px] font-black text-zinc-500 uppercase tracking-wider">{label}{sublabel}</label>
         <div className="mt-1 flex items-center justify-between gap-2 bg-white/[0.04] border border-white/[0.08] rounded-lg px-2 py-1.5">
-          <span className="text-[11px] text-white truncate">{renderLabel(recommended[0])}</span>
+          <span className="text-[11px] text-white truncate">{envelopeLabel(recommended[0], all)}</span>
           <button
             type="button"
             onClick={() => setEditing(true)}
@@ -150,21 +167,17 @@ function EnvelopePicker({
     )
   }
 
-  const recommendedIds = new Set(recommended.map(e => e.id))
-  const rest = all.filter(e => !recommendedIds.has(e.id))
-
   return (
     <div>
       <label className="text-[8px] font-black text-zinc-500 uppercase tracking-wider">{label}{sublabel}</label>
       {recommended.length === 0 && custodio && (
         <p className="text-[9px] text-amber-400/70 mt-0.5">Sin sobre en {custodio} — elegí uno abajo</p>
       )}
-      <select value={value} onChange={e => onChange(e.target.value)}
-        className="mt-1 w-full bg-white/[0.06] border border-white/[0.08] rounded-lg px-2 py-1.5 text-[11px] text-white focus:outline-none focus:border-sky-400/40">
-        <option value="">— elegir —</option>
-        {recommended.map(e => <option key={e.id} value={e.id}>★ {renderLabel(e)}</option>)}
-        {rest.map(e => <option key={e.id} value={e.id}>{renderLabel(e)}</option>)}
-      </select>
+      <SharedEnvelopeSelect
+        envelopes={all} starred={recommended} value={value} onChange={onChange}
+        placeholder="— elegir —"
+        className="mt-1 w-full bg-white/[0.06] border border-white/[0.08] rounded-lg px-2 py-1.5 text-[11px] text-white focus:outline-none focus:border-sky-400/40"
+      />
     </div>
   )
 }
@@ -344,20 +357,16 @@ function PossibleTransferToggle({
               recommended={matchedOptions}
               value={matchedEnvelopeId}
               onChange={setMatchedEnvelopeId}
-              renderLabel={e => envelopeLabel(e, envelopes)}
             />
             <div>
               <label className="text-[8px] font-black text-zinc-500 uppercase tracking-wider">
                 {isExpense ? 'Sobre destino (tu otra cuenta)' : 'Sobre origen (tu otra cuenta)'}
               </label>
-              <select
-                value={otherEnvelopeId}
-                onChange={e => setOtherEnvelopeId(e.target.value)}
+              <SharedEnvelopeSelect
+                envelopes={envelopes} value={otherEnvelopeId} onChange={setOtherEnvelopeId}
+                placeholder="— elegir —"
                 className="mt-1 w-full bg-white/[0.06] border border-white/[0.08] rounded-lg px-2 py-1.5 text-[11px] text-white focus:outline-none focus:border-sky-400/40"
-              >
-                <option value="">— elegir —</option>
-                {envelopes.map(e => <option key={e.id} value={e.id}>{envelopeLabel(e, envelopes)}</option>)}
-              </select>
+              />
             </div>
           </div>
           {err && <p className="text-[10px] text-rose-400">{err}</p>}
@@ -858,17 +867,11 @@ function ItemCardBody({
                   </button>
                 )}
               </div>
-              <select
-                value={fields.category_code ?? ''}
-                onChange={e => handleCategoryChange(e.target.value)}
+              <CategorySelect
+                cats={relevantCats} value={fields.category_code ?? ''} onChange={handleCategoryChange}
                 disabled={isProcessed}
                 className="w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-2 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-[#a3e635]/40 disabled:opacity-50"
-              >
-                <option value="" className="bg-[#111]">(sin categoría)</option>
-                {relevantCats.map(c => (
-                  <option key={c.code} value={c.code} className="bg-[#111]">{c.name}</option>
-                ))}
-              </select>
+              />
               {suggestion === '' && (
                 <p className="text-[9px] text-zinc-600 mt-0.5">Sin historial para este comercio</p>
               )}
@@ -880,27 +883,18 @@ function ItemCardBody({
                 every nesting level stays pickable: the match can be wrong, or
                 the user may want a different sobre on purpose. */}
             {envelopes.length > 0 && (() => {
-              const matchedIds = new Set(matchedEnvelopes.map(e => e.id))
-              const rest = envelopes.filter(e => !matchedIds.has(e.id))
               return (
                 <div className="col-span-2">
                   <label className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em]">
                     Sobre / Bolsillo{matchedEnvelopes.length > 0 && matchedAccount?.custodio ? ` (recomendado: ${matchedAccount.custodio})` : ''}
                   </label>
-                  <select
-                    value={envelopeId}
-                    onChange={e => setEnvelopeId(e.target.value)}
+                  <SharedEnvelopeSelect
+                    envelopes={envelopes} starred={matchedEnvelopes}
+                    value={envelopeId} onChange={setEnvelopeId}
                     disabled={isProcessed}
+                    placeholder="(ninguno)"
                     className="mt-1 w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-2 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-[#a3e635]/40 disabled:opacity-50"
-                  >
-                    <option value="" className="bg-[#111]">(ninguno)</option>
-                    {matchedEnvelopes.map(env => (
-                      <option key={env.id} value={env.id} className="bg-[#111]">★ {envelopeLabel(env, envelopes)}</option>
-                    ))}
-                    {rest.map(env => (
-                      <option key={env.id} value={env.id} className="bg-[#111]">{envelopeLabel(env, envelopes)}</option>
-                    ))}
-                  </select>
+                  />
                 </div>
               )
             })()}

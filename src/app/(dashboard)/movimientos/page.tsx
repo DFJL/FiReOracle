@@ -21,7 +21,7 @@ export default async function MovimientosPage({
     getInboxItems(),
     admin
       .from('transaction_categories')
-      .select('code, name, category_type, group_gasto, is_passive_income')
+      .select('code, name, parent_code, category_type, group_gasto, is_passive_income')
       .eq('is_active', true)
       .order('sort_order'),
     admin
