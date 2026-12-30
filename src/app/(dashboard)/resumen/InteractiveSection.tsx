@@ -4,6 +4,7 @@ import { useState, useMemo, useTransition, useEffect, useRef } from 'react'
 import { Pencil, Trash2, X, Loader2 } from 'lucide-react'
 import { Section } from '@/components/ui/Section'
 import { EnvelopeSelect as SharedEnvelopeSelect } from '@/components/EnvelopeSelect'
+import { CategorySelect as SharedCategorySelect } from '@/components/CategorySelect'
 import { inferCategory, displayCategory, getGroupLabel, isLoanPayment } from './categoryUtils'
 import { classifyTransactions } from '@/app/actions/classify'
 import { IncomeFunnel, DRILL_BUCKET_LABEL, isIncomeSourceBucket, type DrillBucket } from './IncomeFunnel'
@@ -679,8 +680,6 @@ function EditTransactionModal({ tx, categories, buckets, onClose, onSaved }: {
 
   const isExpense = tx.movement_type !== 'income'
   const typeFilter = tx.movement_type === 'income' ? 'income' : 'expense'
-  const parents  = categories.filter(c => !c.parent_code && c.category_type === typeFilter)
-  const children = categories.filter(c =>  c.parent_code && c.category_type === typeFilter)
 
   const inputCls = 'w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-3 py-2 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-[#a3e635]/40'
   const lbl = 'block text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em] mb-1'
@@ -740,19 +739,10 @@ function EditTransactionModal({ tx, categories, buckets, onClose, onSaved }: {
           </div>
           <div>
             <label className={lbl}>Categoría</label>
-            <select value={categoryCode} onChange={e => setCategoryCode(e.target.value)} className={inputCls}>
-              <option value="">Sin categoría</option>
-              {parents.map(p => {
-                const kids = children.filter(c => c.parent_code === p.code)
-                return kids.length > 0 ? (
-                  <optgroup key={p.code} label={p.name}>
-                    {kids.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
-                  </optgroup>
-                ) : (
-                  <option key={p.code} value={p.code}>{p.name}</option>
-                )
-              })}
-            </select>
+            <SharedCategorySelect
+              categories={categories} typeFilter={typeFilter} value={categoryCode} onChange={setCategoryCode}
+              parentSelectableWhenHasKids={false}
+              className={inputCls} />
           </div>
           {tx.movement_type !== 'income' && !categoryCode && (
             <div>

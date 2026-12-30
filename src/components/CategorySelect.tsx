@@ -14,6 +14,7 @@ export type SelectableCategory = {
 // group in whatever order the query returned them.
 export function CategorySelect<T extends SelectableCategory>({
   categories, value, onChange, typeFilter, disabled, className, placeholder = 'Sin categoría', optionClassName,
+  parentSelectableWhenHasKids = true,
 }: {
   categories: T[]
   value: string
@@ -26,6 +27,9 @@ export function CategorySelect<T extends SelectableCategory>({
   placeholder?: string
   /** Applied to every <option> (e.g. a fixed background on a dark theme). */
   optionClassName?: string
+  /** False forces picking a specific child whenever a parent has any —
+    * the parent itself isn't offered as an option in that case. */
+  parentSelectableWhenHasKids?: boolean
 }) {
   const all = typeFilter ? categories.filter(c => c.category_type === typeFilter) : categories
   // A "top" category here is either a true root, or a child whose parent
@@ -39,7 +43,7 @@ export function CategorySelect<T extends SelectableCategory>({
         const kids = all.filter(c => c.parent_code === p.code && c.code !== p.code)
         return kids.length > 0 ? (
           <optgroup key={p.code} label={p.name}>
-            <option value={p.code} className={optionClassName}>{p.name}</option>
+            {parentSelectableWhenHasKids && <option value={p.code} className={optionClassName}>{p.name}</option>}
             {kids.map(c => (
               <option key={c.code} value={c.code} className={optionClassName}>{'\u00A0\u00A0'}↳ {c.name}</option>
             ))}
