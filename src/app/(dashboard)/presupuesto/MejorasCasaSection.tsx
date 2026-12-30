@@ -13,6 +13,7 @@ import {
 } from '@/app/actions/homeImprovementRatings'
 import type { Envelope } from './PresupuestoClient'
 import { openTxEntry } from '@/lib/txEntryBridge'
+import { EnvelopeSelect as SharedEnvelopeSelect } from '@/components/EnvelopeSelect'
 
 function fmtCRC(n: number) {
   return `₡${Math.round(n).toLocaleString('es-CR')}`
@@ -290,12 +291,8 @@ function ItemForm({
           </select>
         </label>
       </div>
-      <select value={envelopeId} onChange={e => setEnvelopeId(e.target.value)} className={`${inp} w-full`}>
-        <option value="">💭 Sin sobre asignado</option>
-        {leafEnvelopes.map(e => (
-          <option key={e.id} value={e.id}>{e.name}{e.custodio ? ` (${e.custodio})` : ''}</option>
-        ))}
-      </select>
+      <SharedEnvelopeSelect envelopes={leafEnvelopes} value={envelopeId} onChange={setEnvelopeId}
+        placeholder="💭 Sin sobre asignado" className={`${inp} w-full`} />
       {error && <p className="text-[9px] text-rose-400">{error}</p>}
       <div className="flex gap-2">
         <button onClick={submit} disabled={isPending}
@@ -605,13 +602,9 @@ function BatchSobreBar({
   return (
     <div className="sticky top-2 z-10 flex items-center gap-2 flex-wrap rounded-lg bg-zinc-900 border border-sky-400/30 px-3 py-1.5 shadow-lg">
       <span className="text-[9px] text-zinc-400 shrink-0">✏️ {checkedIds.size} seleccionado{checkedIds.size !== 1 ? 's' : ''}: mover a sobre</span>
-      <select value={envelopeId} onChange={e => setEnvelopeId(e.target.value)}
-        className="bg-white/[0.06] border border-white/[0.08] rounded px-1.5 py-0.5 text-[10px] text-white">
-        <option value="">💭 Sin sobre asignado</option>
-        {leafEnvelopes.map(e => (
-          <option key={e.id} value={e.id}>{e.name}{e.custodio ? ` (${e.custodio})` : ''}</option>
-        ))}
-      </select>
+      <SharedEnvelopeSelect envelopes={leafEnvelopes} value={envelopeId} onChange={setEnvelopeId}
+        placeholder="💭 Sin sobre asignado"
+        className="bg-white/[0.06] border border-white/[0.08] rounded px-1.5 py-0.5 text-[10px] text-white" />
       <button onClick={apply} disabled={isPending}
         className="px-2 py-0.5 rounded bg-sky-400/15 text-sky-400 text-[9px] font-black disabled:opacity-50">
         {isPending ? '...' : 'Aplicar'}
