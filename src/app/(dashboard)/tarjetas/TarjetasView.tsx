@@ -15,6 +15,16 @@ import { updateTransactionEnvelopeLink, type DuplicateHit } from '@/app/actions/
 import { aguinaldoYearFor } from '@/lib/aguinaldoYear'
 import { computeStatementLabel } from '@/lib/statementLabel'
 import type { CardOverview, LeafEnvelope, CategoryOption, CardCharge, AguinaldoAllocationOption, SelfLoanOption } from './page'
+import { EnvelopeSelect as SharedEnvelopeSelect, type SelectableEnvelope } from '@/components/EnvelopeSelect'
+
+// LeafEnvelope.displayName already bakes in "Parent › Child" (page.tsx
+// pre-joins it server-side, only leaves included) — so these are passed to
+// the shared picker as flat, un-nested entries (parent_envelope_id: null)
+// grouped by custodio only; the parent context stays in the label text
+// instead of a second indent level.
+function toSelectable(e: LeafEnvelope): SelectableEnvelope {
+  return { id: e.id, name: e.displayName, custodio: e.custodio, parent_envelope_id: null }
+}
 
 function fmtCRC(n: number) {
   return new Intl.NumberFormat('es-CR', { style: 'currency', currency: 'CRC', maximumFractionDigits: 2 }).format(n)
@@ -124,12 +134,8 @@ function ChargeClassificationEditor({
         <option value="">Categoría…</option>
         {categories.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
       </select>
-      <select value={envelopeId} onChange={e => setEnvelopeId(e.target.value)} className={inp}>
-        <option value="">💭 Sobre sugerido (opcional)</option>
-        {leafEnvelopes.map(e => (
-          <option key={e.id} value={e.id}>{e.displayName}{e.custodio ? ` (${e.custodio})` : ''}</option>
-        ))}
-      </select>
+      <SharedEnvelopeSelect envelopes={leafEnvelopes.map(toSelectable)} value={envelopeId} onChange={setEnvelopeId}
+        placeholder="💭 Sobre sugerido (opcional)" className={inp} />
       {(yearOptions.length > 0 || charge.aguinaldo_allocation_id) && (
         <select value={aguinaldoId} onChange={e => setAguinaldoId(e.target.value)} className={inp}>
           <option value="">🎁 Sin aguinaldo</option>
@@ -263,12 +269,8 @@ function AddChargeForm({
           {yearOptions.map(a => <option key={a.id} value={a.id}>🎁 {a.year} · {a.group_name} · {a.label}</option>)}
         </select>
       )}
-      <select value={suggestedEnvelopeId} onChange={e => setSuggestedEnvelopeId(e.target.value)} className={`w-full ${inp}`}>
-        <option value="">💭 Sobre sugerido (opcional, no retira nada aún)</option>
-        {leafEnvelopes.map(e => (
-          <option key={e.id} value={e.id}>{e.displayName}{e.custodio ? ` (${e.custodio})` : ''}</option>
-        ))}
-      </select>
+      <SharedEnvelopeSelect envelopes={leafEnvelopes.map(toSelectable)} value={suggestedEnvelopeId} onChange={setSuggestedEnvelopeId}
+        placeholder="💭 Sobre sugerido (opcional, no retira nada aún)" className={`w-full ${inp}`} />
       {error && <p className="text-[9px] text-rose-400">{error}</p>}
 
       {duplicates && duplicates.length > 0 && (
@@ -808,13 +810,10 @@ function ImportStatementPanel({
                               </div>
                             )
                           })()}
-                          <select value={r.suggested_envelope_id} onChange={e => updateRow(i, { suggested_envelope_id: e.target.value })}
-                            className="w-full bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200">
-                            <option value="">💭 Sobre sugerido (opcional)</option>
-                            {leafEnvelopes.map(e => (
-                              <option key={e.id} value={e.id}>{e.displayName}{e.custodio ? ` (${e.custodio})` : ''}</option>
-                            ))}
-                          </select>
+                          <SharedEnvelopeSelect envelopes={leafEnvelopes.map(toSelectable)} value={r.suggested_envelope_id}
+                            onChange={v => updateRow(i, { suggested_envelope_id: v })}
+                            placeholder="💭 Sobre sugerido (opcional)"
+                            className="w-full bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200" />
                           {r.is_credit && (
                             <p className="text-[8px] text-amber-400">Detectado como abono/crédito — excluido por defecto, revisalo manualmente.</p>
                           )}
@@ -933,12 +932,8 @@ function LoanPayForm({
           </button>
         )}
       </div>
-      <select value={envelopeId} onChange={e => setEnvelopeId(e.target.value)} className={inp}>
-        <option value="">Sobre de origen…</option>
-        {leafEnvelopes.map(e => (
-          <option key={e.id} value={e.id}>{e.displayName}{e.custodio ? ` (${e.custodio})` : ''}</option>
-        ))}
-      </select>
+      <SharedEnvelopeSelect envelopes={leafEnvelopes.map(toSelectable)} value={envelopeId} onChange={setEnvelopeId}
+        placeholder="Sobre de origen…" className={inp} />
       {mode === 'new' ? (
         <input type="text" value={description} onChange={e => setDescription(e.target.value)} placeholder="Descripción del autopréstamo" className={inp} />
       ) : (
@@ -1157,13 +1152,9 @@ function SobrePayGroup({
                 </div>
               )}
               <div className="flex items-center gap-2">
-                <select value={payEnvelopeId} onChange={e => setPayEnvelopeId(e.target.value)}
-                  className="bg-white/[0.06] border border-white/[0.08] rounded px-2 py-1 text-[10px] text-zinc-300 focus:outline-none focus:border-[#a3e635]/40">
-                  <option value="">Sobre de origen…</option>
-                  {leafEnvelopes.map(e => (
-                    <option key={e.id} value={e.id}>{e.displayName}{e.custodio ? ` (${e.custodio})` : ''}</option>
-                  ))}
-                </select>
+                <SharedEnvelopeSelect envelopes={leafEnvelopes.map(toSelectable)} value={payEnvelopeId} onChange={setPayEnvelopeId}
+                  placeholder="Sobre de origen…"
+                  className="bg-white/[0.06] border border-white/[0.08] rounded px-2 py-1 text-[10px] text-zinc-300 focus:outline-none focus:border-[#a3e635]/40" />
                 <button onClick={confirmSmart} disabled={smartPending || !smartPlan || (smartPlan.fullyPaidIds.length === 0 && !smartPlan.partial)}
                   className="px-3 py-1 rounded bg-[#a3e635]/15 text-[#a3e635] text-[10px] font-black disabled:opacity-50">
                   {smartPending ? '...' : 'Confirmar'}
@@ -1257,13 +1248,9 @@ function SobrePayGroup({
                 <option value="">Categoría…</option>
                 {categories.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
               </select>
-              <select value={batchEnvelopeId} onChange={e => setBatchEnvelopeId(e.target.value)}
-                className="bg-white/[0.06] border border-white/[0.08] rounded px-2 py-1 text-[10px] text-zinc-300 focus:outline-none focus:border-[#a3e635]/40">
-                <option value="">💭 Sobre sugerido…</option>
-                {leafEnvelopes.map(e => (
-                  <option key={e.id} value={e.id}>{e.displayName}{e.custodio ? ` (${e.custodio})` : ''}</option>
-                ))}
-              </select>
+              <SharedEnvelopeSelect envelopes={leafEnvelopes.map(toSelectable)} value={batchEnvelopeId} onChange={setBatchEnvelopeId}
+                placeholder="💭 Sobre sugerido…"
+                className="bg-white/[0.06] border border-white/[0.08] rounded px-2 py-1 text-[10px] text-zinc-300 focus:outline-none focus:border-[#a3e635]/40" />
               <input value={batchStatementLabel} onChange={e => setBatchStatementLabel(e.target.value)} placeholder="Corte…"
                 className="w-28 bg-white/[0.06] border border-white/[0.08] rounded px-2 py-1 text-[10px] text-zinc-300 focus:outline-none focus:border-[#a3e635]/40" />
               {cutoffDay != null && (
@@ -1289,13 +1276,9 @@ function SobrePayGroup({
       <tr className="border-t border-white/[0.04] bg-white/[0.01]">
         <td colSpan={4} className="px-3 py-2">
           <div className="flex flex-wrap items-center gap-2">
-            <select value={payEnvelopeId} onChange={e => setPayEnvelopeId(e.target.value)}
-              className="bg-white/[0.06] border border-white/[0.08] rounded px-2 py-1 text-[10px] text-zinc-300 focus:outline-none focus:border-[#a3e635]/40">
-              <option value="">Sobre de origen…</option>
-              {leafEnvelopes.map(e => (
-                <option key={e.id} value={e.id}>{e.displayName}{e.custodio ? ` (${e.custodio})` : ''}</option>
-              ))}
-            </select>
+            <SharedEnvelopeSelect envelopes={leafEnvelopes.map(toSelectable)} value={payEnvelopeId} onChange={setPayEnvelopeId}
+              placeholder="Sobre de origen…"
+              className="bg-white/[0.06] border border-white/[0.08] rounded px-2 py-1 text-[10px] text-zinc-300 focus:outline-none focus:border-[#a3e635]/40" />
             <button onClick={payBatch} disabled={isPending || checked.size === 0}
               className="px-3 py-1 rounded bg-[#a3e635]/15 text-[#a3e635] text-[10px] font-black disabled:opacity-50 transition-colors">
               {isPending ? '...' : `Pagar (${checked.size})`}
