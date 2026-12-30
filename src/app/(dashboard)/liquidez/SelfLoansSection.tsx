@@ -3,6 +3,7 @@
 import { useState, useTransition, useEffect, useRef } from 'react'
 import type { Envelope } from './page'
 import type { SelfLoan } from './page'
+import { EnvelopeSelect as SharedEnvelopeSelect } from '@/components/EnvelopeSelect'
 import {
   createSelfLoan, recordSelfLoanPayment, updateLoanSources, increaseSelfLoan,
   getSelfLoanMovements, updateSelfLoanPayment, deleteSelfLoanPayment, deleteSelfLoan,
@@ -86,16 +87,13 @@ function SourceRows({
     <div className="space-y-2">
       {rows.map((row, i) => (
         <div key={i} className="grid grid-cols-[1fr_auto_auto] gap-2 items-center">
-          <select
+          <SharedEnvelopeSelect
+            envelopes={envelopes}
             value={row.envelope_id}
-            onChange={e => updateRow(i, 'envelope_id', e.target.value)}
+            onChange={v => updateRow(i, 'envelope_id', v)}
+            placeholder="— sobre —"
             className="bg-white/[0.06] border border-white/[0.08] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-[#a3e635]/40"
-          >
-            <option value="">— sobre —</option>
-            {envelopes.map(e => (
-              <option key={e.id} value={e.id}>{e.name} ({e.custodio})</option>
-            ))}
-          </select>
+          />
           <input
             type="number"
             value={row.amount}
@@ -408,17 +406,14 @@ function PaymentPanel({ loan, envelopes, onClose }: { loan: SelfLoan; envelopes:
 
       <div>
         <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em] mb-1">¿De dónde sale esta plata? Sobre a debitar</p>
-        <select
-          ref={fromSelectRef}
+        <SharedEnvelopeSelect
+          selectRef={fromSelectRef}
+          envelopes={envelopes}
           value={fromEnvelopeId}
-          onChange={e => setFromEnvelopeId(e.target.value)}
+          onChange={setFromEnvelopeId}
+          placeholder="— seleccioná un sobre —"
           className="w-full bg-white/[0.06] border border-white/[0.08] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-[#a3e635]/40"
-        >
-          <option value="">— seleccioná un sobre —</option>
-          {envelopes.map(e => (
-            <option key={e.id} value={e.id}>{e.name}</option>
-          ))}
-        </select>
+        />
       </div>
 
       {showFromWarning && !fromEnvelopeId && (
@@ -563,18 +558,14 @@ function IncreasePanel({ loan, envelopes, onClose }: { loan: SelfLoan; envelopes
 
       <div>
         <p className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em] mb-1">¿De qué sobre sale?</p>
-        <select
+        <SharedEnvelopeSelect
+          envelopes={envelopes}
           value={envelopeId}
-          onChange={e => setEnvelopeId(e.target.value)}
+          onChange={setEnvelopeId}
+          placeholder="— fuentes actuales del préstamo (proporcional) —"
+          optionSuffix={e => !existingSourceIds.has(e.id) ? ' (nueva fuente)' : ''}
           className="w-full bg-white/[0.06] border border-white/[0.08] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-[#a3e635]/40"
-        >
-          <option value="">— fuentes actuales del préstamo (proporcional) —</option>
-          {envelopes.map(e => (
-            <option key={e.id} value={e.id}>
-              {e.name}{!existingSourceIds.has(e.id) ? ' (nueva fuente)' : ''}
-            </option>
-          ))}
-        </select>
+        />
       </div>
 
       {previewPortions.length > 0 && (
@@ -698,10 +689,8 @@ function EditPaymentForm({
         </div>
         <div className="col-span-2">
           <p className={lbl}>¿De dónde sale esta plata? Sobre debitado</p>
-          <select value={fromId} onChange={e => setFromId(e.target.value)} className={inp}>
-            <option value="">— seleccioná un sobre —</option>
-            {envelopes.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
-          </select>
+          <SharedEnvelopeSelect envelopes={envelopes} value={fromId} onChange={setFromId}
+            placeholder="— seleccioná un sobre —" className={inp} />
         </div>
       </div>
       {showFromWarning && !fromId && (
@@ -787,10 +776,8 @@ function EditIncreaseForm({
         </div>
         <div className="col-span-2">
           <p className={lbl}>Sobre debitado</p>
-          <select value={envelopeId} onChange={e => setEnvelopeId(e.target.value)} className={inp}>
-            <option value="">— seleccioná un sobre —</option>
-            {envelopes.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
-          </select>
+          <SharedEnvelopeSelect envelopes={envelopes} value={envelopeId} onChange={setEnvelopeId}
+            placeholder="— seleccioná un sobre —" className={inp} />
         </div>
       </div>
       {error && <p className="text-xs text-rose-400">{error}</p>}

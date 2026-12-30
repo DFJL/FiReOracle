@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, type ReactNode } from 'react'
+import { Fragment, type ReactNode, type Ref } from 'react'
 
 export type SelectableEnvelope = {
   id: string
@@ -27,7 +27,7 @@ export function envelopeLabel(env: SelectableEnvelope, all: SelectableEnvelope[]
 // interleaved in whatever order the query returned them.
 export function EnvelopeSelect<T extends SelectableEnvelope>({
   envelopes, value, onChange, placeholder = 'Seleccioná un sobre…', className, extraOptions, starred = [], disabled,
-  optionSuffix,
+  optionSuffix, selectRef,
 }: {
   envelopes: T[]
   value: string
@@ -42,6 +42,10 @@ export function EnvelopeSelect<T extends SelectableEnvelope>({
   disabled?: boolean
   /** Extra text appended after an envelope's name, e.g. its live balance. */
   optionSuffix?: (env: T) => string
+  /** For callers that need to imperatively focus the <select> (e.g. a
+    * "fix this" button next to a validation warning). A plain prop rather
+    * than forwardRef, which doesn't infer this component's generic type. */
+  selectRef?: Ref<HTMLSelectElement>
 }) {
   const starredIds = new Set(starred.map(e => e.id))
   const rest = envelopes.filter(e => !starredIds.has(e.id))
@@ -63,7 +67,7 @@ export function EnvelopeSelect<T extends SelectableEnvelope>({
   }
 
   return (
-    <select value={value} onChange={e => onChange(e.target.value)} disabled={disabled} className={className}>
+    <select ref={selectRef} value={value} onChange={e => onChange(e.target.value)} disabled={disabled} className={className}>
       <option value="">{placeholder}</option>
       {extraOptions}
       {starred.map(e => <option key={e.id} value={e.id}>★ {envelopeLabel(e, envelopes)}{suffix(e)}</option>)}
