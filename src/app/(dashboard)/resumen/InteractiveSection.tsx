@@ -3,6 +3,7 @@
 import { useState, useMemo, useTransition, useEffect, useRef } from 'react'
 import { Pencil, Trash2, X, Loader2 } from 'lucide-react'
 import { Section } from '@/components/ui/Section'
+import { EnvelopeSelect as SharedEnvelopeSelect } from '@/components/EnvelopeSelect'
 import { inferCategory, displayCategory, getGroupLabel, isLoanPayment } from './categoryUtils'
 import { classifyTransactions } from '@/app/actions/classify'
 import { IncomeFunnel, DRILL_BUCKET_LABEL, isIncomeSourceBucket, type DrillBucket } from './IncomeFunnel'
@@ -823,12 +824,10 @@ function EditTransactionModal({ tx, categories, buckets, onClose, onSaved }: {
                 {tx.movement_type === 'income' ? 'Crédito a sobre' : 'Débito de sobre'}
                 <span className="text-zinc-700 normal-case tracking-normal ml-1">(opcional)</span>
               </label>
-              <select value={envelopeId} onChange={e => setEnvelopeId(e.target.value)} className={inputCls}>
-                <option value="">Sin afectación de sobre</option>
-                {envelopes.map(e => (
-                  <option key={e.id} value={e.id}>{e.displayName}</option>
-                ))}
-              </select>
+              <SharedEnvelopeSelect
+                envelopes={envelopes.map(e => ({ id: e.id, name: e.displayName, custodio: e.custodio, parent_envelope_id: null }))}
+                value={envelopeId} onChange={setEnvelopeId}
+                placeholder="Sin afectación de sobre" className={inputCls} />
               {/* Status indicators */}
               {!envChanged && initialEnvelopeId && initialEnv && (
                 <p className="text-[9px] text-amber-400/80 mt-1">
