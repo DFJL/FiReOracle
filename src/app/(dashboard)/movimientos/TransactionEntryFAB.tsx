@@ -8,6 +8,7 @@ import { linkHomeImprovementLedgerTx } from '@/app/actions/homeImprovements'
 import { CONCEPT_CATALOG, lookupConcept } from '@/lib/concept-catalog'
 import { OPEN_TX_ENTRY_EVENT, type TxEntryPrefill } from '@/lib/txEntryBridge'
 import { EnvelopeSelect as SharedEnvelopeSelect } from '@/components/EnvelopeSelect'
+import { CategorySelect } from '@/components/CategorySelect'
 
 // Persistent concept→category memory (localStorage).
 // When the user manually picks a category for a concept not in the static
@@ -42,36 +43,6 @@ type Category = {
 // ─── helpers ────────────────────────────────────────────────────────────────
 
 function today() { return new Date().toISOString().slice(0, 10) }
-
-// Build grouped <optgroup> for category picker
-function CategorySelect({
-  categories, value, onChange, typeFilter, className,
-}: {
-  categories: Category[]; value: string; onChange: (v: string) => void
-  typeFilter: 'expense' | 'income'; className: string
-}) {
-  const all = categories.filter(c => c.category_type === typeFilter)
-  // A "top" category here is either a true root, or a child whose parent
-  // isn't in this type's set (e.g. inactive) — so every category of this
-  // type renders exactly once instead of silently vanishing.
-  const parents = all.filter(c => !c.parent_code || !all.some(p => p.code === c.parent_code))
-  return (
-    <select value={value} onChange={e => onChange(e.target.value)} className={className}>
-      <option value="">Sin categoría</option>
-      {parents.map(p => {
-        const kids = all.filter(c => c.parent_code === p.code && c.code !== p.code)
-        return kids.length > 0 ? (
-          <optgroup key={p.code} label={p.name}>
-            <option value={p.code}>{p.name}</option>
-            {kids.map(c => <option key={c.code} value={c.code}>{'\u00A0\u00A0'}↳ {c.name}</option>)}
-          </optgroup>
-        ) : (
-          <option key={p.code} value={p.code}>{p.name}</option>
-        )
-      })}
-    </select>
-  )
-}
 
 // ─── main component ──────────────────────────────────────────────────────────
 

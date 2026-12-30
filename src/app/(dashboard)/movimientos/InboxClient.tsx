@@ -13,6 +13,7 @@ import Link from 'next/link'
 import { isCreditCardEmail, extractSenderDomain } from '@/lib/inbox-utils'
 import { Section } from '@/components/ui/Section'
 import { EnvelopeSelect as SharedEnvelopeSelect, envelopeLabel } from '@/components/EnvelopeSelect'
+import { CategorySelect } from '@/components/CategorySelect'
 import {
   CheckCircle, XCircle, Mail, Clock, ChevronDown, ChevronUp, Inbox,
   ClipboardPaste, Loader2, RefreshCw, Plus, Trash2,
@@ -26,33 +27,6 @@ type Category = {
   category_type: string
   group_gasto: string | null
   is_passive_income: boolean
-}
-
-// Same parent/child optgroup grouping TransactionEntryFAB's picker uses —
-// `cats` is already whatever subset/order the caller wants (relevantCats
-// filters by movement type), this just hierarchizes it.
-function CategorySelect({
-  cats, value, onChange, disabled, className,
-}: {
-  cats: Category[]; value: string; onChange: (v: string) => void; disabled?: boolean; className: string
-}) {
-  const parents = cats.filter(c => !c.parent_code || !cats.some(p => p.code === c.parent_code))
-  return (
-    <select value={value} onChange={e => onChange(e.target.value)} disabled={disabled} className={className}>
-      <option value="" className="bg-[#111]">(sin categoría)</option>
-      {parents.map(p => {
-        const kids = cats.filter(c => c.parent_code === p.code && c.code !== p.code)
-        return kids.length > 0 ? (
-          <optgroup key={p.code} label={p.name}>
-            <option value={p.code} className="bg-[#111]">{p.name}</option>
-            {kids.map(c => <option key={c.code} value={c.code} className="bg-[#111]">{'\u00A0\u00A0'}↳ {c.name}</option>)}
-          </optgroup>
-        ) : (
-          <option key={p.code} value={p.code} className="bg-[#111]">{p.name}</option>
-        )
-      })}
-    </select>
-  )
 }
 
 type ConnectedAccount = {
@@ -868,8 +842,9 @@ function ItemCardBody({
                 )}
               </div>
               <CategorySelect
-                cats={relevantCats} value={fields.category_code ?? ''} onChange={handleCategoryChange}
+                categories={relevantCats} value={fields.category_code ?? ''} onChange={handleCategoryChange}
                 disabled={isProcessed}
+                placeholder="(sin categoría)" optionClassName="bg-[#111]"
                 className="w-full bg-white/[0.04] border border-white/[0.08] rounded-lg px-2 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-[#a3e635]/40 disabled:opacity-50"
               />
               {suggestion === '' && (
