@@ -43,7 +43,7 @@ export type CardOverview = {
 }
 
 export type LeafEnvelope = { id: string; name: string; custodio: string | null; displayName: string }
-export type CategoryOption = { code: string; name: string; group_gasto: string }
+export type CategoryOption = { code: string; name: string; group_gasto: string; parent_code: string | null }
 
 export default async function TarjetasPage() {
   const supabase = await createClient()
@@ -65,7 +65,7 @@ export default async function TarjetasPage() {
       .eq('is_active', true)
       .order('sort_order'),
     admin.from('transaction_categories')
-      .select('code, name, group_gasto')
+      .select('code, name, group_gasto, parent_code')
       .eq('is_active', true)
       .eq('category_type', 'expense')
       .order('sort_order'),
@@ -180,7 +180,7 @@ export default async function TarjetasPage() {
   })
 
   const categoryOptions: CategoryOption[] = (categories ?? []).map(c => ({
-    code: c.code, name: c.name, group_gasto: c.group_gasto ?? 'personal',
+    code: c.code, name: c.name, group_gasto: c.group_gasto ?? 'personal', parent_code: c.parent_code,
   }))
 
   return (

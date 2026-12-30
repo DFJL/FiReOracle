@@ -16,6 +16,7 @@ import { aguinaldoYearFor } from '@/lib/aguinaldoYear'
 import { computeStatementLabel } from '@/lib/statementLabel'
 import type { CardOverview, LeafEnvelope, CategoryOption, CardCharge, AguinaldoAllocationOption, SelfLoanOption } from './page'
 import { EnvelopeSelect as SharedEnvelopeSelect, type SelectableEnvelope } from '@/components/EnvelopeSelect'
+import { CategorySelect as SharedCategorySelect } from '@/components/CategorySelect'
 
 // LeafEnvelope.displayName already bakes in "Parent › Child" (page.tsx
 // pre-joins it server-side, only leaves included) — so these are passed to
@@ -130,10 +131,8 @@ function ChargeClassificationEditor({
 
   return (
     <div className="space-y-1.5 p-2 bg-white/[0.03] rounded-lg border border-white/[0.08]">
-      <select value={categoryCode} onChange={e => setCategoryCode(e.target.value)} className={inp}>
-        <option value="">Categoría…</option>
-        {categories.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
-      </select>
+      <SharedCategorySelect categories={categories} value={categoryCode} onChange={setCategoryCode}
+        placeholder="Categoría…" className={inp} />
       <SharedEnvelopeSelect envelopes={leafEnvelopes.map(toSelectable)} value={envelopeId} onChange={setEnvelopeId}
         placeholder="💭 Sobre sugerido (opcional)" className={inp} />
       {(yearOptions.length > 0 || charge.aguinaldo_allocation_id) && (
@@ -259,10 +258,8 @@ function AddChargeForm({
           <input type="number" step="any" placeholder="Tipo de cambio" value={fxRate} onChange={e => setFxRate(e.target.value)} className={inp} />
         )}
       </div>
-      <select value={categoryCode} onChange={e => setCategoryCode(e.target.value)} className={`w-full ${inp}`}>
-        <option value="">Categoría…</option>
-        {categories.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
-      </select>
+      <SharedCategorySelect categories={categories} value={categoryCode} onChange={setCategoryCode}
+        placeholder="Categoría…" className={`w-full ${inp}`} />
       {yearOptions.length > 0 && (
         <select value={aguinaldoId} onChange={e => setAguinaldoId(e.target.value)} className={`w-full ${inp}`}>
           <option value="">🎁 Sin aguinaldo (gasto normal)</option>
@@ -747,11 +744,10 @@ function ImportStatementPanel({
                             </button>
                           </div>
                           <div className="flex gap-1.5">
-                            <select value={r.category_code} onChange={e => updateRow(i, { category_code: e.target.value })}
-                              className="flex-1 bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200">
-                              <option value="">Categoría…</option>
-                              {categories.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
-                            </select>
+                            <SharedCategorySelect categories={categories} value={r.category_code}
+                              onChange={v => updateRow(i, { category_code: v })}
+                              placeholder="Categoría…"
+                              className="flex-1 bg-white/[0.04] border border-white/[0.08] rounded px-1.5 py-1 text-[10px] text-zinc-200" />
                             {(() => {
                               const rowYear = aguinaldoYearFor(r.date)
                               const rowOptions = aguinaldoOptions.filter(a => a.year === rowYear)
@@ -1243,11 +1239,9 @@ function SobrePayGroup({
           <td colSpan={4} className="px-3 py-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[9px] text-zinc-600">✏️ Editar {checked.size} seleccionado{checked.size !== 1 ? 's' : ''}:</span>
-              <select value={batchCategoryCode} onChange={e => setBatchCategoryCode(e.target.value)}
-                className="bg-white/[0.06] border border-white/[0.08] rounded px-2 py-1 text-[10px] text-zinc-300 focus:outline-none focus:border-[#a3e635]/40">
-                <option value="">Categoría…</option>
-                {categories.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
-              </select>
+              <SharedCategorySelect categories={categories} value={batchCategoryCode} onChange={setBatchCategoryCode}
+                placeholder="Categoría…"
+                className="bg-white/[0.06] border border-white/[0.08] rounded px-2 py-1 text-[10px] text-zinc-300 focus:outline-none focus:border-[#a3e635]/40" />
               <SharedEnvelopeSelect envelopes={leafEnvelopes.map(toSelectable)} value={batchEnvelopeId} onChange={setBatchEnvelopeId}
                 placeholder="💭 Sobre sugerido…"
                 className="bg-white/[0.06] border border-white/[0.08] rounded px-2 py-1 text-[10px] text-zinc-300 focus:outline-none focus:border-[#a3e635]/40" />
