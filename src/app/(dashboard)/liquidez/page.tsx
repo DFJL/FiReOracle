@@ -1,9 +1,7 @@
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { redirect } from 'next/navigation'
-import { EnvelopeSection } from './EnvelopeSection'
-import { SelfLoansSection } from './SelfLoansSection'
-import { SobresEvolucionSection } from './SobresEvolucionSection'
+import { LiquidezTabs } from './LiquidezTabs'
 import { computeEnvelopeBalances, rollupBalance } from '@/lib/envelopeBalances'
 import { computeNetWorthTotals } from '@/lib/netWorthTotals'
 
@@ -322,12 +320,15 @@ export default async function LiquidezPage() {
   })
 
   return (
-    <div className="p-4 md:p-8 max-w-3xl mx-auto space-y-10">
-      <EnvelopeSection envelopes={rootEnvelopes} leafEnvelopes={leafEnvelopes} accounts={financialAccounts ?? []} stablecoinExtra={stablecoinExtra} />
-      <SobresEvolucionSection sobres={sobresEvolucion} />
-      <div className="border-t border-white/[0.06] pt-8">
-        <SelfLoansSection loans={enrichedLoans} envelopes={leafEnvelopes as Envelope[]} />
-      </div>
+    <div className="p-4 md:p-8 max-w-3xl mx-auto">
+      <LiquidezTabs
+        rootEnvelopes={rootEnvelopes}
+        leafEnvelopes={leafEnvelopes}
+        accounts={financialAccounts ?? []}
+        stablecoinExtra={stablecoinExtra}
+        sobresEvolucion={sobresEvolucion}
+        loans={enrichedLoans}
+      />
     </div>
   )
 }

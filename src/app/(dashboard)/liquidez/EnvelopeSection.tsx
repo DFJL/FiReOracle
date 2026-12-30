@@ -1418,20 +1418,11 @@ export function EnvelopeSection({
     return envelopes.filter(e => e.custodio === cust).reduce((s, e) => s + e.balance, 0)
   }
 
-  const now        = new Date()
-  const monthLabel = now.toLocaleDateString('es-CR', { month: 'long', year: 'numeric' }).toUpperCase()
-
   return (
     <div className="space-y-5">
-      <div>
-        <p className="text-[9px] font-black text-[#a3e635]/60 tracking-[0.22em] uppercase mb-1">
-          Fire Oracle · {monthLabel}
-        </p>
-        <p className="text-3xl font-black text-white tracking-tight leading-none">Liquidez</p>
-        {stablecoinExtra > 0.5 && (
-          <p className="text-[10px] text-zinc-500 mt-1 tabular-nums">Total: {fmtCRC(total)}</p>
-        )}
-      </div>
+      {stablecoinExtra > 0.5 && (
+        <p className="text-[10px] text-zinc-500 -mb-1 tabular-nums">Total: {fmtCRC(total)}</p>
+      )}
 
       <div className={`grid gap-px bg-[#a3e635]/[0.06] rounded-2xl overflow-hidden border border-[#a3e635]/[0.08] ${stablecoinExtra > 0.5 ? 'grid-cols-3' : 'grid-cols-2'}`}>
         <div className="bg-[#0d120d] px-4 py-4 flex flex-col gap-1.5">

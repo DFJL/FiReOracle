@@ -30,7 +30,6 @@ export function SobresEvolucionSection({ sobres }: { sobres: SobreEvolucion[] })
       title="Evolución de saldos"
       subtitle="Saldo actual y cómo se mueve cada sobre en el tiempo"
       sectionId="liquidez.evolucion-saldos"
-      defaultOpen={false}
       accent="blue"
     >
       <p className="text-[9px] text-zinc-600 -mt-1 mb-2">
