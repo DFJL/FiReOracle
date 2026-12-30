@@ -64,6 +64,35 @@ export type SobreEvolucion = {
   balance: number
   change: number
   since: string   // ISO date — when the comparison window actually starts for this envelope
+  monthly: number[]       // balance snapshot at each date in monthlyDates
+  monthlyDates: string[]  // ISO dates, same length as monthly, oldest first
+}
+
+/** Month-start checkpoints from `since` through the current month, plus today as the final point. */
+function monthlyCheckpoints(sinceStr: string, now: Date): string[] {
+  const since = new Date(sinceStr + 'T00:00:00')
+  const checkpoints: string[] = []
+  let cursor = new Date(since.getFullYear(), since.getMonth(), 1)
+  const nowMonthStart = new Date(now.getFullYear(), now.getMonth(), 1)
+  while (cursor <= nowMonthStart) {
+    checkpoints.push(cursor.toISOString().slice(0, 10))
+    cursor = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1)
+  }
+  const todayStr = now.toISOString().slice(0, 10)
+  if (checkpoints[checkpoints.length - 1] !== todayStr) checkpoints.push(todayStr)
+  if (checkpoints.length < 2) checkpoints.unshift(sinceStr)
+  return checkpoints
+}
+
+/** Cumulative principal (non-'interes') balance at each checkpoint date. */
+function balanceSeries(
+  ownMovements: { date: string; amount: number; type: string }[],
+  checkpoints: string[],
+): number[] {
+  const principal = ownMovements
+    .filter(m => m.type !== 'interes')
+    .sort((a, b) => a.date.localeCompare(b.date))
+  return checkpoints.map(cp => principal.filter(m => m.date <= cp).reduce((s, m) => s + m.amount, 0))
 }
 
 export default async function LiquidezPage() {
@@ -250,7 +279,9 @@ export default async function LiquidezPage() {
     .map(e => {
       const firstDate = firstMovementByEnvelope[e.id] ?? null
       const since = firstDate && firstDate > rolling12StartStr ? firstDate : rolling12StartStr
-      return { name: e.name, balance: e.balance, change: e.balance - (priorOwnBalance[e.id] ?? 0), since }
+      const monthlyDates = monthlyCheckpoints(since, now)
+      const monthly = balanceSeries(ownMovementsByEnvelope[e.id] ?? [], monthlyDates)
+      return { name: e.name, balance: e.balance, change: e.balance - (priorOwnBalance[e.id] ?? 0), since, monthly, monthlyDates }
     })
     .filter(e => e.balance !== 0 || e.change !== 0)
     .sort((a, b) => b.balance - a.balance)
@@ -289,9 +320,7 @@ export default async function LiquidezPage() {
   return (
     <div className="p-4 md:p-8 max-w-3xl mx-auto space-y-10">
       <EnvelopeSection envelopes={rootEnvelopes} leafEnvelopes={leafEnvelopes} accounts={financialAccounts ?? []} stablecoinExtra={stablecoinExtra} />
-      <div className="border-t border-white/[0.06] pt-8">
-        <SobresEvolucionSection sobres={sobresEvolucion} />
-      </div>
+      <SobresEvolucionSection sobres={sobresEvolucion} />
       <div className="border-t border-white/[0.06] pt-8">
         <SelfLoansSection loans={enrichedLoans} envelopes={leafEnvelopes as Envelope[]} />
       </div>

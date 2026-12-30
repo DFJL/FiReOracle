@@ -1,4 +1,6 @@
 import type { SobreEvolucion } from './page'
+import { Section } from '@/components/ui/Section'
+import { Sparkline } from '@/components/Sparkline'
 
 function fmtCRC(n: number) {
   return `₡${Math.round(n).toLocaleString('es-CR')}`
@@ -13,17 +15,23 @@ export function SobresEvolucionSection({ sobres }: { sobres: SobreEvolucion[] })
   const maxBalance = Math.max(...sobres.map(s => Math.abs(s.balance)), 1)
 
   return (
-    <div className="space-y-3">
-      <div>
-        <h2 className="text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em]">Evolución de saldos</h2>
-        <p className="text-[9px] text-zinc-600 mt-0.5">
-          Saldo actual y cambio desde hace ~12 meses — o desde que empezó a trackearse ese sobre, si es menos
-        </p>
-      </div>
+    <Section
+      title="Evolución de saldos"
+      subtitle="Saldo actual y cómo se mueve cada sobre en el tiempo"
+      sectionId="liquidez.evolucion-saldos"
+      defaultOpen={false}
+      accent="blue"
+    >
+      <p className="text-[9px] text-zinc-600 -mt-1 mb-2">
+        Saldo actual y cambio desde hace ~12 meses — o desde que empezó a trackearse ese sobre, si es menos
+      </p>
       <div className="space-y-1.5">
         {sobres.slice(0, 15).map(s => {
           const pct = Math.max((Math.abs(s.balance) / maxBalance) * 100, 1.5)
           const changeColor = s.change > 0 ? '#a3e635' : s.change < 0 ? '#f43f5e' : '#71717a'
+          const trendColor = s.change > 0 ? '#a3e635' : s.change < 0 ? '#f43f5e' : '#60a5fa'
+          const first = s.monthly[0]
+          const last = s.monthly[s.monthly.length - 1]
           return (
             <div key={s.name} className="flex items-center gap-2">
               <span className="text-[10px] text-zinc-400 w-28 shrink-0 truncate">{s.name}</span>
@@ -38,10 +46,20 @@ export function SobresEvolucionSection({ sobres }: { sobres: SobreEvolucion[] })
                 {s.change >= 0 ? '+' : ''}{fmtCRC(s.change)}
               </span>
               <span className="text-[8px] text-zinc-700 w-12 text-right shrink-0">desde {fmtSince(s.since)}</span>
+              <div className="w-16 shrink-0 flex justify-end">
+                <Sparkline
+                  data={s.monthly}
+                  color={trendColor}
+                  width={60}
+                  height={20}
+                  label={s.name}
+                  title={`Desde ${fmtSince(s.since)}: ${fmtCRC(first)} → hoy: ${fmtCRC(last)}`}
+                />
+              </div>
             </div>
           )
         })}
       </div>
-    </div>
+    </Section>
   )
 }
