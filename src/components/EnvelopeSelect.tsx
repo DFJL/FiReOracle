@@ -27,7 +27,7 @@ export function envelopeLabel(env: SelectableEnvelope, all: SelectableEnvelope[]
 // interleaved in whatever order the query returned them.
 export function EnvelopeSelect<T extends SelectableEnvelope>({
   envelopes, value, onChange, placeholder = 'Seleccioná un sobre…', className, extraOptions, starred = [], disabled,
-  optionSuffix, selectRef,
+  optionSuffix, selectRef, required,
 }: {
   envelopes: T[]
   value: string
@@ -46,6 +46,7 @@ export function EnvelopeSelect<T extends SelectableEnvelope>({
     * "fix this" button next to a validation warning). A plain prop rather
     * than forwardRef, which doesn't infer this component's generic type. */
   selectRef?: Ref<HTMLSelectElement>
+  required?: boolean
 }) {
   const starredIds = new Set(starred.map(e => e.id))
   const rest = envelopes.filter(e => !starredIds.has(e.id))
@@ -67,7 +68,7 @@ export function EnvelopeSelect<T extends SelectableEnvelope>({
   }
 
   return (
-    <select ref={selectRef} value={value} onChange={e => onChange(e.target.value)} disabled={disabled} className={className}>
+    <select ref={selectRef} value={value} onChange={e => onChange(e.target.value)} disabled={disabled} required={required} className={className}>
       <option value="">{placeholder}</option>
       {extraOptions}
       {starred.map(e => <option key={e.id} value={e.id}>★ {envelopeLabel(e, envelopes)}{suffix(e)}</option>)}

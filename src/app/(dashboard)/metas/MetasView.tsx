@@ -8,6 +8,7 @@ import {
 } from '@/app/actions/goals'
 import { useCurrency, formatCurrency } from '@/lib/currency'
 import type { ExchangeRate } from '@/lib/exchange-rate'
+import { EnvelopeSelect as SharedEnvelopeSelect } from '@/components/EnvelopeSelect'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -39,6 +40,8 @@ type Envelope = {
   id: string
   name: string
   color: string | null
+  custodio: string | null
+  parent_envelope_id: string | null
 }
 
 type Bucket = {
@@ -724,17 +727,14 @@ function GoalForm({
           </label>
           {form.funding_mode === 'envelope' && (
             <div className="ml-5">
-              <select
+              <SharedEnvelopeSelect
+                envelopes={envelopes}
                 value={form.linked_envelope_id}
-                onChange={e => set('linked_envelope_id', e.target.value)}
+                onChange={v => set('linked_envelope_id', v)}
                 required={form.funding_mode === 'envelope'}
+                placeholder="Seleccionar sobre..."
                 className="w-full bg-white/[0.04] border border-white/[0.08] rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-[#a3e635]/40 transition-colors appearance-none"
-              >
-                <option value="" className="bg-zinc-900">Seleccionar sobre...</option>
-                {envelopes.map(e => (
-                  <option key={e.id} value={e.id} className="bg-zinc-900">{e.name}</option>
-                ))}
-              </select>
+              />
             </div>
           )}
 
@@ -871,16 +871,13 @@ function GoalForm({
         <label className="block text-[9px] font-black text-zinc-500 uppercase tracking-[0.14em] mb-1.5">
           Sobre de referencia <span className="text-zinc-600 normal-case font-normal">(opcional — para estimar el impacto potencial, ej. un abono extra)</span>
         </label>
-        <select
+        <SharedEnvelopeSelect
+          envelopes={envelopes}
           value={form.reference_envelope_id}
-          onChange={e => set('reference_envelope_id', e.target.value)}
+          onChange={v => set('reference_envelope_id', v)}
+          placeholder="— ninguno —"
           className="w-full bg-white/[0.04] border border-white/[0.08] rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-[#a3e635]/40 transition-colors appearance-none"
-        >
-          <option value="" className="bg-zinc-900">— ninguno —</option>
-          {envelopes.map(e => (
-            <option key={e.id} value={e.id} className="bg-zinc-900">{e.name}</option>
-          ))}
-        </select>
+        />
       </div>
 
       {/* Actions */}

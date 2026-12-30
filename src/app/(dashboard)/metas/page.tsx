@@ -59,7 +59,7 @@ export default async function MetasPage() {
       .order('sort_order'),
     admin
       .from('savings_envelopes')
-      .select('id, name, color, parent_envelope_id')
+      .select('id, name, color, custodio, parent_envelope_id')
       .eq('user_id', user.id)
       .eq('is_active', true),
     admin
@@ -368,6 +368,8 @@ export default async function MetasPage() {
           id: e.id,
           name: e.name,
           color: e.color as string | null,
+          custodio: e.custodio as string | null,
+          parent_envelope_id: e.parent_envelope_id,
         }))}
         buckets={(buckets ?? []).map(b => ({
           id: b.id,
