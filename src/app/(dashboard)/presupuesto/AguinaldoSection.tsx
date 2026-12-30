@@ -11,6 +11,7 @@ import {
 } from '@/app/actions/aguinaldo'
 import type { AguinaldoAllocation, AguinaldoGrossSalaryEntry, AguinaldoAllocationItem } from '@/app/actions/aguinaldo'
 import type { Envelope, TxCategory } from './PresupuestoClient'
+import { EnvelopeSelect as SharedEnvelopeSelect } from '@/components/EnvelopeSelect'
 
 function fmtCRC(n: number) {
   return `₡${Math.round(n).toLocaleString('es-CR')}`
@@ -425,10 +426,8 @@ function AllocationRow({
           </p>
         )}
         <div className="grid grid-cols-2 gap-1.5">
-          <select value={envelopeId} onChange={e => setEnvelopeId(e.target.value)} className={inp}>
-            <option value="">— sin sobre —</option>
-            {envelopes.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
-          </select>
+          <SharedEnvelopeSelect envelopes={envelopes} value={envelopeId} onChange={setEnvelopeId}
+            placeholder="— sin sobre —" className={inp} />
           <select value={categoryCode} onChange={e => setCategoryCode(e.target.value)} className={inp}>
             <option value="">— sin categoría —</option>
             {txCategories.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
@@ -563,10 +562,8 @@ function AddAllocationForm({
         <datalist id="aguinaldo-groups">
           {existingGroups.map(g => <option key={g} value={g} />)}
         </datalist>
-        <select value={envelopeId} onChange={e => setEnvelopeId(e.target.value)} className={inp}>
-          <option value="">— sin sobre —</option>
-          {envelopes.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
-        </select>
+        <SharedEnvelopeSelect envelopes={envelopes} value={envelopeId} onChange={setEnvelopeId}
+          placeholder="— sin sobre —" className={inp} />
         <button onClick={submit} disabled={isPending}
           className="px-3 py-1.5 rounded-lg bg-amber-400/15 text-amber-400 text-[10px] font-black hover:bg-amber-400/25 transition-colors disabled:opacity-50 shrink-0">
           {isPending ? '...' : '+ Agregar'}
