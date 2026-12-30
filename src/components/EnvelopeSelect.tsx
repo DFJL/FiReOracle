@@ -21,14 +21,15 @@ export function envelopeLabel(env: SelectableEnvelope, all: SelectableEnvelope[]
 }
 
 // Groups the dropdown by custodio (optgroup), then nests each envelope's
-// children directly beneath their parent — finding "the Marchamo sobre
-// under BAC" no longer means scanning one long flat list where parents and
-// sub-sobres from every custodio are interleaved in whatever order the
-// query returned them.
-export function EnvelopeSelect({
+// descendants beneath it at any depth (sobre → sub-sobre → grandchild) —
+// finding "the Marchamo sobre under BAC" no longer means scanning one long
+// flat list where parents and sub-sobres from every custodio are
+// interleaved in whatever order the query returned them.
+export function EnvelopeSelect<T extends SelectableEnvelope>({
   envelopes, value, onChange, placeholder = 'Seleccioná un sobre…', className, extraOptions, starred = [], disabled,
+  optionSuffix,
 }: {
-  envelopes: SelectableEnvelope[]
+  envelopes: T[]
   value: string
   onChange: (v: string) => void
   placeholder?: string
@@ -37,8 +38,10 @@ export function EnvelopeSelect({
   /** Likely matches (e.g. the bank account a statement matched) — listed
     * flat at the top with a ★, ahead of the custodio groups below, and
     * excluded from those groups so they don't appear twice. */
-  starred?: SelectableEnvelope[]
+  starred?: T[]
   disabled?: boolean
+  /** Extra text appended after an envelope's name, e.g. its live balance. */
+  optionSuffix?: (env: T) => string
 }) {
   const starredIds = new Set(starred.map(e => e.id))
   const rest = envelopes.filter(e => !starredIds.has(e.id))
@@ -47,12 +50,23 @@ export function EnvelopeSelect({
     const c = e.custodio ?? ''
     if (!custodios.includes(c)) custodios.push(c)
   }
+  const suffix = (e: T) => optionSuffix?.(e) ?? ''
+
+  function renderNode(e: T, depth: number, inGroup: T[]): ReactNode {
+    const kids = inGroup.filter(k => k.parent_envelope_id === e.id && k.id !== e.id)
+    return (
+      <Fragment key={e.id}>
+        <option value={e.id}>{depth > 0 ? `${'\u00A0\u00A0'.repeat(depth)}↳ ` : ''}{e.name}{suffix(e)}</option>
+        {kids.map(k => renderNode(k, depth + 1, inGroup))}
+      </Fragment>
+    )
+  }
 
   return (
     <select value={value} onChange={e => onChange(e.target.value)} disabled={disabled} className={className}>
       <option value="">{placeholder}</option>
       {extraOptions}
-      {starred.map(e => <option key={e.id} value={e.id}>★ {envelopeLabel(e, envelopes)}</option>)}
+      {starred.map(e => <option key={e.id} value={e.id}>★ {envelopeLabel(e, envelopes)}{suffix(e)}</option>)}
       {custodios.map(custodio => {
         const inGroup = rest.filter(e => (e.custodio ?? '') === custodio)
         // A "top" envelope here is either a true root, or a child whose
@@ -63,15 +77,7 @@ export function EnvelopeSelect({
         if (top.length === 0) return null
         return (
           <optgroup key={custodio || '__none'} label={custodio || 'Sobres'}>
-            {top.map(p => {
-              const kids = inGroup.filter(e => e.parent_envelope_id === p.id && e.id !== p.id)
-              return (
-                <Fragment key={p.id}>
-                  <option value={p.id}>{p.name}</option>
-                  {kids.map(k => <option key={k.id} value={k.id}>{'\u00A0\u00A0'}↳ {k.name}</option>)}
-                </Fragment>
-              )
-            })}
+            {top.map(p => renderNode(p, 0, inGroup))}
           </optgroup>
         )
       })}

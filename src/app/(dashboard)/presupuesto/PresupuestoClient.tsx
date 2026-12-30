@@ -11,6 +11,7 @@ import { upsertBudget, deleteBudget, renameBudgetCategory, toggleQuincena, bulkT
 import type { Budget } from '@/app/actions/budgets'
 import { getGroupLabel } from '@/app/(dashboard)/resumen/categoryUtils'
 import { Section } from '@/components/ui/Section'
+import { EnvelopeSelect as SharedEnvelopeSelect } from '@/components/EnvelopeSelect'
 import { PresupuestoAnualGrid, type AnnualBudget } from './PresupuestoAnualGrid'
 
 export type Envelope = {
@@ -536,17 +537,6 @@ export function PresupuestoClient({
   // Map envelope id → name for display
   const envelopeMap = new Map(envelopes.map(e => [e.id, e]))
 
-  // Build grouped options: top-level first, then children indented
-  const topEnvelopes  = envelopes.filter(e => !e.parent_envelope_id)
-  const childMap      = new Map<string, Envelope[]>()
-  for (const e of envelopes) {
-    if (e.parent_envelope_id) {
-      const list = childMap.get(e.parent_envelope_id) ?? []
-      list.push(e)
-      childMap.set(e.parent_envelope_id, list)
-    }
-  }
-
   function navigate(delta: number) {
     const d = new Date(year, month - 1 + delta, 1)
     router.push(`/presupuesto?m=${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`)
@@ -773,30 +763,6 @@ export function PresupuestoClient({
     })
   }
 
-  // ── envelope select ───────────────────────────────────────────────────────────
-
-  function EnvelopeSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-    return (
-      <select value={value} onChange={e => onChange(e.target.value)}
-        className="w-full bg-zinc-800 border border-zinc-700 rounded px-2 py-1.5 text-xs text-zinc-300 focus:outline-none focus:border-[#a3e635]">
-        <option value="">Sin sobre</option>
-        {topEnvelopes.map(e => (
-          <>
-            <option key={e.id} value={e.id}>{e.name}</option>
-            {(childMap.get(e.id) ?? []).map(child => (
-              <>
-                <option key={child.id} value={child.id}>{'  └ '}{child.name}</option>
-                {(childMap.get(child.id) ?? []).map(grandchild => (
-                  <option key={grandchild.id} value={grandchild.id}>{'    └ '}{grandchild.name}</option>
-                ))}
-              </>
-            ))}
-          </>
-        ))}
-      </select>
-    )
-  }
-
   function TxCategorySelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
     return (
       <select value={value} onChange={e => onChange(e.target.value)}
@@ -1008,7 +974,9 @@ export function PresupuestoClient({
             <option value="savings">Ahorro/Inversión (acredita sobre)</option>
             <option value="income">Ingreso esperado</option>
           </select>
-          <EnvelopeSelect value={editEnvelopeId} onChange={setEditEnvelopeId} />
+          <SharedEnvelopeSelect envelopes={envelopes} value={editEnvelopeId} onChange={setEditEnvelopeId}
+            placeholder="Sin sobre"
+            className="w-full bg-zinc-700 border border-zinc-600 rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-[#a3e635]" />
           <TxCategorySelect value={editAutoTxCat} onChange={setEditAutoTxCat} />
           {editAutoTxCat && <AccountSelect value={editAutoTxAccount} onChange={setEditAutoTxAccount} />}
         </td>
@@ -1419,7 +1387,9 @@ export function PresupuestoClient({
               <label className="text-[10px] text-zinc-500 mb-1 flex items-center gap-1 block">
                 <Link2 size={9} /> Vincular sobre (opcional)
               </label>
-              <EnvelopeSelect value={newEnvelopeId} onChange={setNewEnvelopeId} />
+              <SharedEnvelopeSelect envelopes={envelopes} value={newEnvelopeId} onChange={setNewEnvelopeId}
+                placeholder="Sin sobre"
+                className="w-full bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-[#a3e635]" />
             </div>
             <div>
               <label className="text-[10px] text-zinc-500 mb-1 flex items-center gap-1 block">
