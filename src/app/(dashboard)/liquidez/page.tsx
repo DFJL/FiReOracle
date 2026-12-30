@@ -61,6 +61,7 @@ export type SelfLoan = {
 
 export type SobreEvolucion = {
   name: string
+  custodio: string
   balance: number
   change: number
   since: string   // ISO date — when the comparison window actually starts for this envelope
@@ -281,7 +282,10 @@ export default async function LiquidezPage() {
       const since = firstDate && firstDate > rolling12StartStr ? firstDate : rolling12StartStr
       const monthlyDates = monthlyCheckpoints(since, now)
       const monthly = balanceSeries(ownMovementsByEnvelope[e.id] ?? [], monthlyDates)
-      return { name: e.name, balance: e.balance, change: e.balance - (priorOwnBalance[e.id] ?? 0), since, monthly, monthlyDates }
+      return {
+        name: e.name, custodio: e.custodio, balance: e.balance,
+        change: e.balance - (priorOwnBalance[e.id] ?? 0), since, monthly, monthlyDates,
+      }
     })
     .filter(e => e.balance !== 0 || e.change !== 0)
     .sort((a, b) => b.balance - a.balance)
