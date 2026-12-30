@@ -3,6 +3,7 @@
 import { useState, useEffect, useTransition } from 'react'
 import { Pencil, Trash2, Loader2, Plus, X, RefreshCw } from 'lucide-react'
 import { Section } from '@/components/ui/Section'
+import { EnvelopeSelect as SharedEnvelopeSelect } from '@/components/EnvelopeSelect'
 import type { Envelope, SubEnvelope } from './page'
 import {
   addMovement, distributeInterest, transferBetweenEnvelopes, consolidateEnvelopes,
@@ -247,17 +248,13 @@ function AddMovementPanel({
           <p className="text-[9px] text-zinc-500 uppercase tracking-wider mb-1">
             {type === 'traslado_out' ? 'Sobre destino' : 'Sobre origen'}
           </p>
-          <select
+          <SharedEnvelopeSelect
+            envelopes={otherEnvelopes}
             value={counterpartId}
-            onChange={e => setCpart(e.target.value)}
-            className="w-full bg-[#0d120d] border border-white/[0.08] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-[#a3e635]/40">
-            <option value="">— Seleccionar sobre —</option>
-            {otherEnvelopes.map(e => (
-              <option key={e.id} value={e.id}>
-                {e.name} · {fmtCRC(e.balance + e.interest)}
-              </option>
-            ))}
-          </select>
+            onChange={setCpart}
+            placeholder="— Seleccionar sobre —"
+            optionSuffix={e => ` · ${fmtCRC(e.balance + e.interest)}`}
+            className="w-full bg-[#0d120d] border border-white/[0.08] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-[#a3e635]/40" />
         </div>
       )}
       <div className="grid grid-cols-2 gap-2">
@@ -355,12 +352,8 @@ function EditMovementRow({
       </div>
       <div>
         <p className="text-[9px] text-zinc-600 mb-0.5">Sobre <span className="text-zinc-700 normal-case">(a dónde pertenece este movimiento)</span></p>
-        <select value={envelopeId} onChange={e => setEnvelopeId(e.target.value)}
-          className="w-full bg-white/[0.06] border border-white/[0.08] rounded px-2 py-1.5 text-xs text-white focus:outline-none focus:border-[#a3e635]/40">
-          {leafEnvelopes.map(e => (
-            <option key={e.id} value={e.id}>{e.name} ({e.custodio})</option>
-          ))}
-        </select>
+        <SharedEnvelopeSelect envelopes={leafEnvelopes} value={envelopeId} onChange={setEnvelopeId}
+          className="w-full bg-white/[0.06] border border-white/[0.08] rounded px-2 py-1.5 text-xs text-white focus:outline-none focus:border-[#a3e635]/40" />
       </div>
       {err && <p className="text-[10px] text-rose-400">{err}</p>}
       <div className="flex gap-1.5">
@@ -960,13 +953,13 @@ function ConsolidatePanel({
 
       <div>
         <p className="text-[9px] text-zinc-500 uppercase tracking-wider mb-1">Sobre destino</p>
-        <select value={toId} onChange={e => setToId(e.target.value)}
-          className="w-full bg-white/[0.06] border border-white/[0.08] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-[#a3e635]/40">
-          <option value="">— Seleccionar sobre —</option>
-          {sortedEnvelopes.map(e => (
-            <option key={e.id} value={e.id}>{e.name} · {e.custodio} · {fmtCRC(e.balance + e.interest)}</option>
-          ))}
-        </select>
+        <SharedEnvelopeSelect
+          envelopes={sortedEnvelopes}
+          value={toId}
+          onChange={setToId}
+          placeholder="— Seleccionar sobre —"
+          optionSuffix={e => ` · ${fmtCRC(e.balance + e.interest)}`}
+          className="w-full bg-white/[0.06] border border-white/[0.08] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-[#a3e635]/40" />
       </div>
 
       <div>
